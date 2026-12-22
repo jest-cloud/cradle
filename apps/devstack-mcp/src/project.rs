@@ -208,6 +208,14 @@ impl Project {
             && self.workspace == approved.workspace
             && self.settings == approved.settings
     }
+    /// Unique to this worktree and safe as a database, user or topic name.
+    pub fn scoped_name(&self) -> String {
+        format!(
+            "cradle_{}_{}",
+            self.name.replace('-', "_"),
+            &self.identity[..10]
+        )
+    }
     pub fn env(&self) -> String {
         format!("env_{}", &self.identity[..16])
     }

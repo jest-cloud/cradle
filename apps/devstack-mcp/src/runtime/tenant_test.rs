@@ -238,7 +238,7 @@ async fn interrupted_borrow(
     let recipe = borrower.compose.as_ref().unwrap();
     let rows = recipe.plan(borrower, &[]);
     let access = Access::new(root, borrower, &rows)?;
-    let file = access.env(recipe, "web")?.unwrap();
+    let file = access.env(recipe, "web", Vec::new())?.unwrap();
     let creds = fs::read_to_string(file.path())?
         .lines()
         .map(|line| {

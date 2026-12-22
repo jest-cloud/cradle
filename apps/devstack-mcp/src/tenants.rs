@@ -103,8 +103,12 @@ impl Access {
     pub fn account(&self, service: &str) -> Option<&Account> {
         self.0.get(service)
     }
-    pub fn env(&self, recipe: &Recipe, service: &str) -> Result<Option<NamedTempFile>> {
-        let mut env = Vec::new();
+    pub fn env(
+        &self,
+        recipe: &Recipe,
+        service: &str,
+        mut env: Vec<(String, String)>,
+    ) -> Result<Option<NamedTempFile>> {
         if let Some(account) = self.account(service) {
             if account.adapter == Adapter::MongoDatabase {
                 env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "cradle".into()));
@@ -385,7 +389,9 @@ mod tests {
                     && first.password != other.password
             );
             ensure!(first.provisioner == other.provisioner);
-            let env = one.env(a.compose.as_ref().unwrap(), "web")?.unwrap();
+            let env = one
+                .env(a.compose.as_ref().unwrap(), "web", Vec::new())?
+                .unwrap();
             let text = fs::read_to_string(env.path())?;
             ensure!(text.contains(&first.password) && !text.contains(&first.provisioner));
             ensure!(!a.describe().to_string().contains(&first.password));

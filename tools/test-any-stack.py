@@ -1,0 +1,162 @@
+"""Run ordinary Compose projects that have nothing in common, in a private manager.
+
+Each project counts visits in its own data service. The count must survive sleep, and Cradle must
+not need to know what any of the services are. Run after tools/build-mac.sh, from a Mac with a
+trusted local certificate. Images come from Docker Hub.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import runpy
+import secrets
+import shutil
+import subprocess as sp
+import tempfile
+import time
+
+lib = runpy.run_path(str(Path(__file__).with_name("test-compose.py")))
+probe = lib["probe"]
+
+STACKS = {
+    "python-postgres": """
+name: shop
+x-login: &login
+  POSTGRES_USER: dev
+  POSTGRES_PASSWORD: dev
+services:
+  web:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: ${DATABASE_HOST:-db}
+      <<: *login
+    command: sh -c "pip install -q --root-user-action=ignore pg8000 && exec python -u -c \\"$$APP\\""
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+  db:
+    image: postgres:17-alpine
+    environment: *login
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready -U dev -h 127.0.0.1
+      interval: 2s
+      retries: 30
+volumes:
+  pg:
+""",
+    "php-valkey": """
+services:
+  site:
+    image: php:8.4-cli-alpine
+    entrypoint: ["sh", "-c"]
+    command:
+      - echo '<?php $$s=fsockopen("counter",6379); fwrite($$s,"INCR visits\\r\\n"); echo "visits ".trim(fgets($$s),":\\r\\n");' > /tmp/i.php && exec php -S 0.0.0.0:8080 /tmp/i.php
+    ports: ["8080:8080"]
+    depends_on: [counter]
+  counter:
+    image: valkey/valkey:8-alpine
+    command: valkey-server --appendonly yes --appendfsync always
+""",
+}
+APP = (
+    "import os,pg8000.native as p,http.server as h;"
+    "c=p.Connection(os.environ['POSTGRES_USER'],host=os.environ['DATABASE_HOST'],password=os.environ['POSTGRES_PASSWORD']);"
+    "c.run('create table if not exists v(i int)');"
+    "g=lambda s:(c.run('insert into v values(1)'),s.send_response(200),s.end_headers(),"
+    "s.wfile.write(('visits %d'%c.run('select count(*) from v')[0][0]).encode()));"
+    "H=type('H',(h.BaseHTTPRequestHandler,),{'do_GET':g});"
+    "h.HTTPServer(('0.0.0.0',8000),H).serve_forever()"
+)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp").resolve())
+    parser.add_argument("--only", choices=STACKS)
+    args = parser.parse_args()
+    root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
+    print("Private test directory", root, flush=True)
+    exe, state = root / "devstack-mcp", root / "state"
+    shutil.copy2(args.binary, exe)
+    (state / "cache").mkdir(parents=True)
+    cache = args.binary.parent / "state/cache/lighter.tgz"
+    if cache.is_file():
+        shutil.copyfile(cache, state / "cache/lighter.tgz")
+    grant = state / "codex.grant"
+    grant.touch(mode=0o600)
+    grant.write_text("grant_" + secrets.token_hex(24))
+    daemon = sp.Popen([exe, "--daemon"])
+    paths, passed = [], False
+
+    def bridge(*argv):
+        out = sp.run([exe, *argv], text=True, capture_output=True)
+        assert out.returncode == 0, out.stderr
+        reply = json.loads(out.stdout)
+        assert reply.get("ok", True), reply.get("error")
+        return reply.get("data", reply)
+
+    def row(path):
+        return next(p for p in bridge("--list")["projects"] if p["root"] == str(path))
+
+    def ready(path):
+        for _ in range(600):
+            now = row(path)
+            if now["state"] == "ready":
+                return now["url"]
+            assert now["state"] != "failed", now
+            time.sleep(0.5)
+        raise AssertionError(now)
+
+    try:
+        for _ in range(200):
+            if (state / "cradle.sock").exists():
+                break
+            time.sleep(0.05)
+        for name, text in STACKS.items():
+            if args.only not in (None, name):
+                continue
+            path = root / name
+            path.mkdir()
+            paths.append(path)
+            text = text.replace("$$APP", APP)
+            (path / "compose.yaml").write_text(text)
+            for step in (["init", "-q", "-b", "main"], ["add", "-A"]):
+                sp.run(["/usr/bin/git", "-C", path, *step], check=True)
+            bridge("--approve", path, bridge("--discover", path)["approval"])
+            began = time.monotonic()
+            bridge("--start", path)
+            url = ready(path)
+            took = time.monotonic() - began
+            seen = [probe(url) for _ in range(2)]
+            assert [r[1] for r in seen] == ["200", "200"], seen
+            first, second = (int(r[0].split()[1]) for r in seen)
+            # Cradle's own readiness checks count as visits too.
+            assert second > first, seen
+            bridge("--sleep", path)
+            bridge("--start", path)
+            ready(path)
+            body, code = probe(url)
+            assert code == "200" and int(body.split()[1]) > second, body
+            print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
+        passed = True
+    finally:
+        for path in paths:
+            try:
+                if not passed:
+                    print(json.dumps(row(path))[:1500])
+                bridge("--sleep", path)
+            except Exception as error:
+                print("Inspect", path, error)
+        if daemon.poll() is None:
+            bridge("--quit")
+            daemon.wait(30)
+        if passed and not (state / "engine/docker.sock").exists():
+            shutil.rmtree(root)
+        else:
+            print("Kept for inspection", root)
+
+
+if __name__ == "__main__":
+    main()

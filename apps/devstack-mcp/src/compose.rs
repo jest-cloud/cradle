@@ -10,30 +10,32 @@ mod inputs;
 mod links;
 #[path = "compose_live.rs"]
 mod live;
+#[path = "compose_syntax.rs"]
+mod syntax;
 use crate::project::{Project, hash};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 type Map<T> = BTreeMap<String, T>;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Document {
-    services: Map<serde_yaml_ng::Value>,
-    #[serde(default)]
-    volumes: Map<Option<Map<serde_yaml_ng::Value>>>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 enum Build {
     Short(String),
-    Long { context: String },
+    Long {
+        context: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dockerfile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        args: Map<String>,
+    },
 }
 impl Build {
     fn context(&self) -> &str {
         match self {
-            Self::Short(c) | Self::Long { context: c } => c,
+            Self::Short(c) | Self::Long { context: c, .. } => c,
         }
     }
 }
@@ -73,6 +75,16 @@ fn pinned(input: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c))
     })
 }
+/// A tag can move, so only a digest counts as pinned. Services may use either.
+fn image_name(input: &str) -> bool {
+    pinned(input)
+        || (!input.is_empty()
+            && input.len() <= 255
+            && input.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && input
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c)))
+}
 fn zero(n: &usize) -> bool {
     *n == 0
 }
@@ -95,6 +107,14 @@ struct Service {
     healthy: Vec<String>,
     #[serde(default)]
     command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entrypoint: Vec<String>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    environment: Map<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    working_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
     #[serde(default)]
     depends_on: Vec<String>,
     #[serde(default)]
@@ -157,22 +177,17 @@ pub struct Placement {
     pub key: String,
     pub cost: u64,
 }
+pub struct Launch {
+    pub options: Vec<String>,
+    pub arguments: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
 fn valid(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
         && s.as_bytes()[0].is_ascii_lowercase()
         && s.bytes()
             .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
-}
-fn parse_port(value: &str) -> Result<u16> {
-    ensure!(
-        value.split(':').count() <= 2
-            && value
-                .split(':')
-                .all(|s| s.parse::<u16>().is_ok_and(|v| v > 0)),
-        "Use a single TCP port or host:container"
-    );
-    Ok(value.rsplit(':').next().unwrap().parse()?)
 }
 impl Recipe {
     pub fn parse(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> Result<Self> {
@@ -185,32 +200,24 @@ impl Recipe {
         repo: &str,
         catalog: Option<&str>,
     ) -> Result<Self> {
-        ensure!(
-            yaml.len() <= 262144 && !yaml.contains('$'),
-            "Compose interpolation and large manifests are unsupported"
-        );
-        let doc: Document = serde_yaml_ng::from_str(yaml)
-            .context("Review Compose services and remove unsupported top-level fields")?;
+        let doc = syntax::normalize(yaml)?;
         ensure!(
             (1..=32).contains(&doc.services.len()),
             "Choose 1 to 32 services"
         );
         let mut services = Map::new();
-        let mut exposed = Vec::new();
-        for (name, options) in &doc.volumes {
+        let exposed = doc.published;
+        for name in &doc.volumes {
             ensure!(
-                valid(name) && options.as_ref().is_none_or(Map::is_empty),
-                "Volume {name} must be a local named volume without options"
+                valid(name),
+                "Rename the volume {name}. Use up to 32 lowercase letters, numbers and hyphens."
             );
         }
         for (name, mut value) in doc.services {
-            ensure!(valid(&name), "Unsupported service name {name}");
-            for reserved in ["inputs", "count", "healthy"] {
-                ensure!(
-                    value.get(reserved).is_none(),
-                    "Unsupported Compose field in {name}"
-                );
-            }
+            ensure!(
+                valid(&name),
+                "Rename the service {name}. Use up to 32 lowercase letters, numbers and hyphens."
+            );
             let mut healthy = Vec::new();
             if value.get("depends_on").is_some_and(|v| v.is_mapping()) {
                 let deps: Map<Dependency> =
@@ -233,15 +240,15 @@ impl Recipe {
             let mut svc: Service=serde_yaml_ng::from_value(value).with_context(||format!("Unsupported Compose fields for {name}. Review the service and its dependencies."))?;
             svc.healthy = healthy;
             ensure!(
-                (svc.build.is_none() && pinned(&svc.image))
+                (svc.build.is_none() && image_name(&svc.image))
                     || (svc.build.is_some() && svc.image.is_empty()),
-                "Select one pinned image or local build for {name}"
+                "Add an image or a build to {name}"
             );
             let mut targets = BTreeSet::new();
             for item in &svc.volumes {
                 let (source, dest) = item.split_once(':').context("Use volume:/absolute/path")?;
                 ensure!(
-                    doc.volumes.contains_key(source)
+                    doc.volumes.iter().any(|v| v == source)
                         && dest.starts_with('/')
                         && dest.len() > 1
                         && dest[1..].split('/').all(|p| !p.is_empty()
@@ -266,15 +273,15 @@ impl Recipe {
                 Health::seconds(&h.timeout, 3)?;
             }
             ensure!(
-                svc.command.iter().all(|s| !s.contains('\0')),
-                "Invalid argv for {name}"
+                svc.command
+                    .iter()
+                    .chain(&svc.entrypoint)
+                    .chain(&svc.user)
+                    .chain(&svc.working_dir)
+                    .all(|s| !s.contains('\0'))
+                    && svc.working_dir.as_ref().is_none_or(|d| d.starts_with('/')),
+                "Review the command, user and working_dir for {name}"
             );
-            for item in &svc.expose {
-                parse_port(item)?;
-            }
-            for item in &svc.ports {
-                exposed.push((name.clone(), parse_port(item)?));
-            }
             services.insert(name, svc);
         }
         let config = policy.map(toml::from_str::<Policy>).transpose()?;
@@ -296,17 +303,24 @@ impl Recipe {
                 .context("Missing HTTP port")?;
             (web, port)
         } else {
-            ensure!(
-                exposed.len() == 1,
-                "Choose one HTTP app port in compose.yaml or add a reviewed cradle.toml"
-            );
-            exposed[0].clone()
+            let names: Vec<_> = exposed.iter().map(|(name, _)| name.as_str()).collect();
+            match (&doc.open, &exposed[..]) {
+                (Some(open), _) => exposed
+                    .iter()
+                    .find(|(name, _)| name == open)
+                    .cloned()
+                    .with_context(|| format!("Add the port that people open to {open}"))?,
+                (None, [only]) => only.clone(),
+                (None, []) => anyhow::bail!("Add ports to the service that people open"),
+                _ => anyhow::bail!(
+                    "Several services publish a port: {}. Add x-cradle: {{open: true}} to the one that people open.",
+                    names.join(", ")
+                ),
+            }
         };
         ensure!(
-            port > 0
-                && services.contains_key(&web)
-                && exposed.iter().all(|(n, v)| n == &web && *v == port),
-            "Only the selected app service may publish a port"
+            port > 0 && services.contains_key(&web),
+            "Review the service that people open"
         );
         for (name, s) in &services {
             for dep in &s.healthy {
@@ -435,9 +449,34 @@ impl Recipe {
     pub fn health_dependencies(&self, name: &str) -> &[String] {
         &self.services[name].healthy
     }
-    pub fn command(&self, service: &str) -> (&str, &[String]) {
+    pub fn image(&self, service: &str) -> &str {
+        &self.services[service].image
+    }
+    /// The container's options and arguments with this worktree's own name.
+    pub fn launch(&self, p: &Project, service: &str) -> Launch {
         let s = &self.services[service];
-        (&s.image, &s.command)
+        let own = p.scoped_name();
+        let fill = |text: &String| text.replace(syntax::NAME, &own);
+        let mut options = Vec::new();
+        for (flag, value) in [("--workdir", &s.working_dir), ("--user", &s.user)] {
+            if let Some(value) = value {
+                options.extend([flag.to_owned(), fill(value)]);
+            }
+        }
+        let mut arguments: Vec<_> = s.entrypoint.iter().map(fill).collect();
+        if !arguments.is_empty() {
+            options.extend(["--entrypoint".to_owned(), arguments.remove(0)]);
+        }
+        arguments.extend(s.command.iter().map(fill));
+        Launch {
+            options,
+            arguments,
+            env: s
+                .environment
+                .iter()
+                .map(|(key, value)| (key.clone(), fill(value)))
+                .collect(),
+        }
     }
 }
 
@@ -462,7 +501,7 @@ mod tests {
             "env_file: .env",
             "privileged: true",
             "command: ['$HOME']",
-            "build: .",
+            "volumes: ['/var/run/docker.sock:/s']",
             "depends_on: [web]",
         ] {
             assert!(p(&format!("{data}    {bad}\n")).is_err(), "{bad}");
@@ -521,9 +560,7 @@ mod review_tests {
             ("cache:/data", "/etc:/data"),
             ("cache:/data", "cache:/a/../b"),
             ("cache: {}", "cache: {external: true}"),
-            ("CMD", "CMD-SHELL"),
             ("'check'", "''"),
-            ("2s", "900s"),
             ("service_healthy", "service_completed_successfully"),
             ("volumes: ['cache:/data']", "privileged: true"),
             ("    ports:", "    inputs: injected\n    ports:"),

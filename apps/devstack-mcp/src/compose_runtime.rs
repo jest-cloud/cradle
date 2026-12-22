@@ -237,7 +237,8 @@ async fn create(
     provision: &mut Provision<'_, impl StartJournal>,
 ) -> Result<String> {
     let recipe = p.compose.as_ref().unwrap();
-    let (source, cmd) = recipe.command(&row.service);
+    let source = recipe.image(&row.service);
+    let launch = recipe.launch(p, &row.service);
     let built;
     let shared = recipe.catalog_image(row);
     let stage = if shared.is_some() {
@@ -294,12 +295,18 @@ async fn create(
     if let Some(tenant) = account {
         covered.extend(tenant.volumes());
     }
+    // An image can declare folders that hold data. Compose gives those a new
+    // volume each time. Keep one per worktree, so data survives sleep.
+    let undeclared: Vec<String> = implicit
+        .as_object()
+        .into_iter()
+        .flat_map(|obj| obj.keys())
+        .filter(|target| !covered.contains(target.as_str()))
+        .cloned()
+        .collect();
     ensure!(
-        implicit.is_null()
-            || implicit
-                .as_object()
-                .is_some_and(|obj| obj.keys().all(|k| covered.contains(k.as_str()))),
-        "Declare private named volumes for each image volume"
+        undeclared.is_empty() || row.scope == "worktree",
+        "Name a volume for each folder that the shared image keeps data in"
     );
     let mut mounts = Vec::new();
     let mut storage: Vec<_> = recipe
@@ -312,6 +319,14 @@ async fn create(
             )
         })
         .collect();
+    for target in &undeclared {
+        let name = crate::project::hash(format!("{}:{target}", row.service));
+        storage.push((
+            format!("cradle-{}-auto-{}", p.env(), &name[..12]),
+            target,
+            p.identity.clone(),
+        ));
+    }
     if let Some(tenant) = account {
         for target in tenant.volumes() {
             let owner = crate::project::hash(format!("adapter-{}-{target}", row.key));
@@ -366,7 +381,7 @@ async fn create(
     for mount in &mounts {
         args.extend(["--mount", mount]);
     }
-    let env = access.env(recipe, &row.service)?;
+    let env = access.env(recipe, &row.service, launch.env)?;
     if let Some(env) = &env {
         args.extend([
             "--env-file",
@@ -378,8 +393,23 @@ async fn create(
         args.push(image);
         args.extend(account.command());
     } else {
+        // Official images often start as root, take ownership of their data
+        // folder and then drop to their own user. These are fewer than
+        // Docker's defaults, and nothing can gain more.
+        for capability in [
+            "CHOWN",
+            "DAC_OVERRIDE",
+            "FOWNER",
+            "KILL",
+            "NET_BIND_SERVICE",
+            "SETGID",
+            "SETUID",
+        ] {
+            args.extend(["--cap-add", capability]);
+        }
+        args.extend(launch.options.iter().map(String::as_str));
         args.push(image);
-        args.extend(cmd.iter().map(String::as_str));
+        args.extend(launch.arguments.iter().map(String::as_str));
     }
     provision.container(vm, &row.key, &args).await
 }
