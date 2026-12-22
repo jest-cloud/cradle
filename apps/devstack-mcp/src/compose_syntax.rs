@@ -4,7 +4,9 @@
 //! it only matters to a long-running Docker host.
 use super::{Map, settings::EnvFile};
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
+use std::collections::BTreeSet;
 
 /// Stands for the worktree's own name until launch, so that every worktree of
 /// a project has the same approval. YAML can't contain this character.
@@ -33,21 +35,49 @@ pub fn setting_name(name: &str) -> bool {
 
 /// These change nothing about a local environment that Cradle starts, stops
 /// and connects by itself.
-const IGNORED: [&str; 14] = [
+const IGNORED: [&str; 28] = [
     "attach",
+    "blkio_config",
+    "cap_drop",
     "container_name",
+    "cpu_count",
+    "cpu_shares",
+    "cpus",
+    "cpuset",
+    "develop",
     "hostname",
     "init",
     "labels",
     "logging",
     "mem_reservation",
+    "mem_swappiness",
+    "memswap_limit",
     "networks",
+    "oom_kill_disable",
+    "oom_score_adj",
+    "pids_limit",
+    "platform",
     "pull_policy",
+    "read_only",
     "restart",
     "stdin_open",
     "stop_grace_period",
     "stop_signal",
     "tty",
+];
+
+/// Extra abilities that stay inside the service's own container. Databases and
+/// debuggers ask for them.
+const HARMLESS: [&str; 3] = ["IPC_LOCK", "SYS_NICE", "SYS_PTRACE"];
+/// Every service already has these.
+const GRANTED: [&str; 7] = [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETGID",
+    "SETUID",
 ];
 
 pub struct Normal {
@@ -58,14 +88,26 @@ pub struct Normal {
     /// The service people open, when the file names it.
     pub open: Option<String>,
     pub sharing: Map<Sharing>,
+    /// What works differently here than in Docker Compose.
+    pub notes: Vec<String>,
+}
+
+/// One file that Compose puts in a container by itself, from `secrets` or
+/// `configs`. Text can hold the name of a setting, never its value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Supply {
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 fn blocked(field: &str) -> Option<&'static str> {
     Some(match field {
         "privileged"
-        | "cap_add"
         | "devices"
-        | "security_opt"
         | "sysctls"
         | "cgroup_parent"
         | "device_cgroup_rules"
@@ -73,9 +115,7 @@ fn blocked(field: &str) -> Option<&'static str> {
         "network_mode" | "pid" | "ipc" | "extra_hosts" | "dns" => {
             "Every environment has its own private network, and services reach each other by name."
         }
-        "platform" => "Services run on Apple silicon. Use an image that supports arm64.",
-        "extends" | "secrets" | "configs" | "links" | "volumes_from" | "tmpfs" | "ulimits"
-        | "shm_size" | "read_only" | "develop" => "Cradle doesn't support it yet.",
+        "extends" | "volumes_from" => "Cradle doesn't support it yet.",
         _ => return None,
     })
 }
@@ -317,22 +357,30 @@ fn pairs(value: &Value, what: &str, vars: &Vars) -> Result<Map<String>> {
     Ok(out)
 }
 
-fn port(value: &Value) -> Result<u16> {
-    let text = match value {
-        Value::Mapping(map) => map.get("target").and_then(scalar),
-        other => scalar(other),
-    }
-    .context("Review the ports")?;
-    let (text, protocol) = text.split_once('/').unwrap_or((&text, "tcp"));
-    ensure!(protocol == "tcp", "Only TCP ports can be used, not {text}");
+/// The container's port, and whether it's one that a browser could open.
+fn port(value: &Value) -> Result<(u16, bool)> {
+    let (text, protocol) = match value {
+        Value::Mapping(map) => (
+            map.get("target").and_then(scalar),
+            map.get("protocol").and_then(scalar),
+        ),
+        other => (scalar(other), None),
+    };
+    let text = text.context("Review the ports")?;
+    let (text, protocol) = match text.split_once('/') {
+        Some((text, protocol)) => (text, protocol.to_owned()),
+        None => (text.as_str(), protocol.unwrap_or_else(|| "tcp".into())),
+    };
     let target = text.rsplit(':').next().unwrap_or(text);
-    target
+    // A range starts with the port that matters most.
+    let first = target.split('-').next().unwrap_or(target);
+    let port = first
         .parse()
         .ok()
         .filter(|p| *p > 0)
-        .with_context(|| format!("Use one port at a time, not {text}"))
+        .with_context(|| format!("Review the port {text}"))?;
+    Ok((port, protocol == "tcp"))
 }
-
 /// Compose durations such as 1m30s. Cradle checks only during startup, so a
 /// long interval would just make people wait.
 fn seconds(value: &Value) -> Result<u64> {
@@ -506,25 +554,26 @@ fn mount(name: &str, index: usize, value: &Value, volumes: &mut Vec<String>) -> 
         );
         return Ok(Mount::Checkout(source, target));
     }
-    ensure!(!read_only, "Cradle can't mount {source} as read-only yet.");
-    Ok(Mount::Volume(format!("{source}:{target}")))
+    let mode = if read_only { ":ro" } else { "" };
+    Ok(Mount::Volume(format!("{source}:{target}{mode}")))
 }
 
-fn depends(value: &Value) -> Result<Value> {
+fn depends(value: &Value, known: &BTreeSet<&str>) -> Result<Value> {
     let Value::Mapping(map) = value else {
         return Ok(value.clone());
     };
     let mut out = Mapping::new();
     for (dep, row) in map {
+        // Compose also starts without a service that is optional and missing.
+        if row.get("required").and_then(Value::as_bool) == Some(false)
+            && !dep.as_str().is_some_and(|dep| known.contains(dep))
+        {
+            continue;
+        }
         let condition = row
             .get("condition")
             .and_then(Value::as_str)
             .unwrap_or("service_started");
-        ensure!(
-            condition != "service_completed_successfully",
-            "Cradle can't wait for {} to finish yet.",
-            dep.as_str().unwrap_or("a service")
-        );
         let mut only = Mapping::new();
         only.insert("condition".into(), condition.into());
         out.insert(dep.clone(), Value::Mapping(only));
@@ -543,7 +592,8 @@ fn build(value: &Value, vars: &Vars) -> Result<Value> {
     );
     for (key, value) in map {
         match key.as_str().unwrap_or_default() {
-            "context" | "tags" | "labels" | "pull" => {}
+            "context" | "tags" | "labels" | "pull" | "cache_from" | "cache_to" | "no_cache"
+            | "platforms" | "provenance" | "sbom" | "shm_size" => {}
             key @ ("dockerfile" | "target") => {
                 let text = scalar(value).with_context(|| format!("Review build.{key}"))?;
                 out.insert(key.into(), text.into());
@@ -562,6 +612,82 @@ fn build(value: &Value, vars: &Vars) -> Result<Value> {
     Ok(Value::Mapping(out))
 }
 
+fn one_or_more(value: &Value) -> Result<Vec<String>> {
+    match value {
+        Value::Sequence(items) => items
+            .iter()
+            .map(|item| scalar(item).context("Use text for each item"))
+            .collect(),
+        one => Ok(vec![scalar(one).context("Use text or a list")?]),
+    }
+}
+/// The files that `secrets` or `configs` at the top of the file describe.
+fn declared(root: &Mapping, kind: &str, vars: &Vars) -> Result<Map<Supply>> {
+    let mut found = Map::new();
+    let Some(map) = root.get(kind).and_then(Value::as_mapping) else {
+        return Ok(found);
+    };
+    for (name, value) in map {
+        let name = name.as_str().with_context(|| format!("Review {kind}"))?;
+        let text = |key: &str| value.get(key).and_then(Value::as_str);
+        let hidden = Vars {
+            hidden: true,
+            ..*vars
+        };
+        let (file, content) = if let Some(path) = text("file") {
+            let path = interpolate(path, vars)?;
+            let path = path.strip_prefix("./").unwrap_or(&path).to_owned();
+            ensure!(
+                super::inputs::safe_relative(&path),
+                "{path} is outside this checkout. Use a file inside it for {name}."
+            );
+            (Some(path), None)
+        } else if let Some(setting) = text("environment") {
+            (
+                None,
+                Some(interpolate(&format!("${{{setting}}}"), &hidden)?),
+            )
+        } else if let Some(content) = text("content") {
+            (None, Some(interpolate(content, &hidden)?))
+        } else {
+            bail!("Give {name} under {kind} a file, or an environment name that .env sets.")
+        };
+        found.insert(
+            name.to_owned(),
+            Supply {
+                target: String::new(),
+                file,
+                text: content,
+            },
+        );
+    }
+    Ok(found)
+}
+fn supplied(item: &Value, secret: bool, known: &Map<Supply>) -> Result<Supply> {
+    let text = |key: &str| item.get(key).and_then(scalar);
+    let source = scalar(item)
+        .or_else(|| text("source"))
+        .context("Name the secret or config")?;
+    let target = text("target").unwrap_or_else(|| source.clone());
+    let target = match (target.starts_with('/'), secret) {
+        (true, _) => target,
+        (false, true) => format!("/run/secrets/{target}"),
+        (false, false) => format!("/{target}"),
+    };
+    ensure!(
+        target.len() <= 512
+            && target[1..].split('/').all(|p| !matches!(p, "" | "." | "..")
+                && !p.contains(['\0', '\\', '\n', NAME.chars().next().unwrap_or_default()])),
+        "Use an absolute path for {source}, not {target}"
+    );
+    let found = known
+        .get(&source)
+        .with_context(|| format!("Describe {source} at the end of the Compose file"))?;
+    Ok(Supply {
+        target,
+        ..found.clone()
+    })
+}
 fn env_files(value: &Value) -> Result<Vec<EnvFile>> {
     let list = match value {
         Value::Sequence(items) => items.clone(),
@@ -594,17 +720,28 @@ fn service(
     value: Value,
     volumes: &mut Vec<String>,
     vars: &Vars,
-) -> Result<(Value, Vec<u16>)> {
+    known: &BTreeSet<&str>,
+    supplies: &[Map<Supply>; 2],
+) -> Result<(Value, Vec<(u16, bool)>)> {
     let map = value.as_mapping().context("Describe the service")?;
     let mut out = Mapping::new();
+    let mut flags: Vec<String> = Vec::new();
+    let mut files = Vec::new();
+    if let Some(platform) = map.get("platform").and_then(scalar) {
+        ensure!(
+            platform.starts_with("linux/arm64"),
+            "It asks for {platform}, and services run on Apple silicon. If the image supports arm64, remove platform."
+        );
+    }
     let mut published = Vec::new();
+    let mut linked: Vec<String> = Vec::new();
     for (key, value) in map {
         let key = key.as_str().context("Review the field names")?;
         if value.is_null() || key.starts_with("x-") || IGNORED.contains(&key) {
             continue;
         }
         let new = match key {
-            "privileged" | "read_only" if value.as_bool() == Some(false) => continue,
+            "privileged" if value.as_bool() == Some(false) => continue,
             "image" | "working_dir" | "user" => scalar(value)
                 .with_context(|| format!("Use text for {key}"))?
                 .into(),
@@ -618,12 +755,89 @@ fn service(
                 );
                 continue;
             }
-            "depends_on" => depends(value)?,
+            "depends_on" => depends(value, known)?,
             "healthcheck" => match health(value)? {
                 Some(health) => health,
                 None => continue,
             },
             "profiles" => continue,
+            "shm_size" => {
+                flags.extend(["--shm-size".into(), format!("{}m", memory(value)?)]);
+                continue;
+            }
+            "tmpfs" => {
+                for item in one_or_more(value)? {
+                    let path = item.split(':').next().unwrap_or_default();
+                    ensure!(
+                        path.starts_with('/') && !item.contains(['\0', '\u{1}']),
+                        "Use an absolute path for tmpfs, not {item}"
+                    );
+                    flags.extend(["--tmpfs".into(), item]);
+                }
+                continue;
+            }
+            "ulimits" => {
+                for (kind, limit) in value.as_mapping().context("Review ulimits")? {
+                    let kind = kind.as_str().unwrap_or_default();
+                    let number = |v: Option<&Value>| v.and_then(Value::as_i64);
+                    let text = match limit {
+                        Value::Mapping(map) => number(map.get("soft"))
+                            .zip(number(map.get("hard")))
+                            .map(|(soft, hard)| format!("{soft}:{hard}")),
+                        one => number(Some(one)).map(|n| n.to_string()),
+                    };
+                    ensure!(
+                        !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_lowercase()),
+                        "Review the names under ulimits"
+                    );
+                    let text = text.with_context(|| format!("Use numbers for ulimits.{kind}"))?;
+                    flags.extend(["--ulimit".into(), format!("{kind}={text}")]);
+                }
+                continue;
+            }
+            "cap_add" => {
+                for item in one_or_more(value)? {
+                    let name = item.to_ascii_uppercase();
+                    let name = name.strip_prefix("CAP_").unwrap_or(&name);
+                    if HARMLESS.contains(&name) {
+                        flags.extend(["--cap-add".into(), name.to_owned()]);
+                    } else {
+                        ensure!(
+                            GRANTED.contains(&name),
+                            "Remove {item} from cap_add. Cradle doesn't give containers extra access to the system."
+                        );
+                    }
+                }
+                continue;
+            }
+            // Every service already runs this way.
+            "security_opt" => {
+                ensure!(
+                    one_or_more(value)?
+                        .iter()
+                        .all(|o| o.starts_with("no-new-privileges")),
+                    "Remove security_opt. Cradle doesn't give containers extra access to the system."
+                );
+                continue;
+            }
+            "links" => {
+                linked = one_or_more(value)?;
+                ensure!(
+                    linked.iter().all(|l| !l.contains(':')),
+                    "Remove the other names under links. Services reach each other by service name."
+                );
+                continue;
+            }
+            "secrets" | "configs" => {
+                let secret = key == "secrets";
+                for item in value
+                    .as_sequence()
+                    .with_context(|| format!("Use a list for {key}"))?
+                {
+                    files.push(supplied(item, secret, &supplies[usize::from(!secret)])?);
+                }
+                continue;
+            }
             // Only the memory limit applies to one copy on one Mac.
             "mem_limit" | "deploy" => {
                 let limit = if key == "deploy" {
@@ -666,6 +880,15 @@ fn service(
             },
         };
         out.insert(key.into(), new);
+    }
+    if !linked.is_empty() && !out.contains_key("depends_on") {
+        out.insert("depends_on".into(), serde_yaml_ng::to_value(linked)?);
+    }
+    if !flags.is_empty() {
+        out.insert("flags".into(), serde_yaml_ng::to_value(flags)?);
+    }
+    if !files.is_empty() {
+        out.insert("supplies".into(), serde_yaml_ng::to_value(files)?);
     }
     // A service with both runs the build. The name only tags the result.
     if out.contains_key("build") {
@@ -731,6 +954,13 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     Ok((open, shared.then_some(rules)))
 }
 
+/// Compose starts these only when someone asks for the profile.
+fn optional(service: &Value) -> bool {
+    service
+        .get("profiles")
+        .and_then(Value::as_sequence)
+        .is_some_and(|p| !p.is_empty())
+}
 pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
     let vars = Vars {
         values: env,
@@ -751,7 +981,7 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
         ensure!(
             matches!(
                 key,
-                "services" | "volumes" | "networks" | "name" | "version"
+                "services" | "volumes" | "networks" | "name" | "version" | "secrets" | "configs"
             ) || key.starts_with("x-"),
             "Cradle doesn't support {key} at the top of compose.yaml yet."
         );
@@ -779,23 +1009,29 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
         .get("services")
         .and_then(Value::as_mapping)
         .context("Add services to compose.yaml")?;
+    let supplies = [
+        declared(root, "secrets", &vars)?,
+        declared(root, "configs", &vars)?,
+    ];
+    let known: BTreeSet<_> = listed
+        .iter()
+        .filter(|(_, value)| !optional(value))
+        .filter_map(|(name, _)| name.as_str())
+        .collect();
+    let mut notes = Vec::new();
     let mut services = Map::new();
     let mut published = Vec::new();
     let mut open = None;
     let mut sharing = Map::new();
     for (name, value) in listed {
         let name = name.as_str().context("Review the service names")?;
-        // Compose starts these only when someone asks for the profile.
-        if value
-            .get("profiles")
-            .and_then(Value::as_sequence)
-            .is_some_and(|p| !p.is_empty())
-        {
+        if optional(value) {
+            notes.push(format!("{name} is off, because it belongs to a profile."));
             continue;
         }
         let mut value = value.clone();
         let (value, ports) = interpolate_all(&mut value, &vars)
-            .and_then(|()| service(name, value, &mut volumes, &private))
+            .and_then(|()| service(name, value, &mut volumes, &private, &known, &supplies))
             .with_context(|| format!("Review {name} in compose.yaml"))?;
         if let Some(own) = listed.get(name).and_then(|v| v.get("x-cradle")) {
             let (opens, rules) =
@@ -808,8 +1044,17 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
                 sharing.insert(name.to_owned(), rules);
             }
         }
-        if let Some(first) = ports.first() {
+        if let Some((first, _)) = ports.iter().find(|(_, tcp)| *tcp) {
             published.push((name.to_owned(), *first));
+        }
+        if listed
+            .get(name)
+            .and_then(|v| v.get("develop"))
+            .is_some_and(|v| !v.is_null())
+        {
+            notes.push(format!(
+                "{name} uses develop, which Cradle ignores. Mount its source folder under volumes to see edits right away."
+            ));
         }
         services.insert(name.to_owned(), value);
     }
@@ -820,6 +1065,7 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
         published,
         open,
         sharing,
+        notes,
     })
 }
 
@@ -974,8 +1220,14 @@ mod tests {
             ("volumes: ['./a/../../b:/s']", "outside this checkout"),
             ("environment: [MISSING]", "MISSING has no value"),
             ("environment: {A: \"x\\ny\"}", "one line"),
-            ("ports: ['53:53/udp']", "Only TCP"),
-            ("ports: ['3000-3005:3000-3005']", "one port at a time"),
+            ("cap_add: [NET_ADMIN]", "Remove NET_ADMIN"),
+            (
+                "security_opt: ['seccomp:unconfined']",
+                "Remove security_opt",
+            ),
+            ("platform: linux/amd64", "Apple silicon"),
+            ("tmpfs: data", "absolute path"),
+            ("secrets: [gone]", "Describe gone"),
             ("inputs: injected", "doesn't know the field inputs"),
         ] {
             let error = refusal(fields);
@@ -985,11 +1237,62 @@ mod tests {
             );
         }
         assert!(one("privileged: false").is_ok());
-        assert!(normalize("services: {}\nsecrets: {}", &env()).is_err());
+        for secret in ["{file: ../key}", "{file: ~/.ssh/id}", "{external: true}"] {
+            let yaml = format!("services: {{}}\nsecrets: {{a: {secret}}}");
+            assert!(normalize(&yaml, &env()).is_err(), "{secret}");
+        }
         assert!(
             normalize("services: {}\nvolumes: {d: {external: true}}", &env()).is_err(),
             "an external volume belongs to something else"
         );
+    }
+
+    #[test]
+    fn container_options_and_supplied_files_are_kept() {
+        let read = one("shm_size: 256m\nulimits: {nofile: {soft: 1, hard: 2}, nproc: 9}\ncap_add: [CAP_SYS_NICE, chown]\ntmpfs: /run:size=1m\nsecurity_opt: ['no-new-privileges:true']\nread_only: true\nlinks: [db]").unwrap();
+        assert_eq!(
+            serde_yaml_ng::from_value::<Vec<String>>(read["flags"].clone()).unwrap(),
+            [
+                "--shm-size",
+                "256m",
+                "--ulimit",
+                "nofile=1:2",
+                "--ulimit",
+                "nproc=9",
+                "--cap-add",
+                "SYS_NICE",
+                "--tmpfs",
+                "/run:size=1m"
+            ]
+        );
+        assert_eq!(read["depends_on"][0], "db");
+        let doc = normalize(
+            "services:\n  web:\n    image: any\n    ports: ['53:53/udp', '3000-3005:3000-3005']\n    secrets: [key, {source: token, target: t}]\n    configs: [{source: conf, target: /etc/a.conf}]\n    depends_on: {later: {condition: service_started, required: false}}\n    develop: {watch: []}\n  later: {image: any, profiles: [x]}\nsecrets: {key: {file: ./db/key.txt}, token: {environment: TOKEN}}\nconfigs: {conf: {content: 'a=${TOKEN}'}}\n",
+            &env(),
+        )
+        .unwrap();
+        let files: Vec<Supply> =
+            serde_yaml_ng::from_value(doc.services["web"]["supplies"].clone()).unwrap();
+        let shown = files
+            .iter()
+            .map(|f| (f.target.as_str(), f.file.as_deref(), f.text.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                ("/run/secrets/key", Some("db/key.txt"), None),
+                ("/run/secrets/t", None, Some("\u{2}TOKEN\u{3}")),
+                ("/etc/a.conf", None, Some("a=\u{2}TOKEN\u{3}")),
+            ]
+        );
+        assert_eq!(doc.published, [("web".to_owned(), 3000)]);
+        assert!(
+            doc.services["web"]["depends_on"]
+                .as_mapping()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(doc.notes.len(), 2, "{:?}", doc.notes);
     }
 
     #[test]

@@ -13,6 +13,11 @@ use std::{
 const DOCKER_ARCHIVE: &str =
     "https://download.docker.com/mac/static/stable/aarch64/docker-28.3.3.tgz";
 const DOCKER_DIGEST: &str = "f247a62e69cc94b0c6d686c9d666ecf7645caa167e52e90864a6eb7a2ab08ec7";
+// Docker keeps its builder's client separate from the CLI. Projects that only
+// use ready-made images never need it, so fetch it with the first build.
+const BUILDX: &str =
+    "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-arm64";
+const BUILDX_DIGEST: &str = "7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4";
 const MKCERT: &str =
     "https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-darwin-arm64";
 pub const MKCERT_DIGEST: &str = "c8af0df44bce04359794dad8ea28d750437411d632748049d08644ffb66a60c6";
@@ -144,6 +149,21 @@ fn stage_tools(from: &Path, cache: &Path, install: bool) -> Result<Vec<&'static 
         staged.push("mkcert");
     }
     Ok(staged)
+}
+/// The verified build client, from this manager's own cache.
+pub fn builder(state: &Path) -> Result<PathBuf> {
+    let cache = state.join("cache");
+    let file = cache.join("docker-buildx");
+    if verify(&file, BUILDX_DIGEST).is_ok() {
+        return Ok(file);
+    }
+    private_dir(&cache)?;
+    let staging = tempfile::tempdir_in(&cache)?;
+    let new = staging.path().join("docker-buildx");
+    download(BUILDX, &new, BUILDX_DIGEST).context("Could not download Docker's build tool")?;
+    tool(&new, BUILDX_DIGEST)?;
+    fs::rename(new, &file)?;
+    Ok(file)
 }
 pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<Value> {
     ensure!(

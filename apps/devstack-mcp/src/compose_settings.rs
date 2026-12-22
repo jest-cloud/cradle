@@ -28,7 +28,7 @@ pub struct Settings {
     own: String,
 }
 
-fn read(folder: &Path, folders: &[PathBuf], file: &str) -> Result<Option<String>> {
+fn read(folder: &Path, folders: &[PathBuf], file: &str) -> Result<Option<Vec<u8>>> {
     let path = folder.join(file);
     let Ok(real) = path.canonicalize() else {
         return Ok(None);
@@ -41,14 +41,10 @@ fn read(folder: &Path, folders: &[PathBuf], file: &str) -> Result<Option<String>
     );
     let source = fs::File::open(&real).with_context(|| format!("Could not read {file}"))?;
     ensure!(source.metadata()?.is_file(), "{file} isn't a file");
-    let mut text = String::new();
-    source
-        .take(262_145)
-        .read_to_string(&mut text)
-        .ok()
-        .with_context(|| format!("{file} isn't plain text"))?;
-    ensure!(text.len() <= 262_144, "{file} is over 256 KiB");
-    Ok(Some(text))
+    let mut data = Vec::new();
+    source.take(262_145).read_to_end(&mut data)?;
+    ensure!(data.len() <= 262_144, "{file} is over 256 KiB");
+    Ok(Some(data))
 }
 
 impl Settings {
@@ -81,13 +77,22 @@ impl Settings {
         found.own = p.scoped_name();
         Ok(found)
     }
-    pub fn file(&self, file: &str) -> Result<Option<Map<String>>> {
+    pub fn raw(&self, file: &str) -> Result<Option<Vec<u8>>> {
         for folder in &self.folders {
-            if let Some(text) = read(folder, &self.folders, file)? {
-                return Ok(Some(parse(&text, file, &self.values)?));
+            if let Some(data) = read(folder, &self.folders, file)? {
+                return Ok(Some(data));
             }
         }
         Ok(None)
+    }
+    pub fn file(&self, file: &str) -> Result<Option<Map<String>>> {
+        let Some(data) = self.raw(file)? else {
+            return Ok(None);
+        };
+        let text = String::from_utf8(data)
+            .ok()
+            .with_context(|| format!("{file} isn't plain text"))?;
+        Ok(Some(parse(&text, file, &self.values)?))
     }
     /// Replace the placeholders that an approval holds.
     pub fn fill(&self, text: &str) -> Result<String> {

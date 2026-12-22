@@ -104,6 +104,9 @@ struct State {
     current: Option<String>,
     snapshot: String,
     sync_error: bool,
+    /// The checkout whose images still have to be built, while older ones run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outdated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retiring: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,7 @@ impl State {
             current: None,
             snapshot: String::new(),
             sync_error: false,
+            outdated: None,
             retiring: None,
             retention: None,
         }
@@ -409,7 +413,9 @@ impl Entry {
             return Ok(());
         };
         let snap = p.sources()?;
-        let changed = w.files != snap;
+        let now_running = snap.clone().with_images_of(&w.files);
+        let outdated = (now_running != snap).then(|| snap.key());
+        let changed = w.files != now_running;
         if changed {
             if let Some(binding) = self.state.lock().await.binding.clone() {
                 self.pool.confirm(p, &binding).await?;
@@ -423,20 +429,20 @@ impl Entry {
                 let Some(binding) = state.binding.as_mut() else {
                     anyhow::bail!("Missing private binding");
                 };
-                binding.files.0.clear();
+                binding.files.forget();
                 state.snapshot.clear();
                 if let Err(error) = self.save(&mut state) {
-                    w.files.0.clear();
+                    w.files.forget();
                     return Err(error);
                 }
             }
             if let Err(error) = self.pool.sync(p, w, &snap).await {
                 if p.live_reload() || p.mounts_code() {
-                    w.files.0.clear();
+                    w.files.forget();
                 }
                 return Err(error);
             }
-            w.files = snap;
+            w.files = now_running;
             self.route.activity.store(now(), SeqCst);
         }
         let mut s = self.state.lock().await;
@@ -444,6 +450,13 @@ impl Entry {
             return Ok(());
         }
         s.sync_error = false;
+        if outdated != s.outdated {
+            if outdated.is_some() && s.outdated.is_none() {
+                s.event("Files that an image was built from changed. The app still runs the older build. Sleep it and start it again to rebuild.");
+            }
+            s.outdated = outdated;
+            self.record(&mut s);
+        }
         if changed {
             s.event("Worktree edits applied to the private service.");
             s.snapshot = w.files.key();
@@ -500,6 +513,16 @@ impl Entry {
                     .await
                     .event("Starting the approved Compose services.");
                 let private = self.state.lock().await.private.clone();
+                let older = self.state.lock().await.binding.clone();
+                if let Some(binding) = older {
+                    self.route.port.store(0, SeqCst);
+                    self.pool.confirm(p, &binding).await?;
+                    self.pool.stop(p).await?;
+                    *self.worker.lock().await = None;
+                    let mut s = self.state.lock().await;
+                    s.binding = None;
+                    self.save(&mut s)?;
+                }
                 let worker = self.pool.start(p, &key, &private, self.as_ref()).await?;
                 self.attach(worker).await;
                 // The first start of an ordinary project often installs its
@@ -565,6 +588,7 @@ impl Entry {
                 self.route.waking.store(false, SeqCst);
                 s.snapshot = key;
                 s.sync_error = false;
+                s.outdated = None;
                 s.finish(true, "Compose environment passed HTTPS verification.");
                 self.record(&mut s);
             }
@@ -638,6 +662,9 @@ impl Entry {
             }
             if !valid || s.sync_error {
                 warn.push("Source updates are paused. Review this checkout in Cradle.");
+            }
+            if s.outdated.is_some() && s.state == "ready" {
+                warn.push(OUTDATED);
             }
             let mut urls = vec![];
             if s.state == "ready" && valid && !s.sync_error {
@@ -755,13 +782,20 @@ impl Entry {
                     "Another operation is running. Poll status and retry.",
                 );
             }
-            if s.state == "ready" && s.snapshot != digest {
+            let rebuild = s.state == "ready" && s.outdated.as_ref() == Some(&digest);
+            if rebuild && s.leases.values().any(|l| l.owner != who && l.end > now()) {
+                return fail(
+                    "IN_USE",
+                    "Another session is using this environment, and a rebuild would restart it. Try again when that session is done.",
+                );
+            }
+            if s.state == "ready" && s.snapshot != digest && !rebuild {
                 return fail(
                     "CONFLICT",
                     "An edit is still syncing. Poll status and replan.",
                 );
             }
-            if !joining && s.state != "ready" {
+            if !joining && (s.state != "ready" || rebuild) {
                 let quote = self.quote(s.state == "sleeping", true, &private).await;
                 if let Some(message) = quote.blocked {
                     return fail("CAPACITY", &message);
@@ -779,7 +813,7 @@ impl Entry {
                 },
             );
             self.route.activity.store(now(), SeqCst);
-            if s.state == "ready" {
+            if s.state == "ready" && !rebuild {
                 s.finish(true, "Reused the active private service.");
             } else if !joining {
                 s.state = "starting".into();
@@ -805,6 +839,9 @@ impl Entry {
                     response = json!({"lease_id":lease,"expires_at":iso(end)});
                 }
                 "stack_check" | "stack_handoff" => {
+                    if s.state == "ready" && s.outdated.is_some() {
+                        return fail("NOT_READY", OUTDATED);
+                    }
                     if s.state != "ready" || s.current.is_some() || s.sync_error {
                         return fail(
                             "NOT_READY",
@@ -1915,6 +1952,7 @@ mod lifecycle_tests {
     }
 }
 
+const OUTDATED: &str = "Files that an image was built from changed, and the app still runs the older build. Call stack_plan and stack_start to rebuild it.";
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
@@ -1924,6 +1962,12 @@ fn start_failure(reason: &str) -> &'static str {
         "Insufficient disk space for the private engine. Free space and retry with at least 10 GiB available."
     } else if reason.contains("Compose healthcheck failed") {
         "A Compose service failed its readiness check. Check its CMD test and dependency."
+    } else if reason.contains("It ended by itself") {
+        "A service stopped by itself. If it should finish before another one starts, use condition: service_completed_successfully in that one's depends_on. Otherwise check its command."
+    } else if reason.contains("A service that runs once") {
+        "A service that runs once, such as a migration, ended with an error. Check its command and the services it needs."
+    } else if reason.contains("Docker's build tool") {
+        "Cradle couldn't download Docker's build tool, which it needs for the first build. Check your internet connection and try again."
     } else if reason.contains("App ran out of memory") {
         "The app was stopped, most likely because it ran out of memory. Set a higher mem_limit for it in compose.yaml."
     } else if reason.contains("App exited") {

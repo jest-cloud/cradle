@@ -248,7 +248,9 @@ async fn create(
         // has too. Like Docker Desktop, both can also reach servers on the Mac,
         // including ones on its loopback address. They can't reach its files.
         let options = recipe.build_options(&row.service, folder, values)?;
-        let mut build = vec!["build", "--quiet"];
+        // Cache folders from RUN --mount stay with the repository they're for.
+        let cache = format!("--build-arg=BUILDKIT_CACHE_MOUNT_NS={}", p.repository()?);
+        let mut build = vec!["buildx", "build", "--quiet", "--load", &cache];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
         built = vm
@@ -292,7 +294,7 @@ async fn create(
     )?;
     let covered: BTreeSet<_> = recipe
         .mounts(&row.service)
-        .map(|(_, target)| target)
+        .map(|(_, target, _)| target)
         .collect();
     // An image can declare folders that hold data. Compose gives those a new
     // volume each time. Keep one per worktree, so data survives sleep.
@@ -321,17 +323,17 @@ async fn create(
     let mut mounts = Vec::new();
     let mut storage: Vec<_> = recipe
         .mounts(&row.service)
-        .map(|(source, target)| {
+        .map(|(source, target, read_only)| {
             let (name, owner) = own(source);
-            (name, target, owner)
+            (name, target, owner, read_only)
         })
         .collect();
     for target in &undeclared {
         let name = crate::project::hash(format!("{}:{target}", row.service));
         let (volume, owner) = own(&format!("auto-{}", &name[..12]));
-        storage.push((volume, target, owner));
+        storage.push((volume, target, owner, false));
     }
-    for (volume, target, identity) in storage {
+    for (volume, target, identity, read_only) in storage {
         let owner = format!("cradle.owner={identity}");
         vm.engine(&["volume", "create", "--label", &owner, &volume])
             .await?;
@@ -342,7 +344,8 @@ async fn create(
             private_volume(&serde_json::from_str(&info)?, &identity),
             "Unexpected volume ownership, driver or options"
         );
-        mounts.push(format!("type=volume,source={volume},target={target}"));
+        let mode = if read_only { ",readonly" } else { "" };
+        mounts.push(format!("type=volume,source={volume},target={target}{mode}"));
     }
     let limit = format!("{}m", recipe.memory_limit(&row.service));
     let label = format!("cradle.placement={}", row.key);
@@ -396,6 +399,7 @@ async fn create(
             &launch.arguments,
             &launch.env,
             recipe.checkout_mounts(&row.service),
+            &launch.files,
         ))?);
         if let Some(id) = provision.wake(vm, &row.key, &made_from).await? {
             return Ok((id, false));
@@ -427,7 +431,15 @@ async fn create(
     args.extend(launch.options.iter().map(String::as_str));
     args.push(image);
     args.extend(launch.arguments.iter().map(String::as_str));
-    Ok((provision.container(vm, &row.key, &args).await?, true))
+    let id = provision.container(vm, &row.key, &args).await?;
+    if !launch.files.is_empty() {
+        let stage = tempfile::tempdir()?;
+        for (target, data) in &launch.files {
+            crate::compose::place(stage.path(), target, data)?;
+        }
+        super::upload_snapshot(vm, stage.path(), &id, "").await?;
+    }
+    Ok((id, true))
 }
 impl super::Pool {
     pub(super) async fn sync_compose(
@@ -509,8 +521,17 @@ impl Runtime {
             !self.compose.networks.contains_key(&env),
             "Environment already present"
         );
-        let rows = r.plan(p, private);
+        let rows = r.steps(p, private);
         let values = Settings::of(p)?;
+        if rows
+            .iter()
+            .any(|row| r.builds_locally(&row.service) && r.catalog_image(row).is_none())
+        {
+            let state = root.to_owned();
+            let tool =
+                tokio::task::spawn_blocking(move || crate::installation::builder(&state)).await??;
+            self.vm.add_builder(&tool)?;
+        }
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
             .await?;
@@ -537,6 +558,12 @@ impl Runtime {
                     )
                     .await?;
                 }
+            }
+            if r.runs_once(&row.service) {
+                self.run_once(p, &row, &network, &values, &files, root, provision)
+                    .await
+                    .with_context(|| ServiceFailure(row.service.clone()))?;
+                continue;
             }
             let id = async {
                 let id = if let Some((id, _)) = self.compose.nodes.get(&row.key) {
@@ -674,6 +701,80 @@ impl Runtime {
         }
         self.active.insert(env, id.clone());
         Ok(Worker { id, files, port })
+    }
+    /// Run a service that others wait for, such as a database migration. Its
+    /// container stays for the next start, as it does in Compose.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_once(
+        &self,
+        p: &Project,
+        row: &Placement,
+        network: &str,
+        values: &Settings,
+        files: &Snapshot,
+        root: &std::path::Path,
+        provision: &mut Provision<'_, impl StartJournal>,
+    ) -> Result<()> {
+        let r = &p.compose;
+        ensure!(
+            row.scope == "worktree" && !r.live_reload.contains_key(&row.service),
+            "A service that runs once is always private and can't use live reload"
+        );
+        let (id, fresh) = create(&self.vm, p, row, network, values, provision).await?;
+        let ran = async {
+            self.vm
+                .engine(&["network", "connect", "--alias", &row.service, network, &id])
+                .await?;
+            if fresh {
+                self.vm
+                    .engine(&["network", "disconnect", "bridge", &id])
+                    .await?;
+            }
+            if let Some(upload) = r.stage_mounts(&p.root, &row.service, files, None)? {
+                let gone = self.send_mounts(root, row, &id, &upload).await?;
+                ensure!(
+                    gone.is_empty() || !fresh,
+                    "Unexpected files in a new container"
+                );
+                // Files can only be removed while it runs, so begin again.
+                if !gone.is_empty() {
+                    self.forget_mounts(root, row, &id)?;
+                    return Ok(None);
+                }
+            }
+            self.vm.engine(&["start", &id]).await?;
+            let wait = ["wait", id.as_str()];
+            let mut done = std::pin::pin!(self.vm.engine_timeout(&wait, 900));
+            loop {
+                tokio::select! {
+                    code = &mut done => break Ok(Some(code?)),
+                    () = tokio::time::sleep(Duration::from_millis(500)) => {
+                        ensure!(!provision.cancelled().await, "Start cancelled");
+                    }
+                }
+            }
+        }
+        .await;
+        match ran {
+            Ok(Some(code)) if code == "0" => super::provision::leave_networks(&self.vm, &id).await,
+            other => {
+                self.vm.engine(&["container", "rm", "-f", &id]).await?;
+                match other? {
+                    // The next container starts from the current files.
+                    None => {
+                        Box::pin(self.run_once(p, row, network, values, files, root, provision))
+                            .await
+                    }
+                    Some(code) => anyhow::bail!("A service that runs once ended with {code}"),
+                }
+            }
+        }
+    }
+    fn forget_mounts(&self, root: &std::path::Path, row: &Placement, id: &str) -> Result<()> {
+        match std::fs::remove_file(Self::mount_record(root, row, id)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
     }
     fn mount_record(root: &std::path::Path, row: &Placement, id: &str) -> std::path::PathBuf {
         let name = crate::project::hash(format!("{}:{id}", row.key));

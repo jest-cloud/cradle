@@ -305,7 +305,10 @@ async fn identities(
         .into_iter()
         .zip(results.lines())
         .map(|(k, line)| {
-            let id = line.strip_suffix(" true").context("Missing service")?;
+            let id = line.strip_suffix(" true").with_context(|| {
+                let name = k.split_once('-').map_or(k.as_str(), |(_, name)| name);
+                format!("Could not start {name}. It ended by itself")
+            })?;
             ensure!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
             Ok((k, id.to_owned()))
         })

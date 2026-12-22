@@ -247,16 +247,9 @@ files = ["src/main.ts", "src/style.css"]
     }
 
     #[test]
-    fn changes_to_policy_or_other_inputs_still_require_review() -> Result<()> {
+    fn changes_to_policy_or_the_dockerfile_still_require_review() -> Result<()> {
         let (_dir, p) = checkout()?;
-        for name in [
-            "web/package-lock.json",
-            "web/package.json",
-            "web/Dockerfile",
-            "web/src/other.ts",
-            "compose.yaml",
-            "cradle.toml",
-        ] {
+        for name in ["web/Dockerfile", "compose.yaml", "cradle.toml"] {
             let path = p.root.join(name);
             let before = fs::read_to_string(&path)?;
             fs::write(&path, format!("{before}\n"))?;
@@ -264,6 +257,12 @@ files = ["src/main.ts", "src/style.css"]
             fs::write(path, before)?;
         }
         p.verify()?;
+        // Other files in the build need a new image instead.
+        let before = p.sources()?;
+        fs::write(p.root.join("web/src/other.ts"), "edited")?;
+        let after = p.sources()?;
+        assert_ne!(before, after);
+        assert_eq!(after.clone().with_images_of(&before), before);
         git(&p.root, &["rm", "--cached", "web/src/main.ts"])?;
         assert!(p.sources().is_err());
         Ok(())

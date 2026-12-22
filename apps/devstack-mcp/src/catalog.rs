@@ -183,6 +183,8 @@ impl Recipe {
                     scope == "worktree"
                         && svc.build.is_some()
                         && svc.volumes.is_empty()
+                        && svc.supplies.is_empty()
+                        && svc.flags.is_empty()
                         && row.provider.is_none()
                         && row.state.is_none(),
                     "{name} needs a private build without volumes or a provider for live reload"

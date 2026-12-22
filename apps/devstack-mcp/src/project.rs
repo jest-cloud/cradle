@@ -302,6 +302,7 @@ impl Project {
         let mut current = Self::discover_with_sources(&self.root, live)?;
         current.port = self.port;
         self.apply_link(&mut current)?;
+        current.compose.capture_linked(&self.root, live)?;
         ensure!(
             *self == current,
             "Checkout or dependency policy changed. Review it in Cradle."
@@ -309,7 +310,7 @@ impl Project {
         Ok(())
     }
     pub fn describe(&self) -> Value {
-        json!({"members":self.members(),"compose":self.compose.review(self),"settings":self.compose.settings(),"branch":self.branch,"root":self.root,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
+        json!({"members":self.members(),"compose":self.compose.review(self),"settings":self.compose.settings(),"notes":self.compose.notes,"branch":self.branch,"root":self.root,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
     }
     pub fn sources(&self) -> Result<Snapshot> {
         let mut live = BTreeMap::new();
@@ -398,6 +399,21 @@ pub struct Snapshot(pub BTreeMap<String, String>);
 impl Snapshot {
     pub fn key(&self) -> String {
         hash(serde_json::to_vec(&self.0).unwrap())
+    }
+    fn is_build(name: &str) -> bool {
+        name.starts_with(crate::compose::inputs::BUILD)
+    }
+    /// These files with the images that `running` was started with.
+    pub fn with_images_of(mut self, running: &Self) -> Self {
+        self.0.retain(|name, _| !Self::is_build(name));
+        let images = running.0.iter().filter(|(name, _)| Self::is_build(name));
+        self.0
+            .extend(images.map(|(name, digest)| (name.clone(), digest.clone())));
+        self
+    }
+    /// Copy every file again next time. The images stay as they are.
+    pub fn forget(&mut self) {
+        self.0.retain(|name, _| Self::is_build(name));
     }
 }
 pub fn registered(state: &Path) -> Result<Vec<Project>> {

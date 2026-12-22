@@ -190,10 +190,77 @@ services:
 """
 
 
+# Fields that ordinary projects use, beyond an image and a port.
+FEATURES = {
+    "compose.yaml": """
+services:
+  web_app:
+    build: .
+    ports: ["8000:8000", "9999:9999/udp"]
+    secrets: [db_key]
+    configs: [{source: motd, target: /etc/app/motd}]
+    volumes: ["Shared_Data:/data:ro"]
+    shm_size: 96m
+    ulimits: {nofile: {soft: 1234, hard: 2345}}
+    tmpfs: /scratch:size=3m
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      cache: {condition: service_started}
+  migrate:
+    image: alpine:3
+    command: sh /work/migrate.sh
+    volumes: [Shared_Data:/data, ./work:/work]
+  cache:
+    image: valkey/valkey:8-alpine
+    ports: ["6379:6379"]
+    cap_add: [SYS_NICE]
+  tool:
+    image: alpine:3
+    profiles: [tools]
+volumes:
+  Shared_Data:
+secrets:
+  db_key: {file: db/key.txt}
+configs:
+  motd: {content: "hello ${CRADLE_NAME:-nobody}"}
+""",
+    "Dockerfile": """# syntax=docker/dockerfile:1
+FROM python:3.13-alpine
+RUN --mount=type=cache,target=/keep <<EOF
+date >> /keep/log
+echo built > /built
+EOF
+COPY <<"EOF" /app.py
+import http.server as h, json, os, resource
+def get(s):
+    read = lambda f: open(f).read().strip()
+    try:
+        open("/data/new", "w"); wrote = True
+    except OSError:
+        wrote = False
+    s.send_response(200); s.end_headers()
+    s.wfile.write(json.dumps(dict(
+        built=read("/built"), note=read("/note.txt"), key=read("/run/secrets/db_key"), motd=read("/etc/app/motd"),
+        runs=read("/data/runs").split(), wrote=wrote,
+        files=resource.getrlimit(resource.RLIMIT_NOFILE),
+        shm=os.statvfs("/dev/shm").f_blocks * os.statvfs("/dev/shm").f_frsize,
+        scratch=os.path.ismount("/scratch"))).encode())
+H = type("H", (h.BaseHTTPRequestHandler,), {"do_GET": get})
+h.HTTPServer(("0.0.0.0", 8000), H).serve_forever()
+EOF
+COPY note.txt /note.txt
+CMD ["python", "/app.py"]
+""",
+    "work/migrate.sh": "echo first >> /data/runs\n",
+    "db/key.txt": "hunter2\n",
+    "note.txt": "one\n",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp").resolve())
-    parser.add_argument("--only", choices=[*STACKS, "shared", "starting", "settings"])
+    parser.add_argument("--only", choices=[*STACKS, "shared", "starting", "settings", "features"])
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
     print("Private test directory", root, flush=True)
@@ -323,6 +390,80 @@ def main():
                     assert probe(now["url"])[1] == "302"
                     bridge("--sleep", path)
             print("Waited for a slow app that redirects, and reported one that exits", flush=True)
+        if args.only in (None, "features"):
+            path = root / "features"
+            paths.append(path)
+            for file, content in FEATURES.items():
+                (path / file).parent.mkdir(parents=True, exist_ok=True)
+                (path / file).write_text(content)
+            for step in (["init", "-q", "-b", "main"], ["add", "-A"]):
+                sp.run(["/usr/bin/git", "-C", path, *step], check=True)
+            review = bridge("--discover", path)
+            assert review["settings"]["files"] == ["db/key.txt"], review["settings"]
+            assert len(review["notes"]) == 2 and "cache:6379" in review["notes"][1], review["notes"]
+            assert [s["service"] for s in review["compose"] if s["once"]] == ["migrate"]
+            assert "hunter2" not in json.dumps(review)
+            bridge("--approve", path, review["approval"])
+
+            def look():
+                bridge("--start", path)
+                return json.loads(probe(ready(path))[0])
+
+            seen = look()
+            assert seen["built"] == "built" and seen["key"] == "hunter2", seen
+            assert seen["motd"].startswith("hello ") and "nobody" not in seen["motd"], seen
+            assert seen["runs"] == ["first"] and seen["wrote"] is False, seen
+            assert seen["files"] == [1234, 2345] and seen["scratch"], seen
+            assert seen["shm"] == 96 * 1024 * 1024, seen
+            # Like Compose, every start runs it again, with the current files.
+            bridge("--sleep", path)
+            (path / "work/migrate.sh").write_text("sh /work/more.sh\n")
+            (path / "work/more.sh").write_text("echo second >> /data/runs\n")
+            assert look()["runs"] == ["first", "second"]
+            bridge("--sleep", path)
+            (path / "work/more.sh").unlink()
+            (path / "work/migrate.sh").write_text("ls /work >> /data/runs; exit ${FAIL:-0}\n")
+            assert look()["runs"][2:] == ["migrate.sh"]
+            bridge("--sleep", path)
+            (path / "work/migrate.sh").write_text("exit 3\n")
+            bridge("--start", path)
+            for _ in range(200):
+                if (now := row(path))["state"] in ("ready", "failed"):
+                    break
+                time.sleep(0.5)
+            assert now["state"] == "failed", now
+            assert any("runs once" in event for event in now["events"]), now["events"][:5]
+            (path / "work/migrate.sh").write_text("true\n")
+            assert look()["runs"][2:] == ["migrate.sh"]
+            # A new edit to the image's own files is reported, then built on request.
+            agent = lib["Client"](
+                {"command": str(exe), "args": ["--client", "codex"]}, str(path), "codex"
+            )
+            (path / "note.txt").write_text("two\n")
+            for _ in range(30):
+                said = agent.call("status")
+                if any("older build" in text for text in said["warnings"]):
+                    break
+                time.sleep(0.5)
+            assert said["state"] == "ready" and any("older build" in t for t in said["warnings"])
+            assert json.loads(probe(row(path)["url"])[0])["note"] == "one"
+            plan = agent.call("plan")
+            began = time.monotonic()
+            begun = agent.call("start", plan_id=plan["plan_id"], request_id=secrets.token_hex(8))
+            for _ in range(200):
+                said = agent.call("status", job_id=begun["job_id"])
+                if said["job"]["state"] != "running":
+                    break
+                time.sleep(0.5)
+            assert said["state"] == "ready" and said["warnings"], said
+            assert not any("older build" in text for text in said["warnings"]), said
+            assert json.loads(probe(row(path)["url"])[0])["note"] == "two"
+            print(f"Rebuilt in {time.monotonic() - began:.0f} s", flush=True)
+            lease = {"lease_id": begun["lease_id"], "request_id": secrets.token_hex(8)}
+            agent.call("release", **lease)
+            agent.close()
+            bridge("--sleep", path)
+            print("Builds, migrations, secrets and container options work", flush=True)
         if args.only in (None, "settings"):
             main_tree, branch = root / "tuned", root / "tuned-branch"
             (main_tree / "config").mkdir(parents=True)

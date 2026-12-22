@@ -61,11 +61,18 @@ pub(super) fn private_name(part: &str) -> bool {
 }
 
 /// The build runs inside the private VM and gets only the copied files, so a
-/// Dockerfile can use anything except options the VM's builder doesn't have.
+/// Dockerfile can use anything except what reaches outside of the build.
 fn check_dockerfile(text: &str) -> Result<()> {
     let mut stages = 0;
     let mut joined = String::new();
+    let mut until: Vec<String> = Vec::new();
     for line in text.lines() {
+        if let Some(end) = until.first() {
+            if line.trim_start_matches('\t') == end {
+                until.remove(0);
+            }
+            continue;
+        }
         let line = line.trim();
         if line.starts_with('#') || line.is_empty() {
             continue;
@@ -79,26 +86,68 @@ fn check_dockerfile(text: &str) -> Result<()> {
         let instruction = std::mem::take(&mut joined);
         let mut words = instruction.split_whitespace();
         let op = words.next().unwrap_or_default().to_ascii_uppercase();
-        let options = words.take_while(|word| word.starts_with("--"));
-        for option in options {
-            let name = option.split('=').next().unwrap_or(option);
+        for option in words.take_while(|word| word.starts_with("--")) {
+            let outside = ["--network=host", "--security=insecure"].contains(&option)
+                || option.starts_with("--mount=")
+                    && ["type=secret", "type=ssh"]
+                        .iter()
+                        .any(|t| option.contains(t));
+            ensure!(!outside, "Cradle can't run a build step with {option}.");
             ensure!(
-                matches!(name, "--from" | "--chown" | "--platform") || op == "HEALTHCHECK",
-                "Cradle's builder doesn't support {op} {name} yet."
-            );
-            ensure!(
-                name != "--platform" || !option.contains("amd64"),
+                !option.starts_with("--platform") || !option.contains("amd64"),
                 "Services run on Apple silicon. Remove {option}."
             );
         }
-        ensure!(
-            !matches!(op.as_str(), "RUN" | "COPY") || !instruction.contains("<<"),
-            "Cradle's builder doesn't support {op} with << yet."
-        );
+        if matches!(op.as_str(), "RUN" | "COPY" | "ADD") {
+            until = instruction
+                .split_whitespace()
+                .filter_map(|word| word.split_once("<<").map(|(_, rest)| rest))
+                .map(|rest| rest.trim_start_matches('-').trim_matches(['"', '\'']))
+                .filter(|end| {
+                    end.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                        && end.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+                .map(str::to_owned)
+                .collect();
+        }
         stages += usize::from(op == "FROM");
     }
     ensure!(stages > 0, "Add a FROM line to the Dockerfile");
     Ok(())
+}
+
+/// What each file held when it was last read. An unchanged file isn't read
+/// again, because this runs every few seconds.
+fn content_hash(base: &Path, rel: &Path, meta: &fs::Metadata) -> Result<String> {
+    type Seen = std::collections::HashMap<std::path::PathBuf, ([i64; 6], String)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let full = base.join(rel);
+    let now = [
+        meta.ino() as i64,
+        meta.size() as i64,
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ];
+    let known = SEEN
+        .lock()
+        .unwrap()
+        .get_or_insert_default()
+        .get(&full)
+        .filter(|(then, _)| *then == now)
+        .map(|(_, digest)| digest.clone());
+    if let Some(digest) = known.filter(|_| meta.is_file()) {
+        return Ok(digest);
+    }
+    let digest = hash(read_file(base, rel)?);
+    let mut seen = SEEN.lock().unwrap();
+    let seen = seen.get_or_insert_default();
+    if seen.len() > 100_000 {
+        seen.clear();
+    }
+    seen.insert(full, (now, digest.clone()));
+    Ok(digest)
 }
 
 fn copy_context(
@@ -135,31 +184,40 @@ fn copy_context(
         let rel = full.strip_prefix(&base)?;
         let name = rel.to_str().context("Unsupported build input")?;
         ensure!(!name.is_empty(), "Unsupported build context");
-        let content =
-            read_file(&base, rel).with_context(|| format!("Review build input {name}"))?;
-        total += content.len();
+        // Git still lists a file that someone deleted and hasn't committed.
+        let Ok(meta) = full.symlink_metadata() else {
+            continue;
+        };
+        total += meta.size();
         ensure!(
             total <= 128 * 1024 * 1024 && snapshot.len() < 8192,
             "Reduce build context to 128 MiB and 8192 files"
         );
-        if name == dockerfile {
+        let dynamic = reload.is_some_and(|r| r.includes(name));
+        let content = if dynamic || dest.is_some() || name == dockerfile {
+            Some(read_file(&base, rel).with_context(|| format!("Review build input {name}"))?)
+        } else {
+            None
+        };
+        if let Some(content) = content.as_ref().filter(|_| name == dockerfile) {
             check_dockerfile(
-                std::str::from_utf8(&content).context("Save the Dockerfile as UTF-8 text")?,
+                std::str::from_utf8(content).context("Save the Dockerfile as UTF-8 text")?,
             )?;
         }
-        let meta = base.join(rel).symlink_metadata()?;
         let mode = if meta.mode() & 0o111 != 0 {
             0o755
         } else {
             0o644
         };
-        let dynamic = reload.is_some_and(|r| r.includes(name));
-        let digest = if dynamic {
-            LiveReload::check_file(&meta, &content)?;
-            live.insert(name.to_owned(), hash(&content));
-            "live".to_owned()
-        } else {
-            hash(&content)
+        let digest = match &content {
+            Some(content) if dynamic => {
+                LiveReload::check_file(&meta, content)?;
+                live.insert(name.to_owned(), hash(content));
+                "live".to_owned()
+            }
+            Some(content) => hash(content),
+            None => content_hash(&base, rel, &meta)
+                .with_context(|| format!("Review build input {name}"))?,
         };
         ensure!(
             snapshot
@@ -168,8 +226,8 @@ fn copy_context(
             "Resolve duplicate build inputs before approval"
         );
         // Editable code must never be visible to COPY, RUN or build hooks.
-        if !dynamic && let Some(dest) = dest {
-            write_staged(dest, rel, &content, mode)?;
+        if !dynamic && let (Some(dest), Some(content)) = (dest, &content) {
+            write_staged(dest, rel, content, mode)?;
         }
     }
     ensure!(
@@ -181,6 +239,41 @@ fn copy_context(
         "Track each declared live source inside this build context"
     );
     Ok((snapshot, live))
+}
+
+/// Marks the digest of an image's own files among a checkout's sources.
+pub const BUILD: &str = "\u{1}build:";
+
+/// A review covers how a private image is built, not each version of the code
+/// in it. Everyone who shares an image must have built it from the same files.
+fn reviewed(files: &Map<String>, dockerfile: &str, shared: bool) -> Result<String> {
+    if shared {
+        return Ok(hash(serde_json::to_vec(files)?));
+    }
+    let own = format!("{dockerfile}.dockerignore");
+    let rules: Vec<_> = [dockerfile, &own, ".dockerignore"]
+        .iter()
+        .map(|name| files.get(*name))
+        .collect();
+    Ok(hash(serde_json::to_vec(&rules)?))
+}
+/// The files that only a new build can bring into the container. Cradle keeps
+/// the ones in mounted folders up to date by itself.
+fn image_files(service: &super::Service, files: &Map<String>) -> Result<String> {
+    let plain = |path: &str| path.trim_start_matches("./").trim_matches('/').to_owned();
+    let context = plain(service.build.as_ref().map_or("", |b| b.context()));
+    let context = if context == "." { "" } else { &context };
+    let mounted: Vec<_> = service.mounts.iter().map(|(from, _)| plain(from)).collect();
+    let own: Vec<_> = files
+        .iter()
+        .filter(|(name, _)| {
+            let path = Path::new(context).join(name);
+            !mounted
+                .iter()
+                .any(|from| matches!(from.as_str(), "" | ".") || path.starts_with(from))
+        })
+        .collect();
+    Ok(hash(serde_json::to_vec(&own)?))
 }
 
 impl Recipe {
@@ -239,13 +332,31 @@ impl Recipe {
                 for (path, digest) in live {
                     sources.insert(format!("{name}/{path}"), digest);
                 }
-                service.inputs = Some(hash(serde_json::to_vec(&snapshot)?));
-                service.count =
-                    snapshot.len() - self.live_reload.get(name).map_or(0, |r| r.files.len());
+                let shared = self.provider.contains_key(name);
+                service.inputs = Some(reviewed(&snapshot, build.dockerfile(), shared)?);
+                if !shared {
+                    sources.insert(format!("{BUILD}{name}"), image_files(service, &snapshot)?);
+                }
             }
         }
         self.capture_mounts(root, &mut sources)?;
         Ok(sources)
+    }
+
+    /// Follow the files of an image that is built from a linked checkout.
+    pub fn capture_linked(&self, root: &Path, sources: &mut Map<String>) -> Result<()> {
+        let Some(name) = self.link.as_ref().map(|link| &link.slot) else {
+            return Ok(());
+        };
+        sources.remove(&format!("{BUILD}{name}"));
+        let service = &self.services[name];
+        if let Some(build) = &service.build {
+            let from = self.linked_root(root, name);
+            let (snapshot, _) =
+                copy_context(from, build.context(), None, None, build.dockerfile())?;
+            sources.insert(format!("{BUILD}{name}"), image_files(service, &snapshot)?);
+        }
+        Ok(())
     }
 
     pub fn stage_build(&self, root: &Path, name: &str) -> Result<Option<tempfile::TempDir>> {
@@ -262,7 +373,12 @@ impl Recipe {
             build.dockerfile(),
         )?;
         ensure!(
-            s.inputs.as_ref() == Some(&hash(serde_json::to_vec(&captured)?)),
+            s.inputs.as_ref()
+                == Some(&reviewed(
+                    &captured,
+                    build.dockerfile(),
+                    self.provider.contains_key(name)
+                )?),
             "Source changed during build staging"
         );
         Ok(Some(stage))
@@ -340,19 +456,41 @@ mod tests {
         assert_eq!(fs::read_dir(stage.path())?.count(), 2);
         assert_eq!(fs::read(stage.path().join("app.js"))?, b"reviewed");
         assert!(copy_context(&root, "../", None, None, "Dockerfile").is_err());
+        // Code changes need a new build, not a new review.
+        let before = r.capture(&root)?;
+        let reviewed = r.clone();
         fs::write(root.join("app.js"), "changed")?;
+        assert_ne!(r.capture(&root)?, before);
+        assert_eq!(r, reviewed);
+        let stage = r.stage_build(&root, "web")?.unwrap();
+        assert_eq!(fs::read(stage.path().join("app.js"))?, b"changed");
+        fs::write(root.join(".dockerignore"), "*.md")?;
+        git(&["add", ".dockerignore"]);
         assert!(r.stage_build(&root, "web").is_err());
+        git(&["rm", "-qf", ".dockerignore"]);
+        // A mounted folder keeps its own files current.
+        let mut mounted = Recipe::parse(
+            "services:\n  web:\n    build: .\n    ports: ['80']\n    volumes: ['.:/app']\n",
+            None,
+            "app",
+            "repo",
+        )?;
+        let key = format!("{BUILD}web");
+        let before = mounted.capture(&root)?;
+        fs::write(root.join("app.js"), "edited")?;
+        let after = mounted.capture(&root)?;
+        assert_eq!(before[&key], after[&key]);
+        assert_ne!(before, after);
         for bad in [
             "RUN echo no base",
             "FROM --platform=linux/amd64 any",
             "FROM any\nRUN --mount=type=secret,id=a cat /run/secrets/a",
             "FROM any\nRUN --network=host \\\n  true",
-            "FROM any\nRUN <<EOF\ntrue\nEOF",
         ] {
             fs::write(root.join("Dockerfile"), bad)?;
             assert!(r.capture(&root).is_err());
         }
-        let ordinary = "# syntax=docker/dockerfile:1\nARG V=22\nFROM node:${V}-alpine AS build\nRUN npm ci \\\n  # why\n  && npm run build\nFROM nginx:alpine\nCOPY --from=build --chown=1 /a /b\nHEALTHCHECK --interval=5s CMD true\n";
+        let ordinary = "# syntax=docker/dockerfile:1\nARG V=22\nFROM node:${V}-alpine AS build\nRUN npm ci \\\n  # why\n  && npm run build\nFROM nginx:alpine\nCOPY --from=build --chown=1 /a /b\nHEALTHCHECK --interval=5s CMD true\nRUN --mount=type=cache,target=/c <<EOF\nFROM --platform=linux/amd64 text\nEOF\n";
         fs::write(root.join("Dockerfile"), ordinary)?;
         r.capture(&root)?;
         fs::write(root.join("Dockerfile"), dockerfile)?;

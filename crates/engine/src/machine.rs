@@ -215,6 +215,17 @@ impl Machine {
         }
         Ok(out)
     }
+    /// Let this VM's Docker CLI find the program that talks to BuildKit.
+    pub fn add_builder(&self, buildx: &Path) -> Result<()> {
+        let folder = self.base().join("docker/cli-plugins");
+        std::fs::create_dir_all(&folder)?;
+        let link = folder.join("docker-buildx");
+        if std::fs::read_link(&link).ok().as_deref() != Some(buildx) {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(buildx, link)?;
+        }
+        Ok(())
+    }
     pub async fn engine(&self, args: &[&str]) -> Result<String> {
         self.engine_timeout(args, 25).await
     }

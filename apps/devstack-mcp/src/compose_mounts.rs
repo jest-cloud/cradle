@@ -110,6 +110,32 @@ fn list(root: &Path, source: &str) -> Result<Map<String>> {
     Ok(files)
 }
 
+/// Copying sets the access of a folder that the image already has, so use what
+/// images normally have.
+fn usual_mode(stage: &Path, dir: &Path) -> u32 {
+    if dir == stage.join("tmp") {
+        0o1777
+    } else if dir == stage.join("root") {
+        0o700
+    } else {
+        0o755
+    }
+}
+
+/// Lay out one file from `secrets` or `configs` for copying.
+pub fn place(stage: &Path, target: &str, data: &[u8]) -> Result<()> {
+    let to = stage.join(target.trim_start_matches('/'));
+    let parent = to.parent().context("Missing folder")?;
+    fs::create_dir_all(parent)?;
+    for dir in parent.ancestors().take_while(|dir| *dir != stage) {
+        fs::set_permissions(dir, fs::Permissions::from_mode(usual_mode(stage, dir)))?;
+    }
+    fs::write(&to, data)?;
+    // Compose lets every user in the container read these.
+    fs::set_permissions(to, fs::Permissions::from_mode(0o644))?;
+    Ok(())
+}
+
 fn write(root: &Path, base: &Path, file: &str, to: &Path) -> Result<()> {
     let from = if file.is_empty() {
         base.to_owned()
@@ -199,12 +225,8 @@ impl Recipe {
                 for dir in parent.ancestors().take_while(|dir| *dir != stage.path()) {
                     let mode = if !file.is_empty() && dir.starts_with(&top) {
                         0o777
-                    } else if dir == stage.path().join("tmp") {
-                        0o1777
-                    } else if dir == stage.path().join("root") {
-                        0o700
                     } else {
-                        0o755
+                        usual_mode(stage.path(), dir)
                     };
                     fs::set_permissions(dir, fs::Permissions::from_mode(mode))?;
                 }

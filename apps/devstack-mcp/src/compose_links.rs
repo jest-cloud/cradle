@@ -19,7 +19,7 @@ pub struct Link {
 
 fn peer_approval(peer: &Project) -> Result<String> {
     // A fresh discovery has no assigned listener port. Bind the link to the
-    // approved branch and all captured build inputs without hashing that port.
+    // approved branch and setup without hashing that port.
     Ok(crate::project::hash(serde_json::to_vec(&(
         &peer.branch,
         &peer.compose,
@@ -174,7 +174,7 @@ mod tests {
         assert!(linked.verify().is_err());
         git(&source, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
         linked.verify()?;
-        fs::write(source.join("app.js"), "changed")?;
+        fs::write(source.join("Dockerfile"), format!("FROM {image}\nUSER 1\n"))?;
         assert!(linked.verify().is_err());
         Ok(())
     }

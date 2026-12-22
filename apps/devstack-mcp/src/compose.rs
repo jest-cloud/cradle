@@ -3,7 +3,7 @@
 #[path = "catalog.rs"]
 pub mod catalog;
 #[path = "compose_inputs.rs"]
-mod inputs;
+pub mod inputs;
 #[path = "compose_links.rs"]
 mod links;
 #[path = "compose_live.rs"]
@@ -19,7 +19,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use settings::Settings;
 use std::collections::{BTreeMap, BTreeSet};
-pub use {mounts::Upload, syntax::Sharing};
+pub use {
+    mounts::{Upload, place},
+    syntax::Sharing,
+};
 type Map<T> = BTreeMap<String, T>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -98,9 +101,6 @@ fn image_name(input: &str) -> bool {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c)))
 }
-fn zero(n: &usize) -> bool {
-    *n == 0
-}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Service {
@@ -110,8 +110,6 @@ struct Service {
     build: Option<Build>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inputs: Option<String>,
-    #[serde(default, skip_serializing_if = "zero")]
-    count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     volumes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,10 +117,19 @@ struct Service {
     /// Paths in the checkout and in the container.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mounts: Vec<(String, String)>,
+    /// Files from `secrets` and `configs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    supplies: Vec<syntax::Supply>,
+    /// Docker options that only affect this container.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     healthcheck: Option<Health>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     healthy: Vec<String>,
+    /// These run to the end before this service starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    finished: Vec<String>,
     #[serde(default)]
     command: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -203,6 +210,9 @@ pub struct Recipe {
     cost: Map<u64>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub sharing: Map<syntax::Sharing>,
+    /// What works differently here than in Docker Compose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
@@ -212,6 +222,8 @@ pub struct Placement {
     pub cost: u64,
 }
 pub struct Launch {
+    /// Files to put in the container before it starts.
+    pub files: Vec<(String, Vec<u8>)>,
     pub options: Vec<String>,
     pub arguments: Vec<String>,
     pub env: Vec<(String, String)>,
@@ -227,12 +239,36 @@ impl Reads {
         self.names.is_subset(&approved.names) && self.files.is_subset(&approved.files)
     }
 }
+/// Docker accepts these in the names of containers, volumes and hosts.
+fn compose_name(s: &str) -> bool {
+    s.len() <= 63
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
 fn valid(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
         && s.as_bytes()[0].is_ascii_lowercase()
         && s.bytes()
             .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
+}
+/// With several published ports, people usually open the service in front: the
+/// one that no other service needs, and that needs others itself.
+fn front(services: &Map<Service>, exposed: &[(String, u16)]) -> Option<(String, u16)> {
+    let first: Vec<_> = exposed
+        .iter()
+        .filter(|(name, _)| !services.values().any(|s| s.depends_on.contains(name)))
+        .collect();
+    let leading: Vec<_> = first
+        .iter()
+        .filter(|(name, _)| !services[name].depends_on.is_empty())
+        .collect();
+    match (&first[..], &leading[..]) {
+        ([only], _) => Some((*only).clone()),
+        (_, [only]) => Some((**only).clone()),
+        _ => None,
+    }
 }
 impl Recipe {
     #[cfg(test)]
@@ -256,16 +292,16 @@ impl Recipe {
         let exposed = doc.published;
         for name in &doc.volumes {
             ensure!(
-                valid(name),
-                "Rename the volume {name}. Use up to 32 lowercase letters, numbers and hyphens."
+                compose_name(name),
+                "Rename the volume {name}. Use up to 63 letters, numbers, dots, hyphens and underscores."
             );
         }
         for (name, mut value) in doc.services {
             ensure!(
-                valid(&name),
-                "Rename the service {name}. Use up to 32 lowercase letters, numbers and hyphens."
+                compose_name(&name),
+                "Rename the service {name}. Use up to 63 letters, numbers, dots, hyphens and underscores."
             );
-            let mut healthy = Vec::new();
+            let (mut healthy, mut finished) = (Vec::new(), Vec::new());
             if value.get("depends_on").is_some_and(|v| v.is_mapping()) {
                 let deps: Map<Dependency> =
                     serde_yaml_ng::from_value(std::mem::take(&mut value["depends_on"]))?;
@@ -273,12 +309,16 @@ impl Recipe {
                     ensure!(
                         matches!(
                             row.condition.as_str(),
-                            "service_started" | "service_healthy"
+                            "service_started"
+                                | "service_healthy"
+                                | "service_completed_successfully"
                         ),
                         "Unsupported dependency condition for {name}"
                     );
-                    if row.condition == "service_healthy" {
-                        healthy.push(dep.clone());
+                    match row.condition.as_str() {
+                        "service_healthy" => healthy.push(dep.clone()),
+                        "service_completed_successfully" => finished.push(dep.clone()),
+                        _ => {}
                     }
                 }
                 value["depends_on"] =
@@ -286,6 +326,7 @@ impl Recipe {
             }
             let mut svc: Service=serde_yaml_ng::from_value(value).with_context(||format!("Unsupported Compose fields for {name}. Review the service and its dependencies."))?;
             svc.healthy = healthy;
+            svc.finished = finished;
             ensure!(
                 (svc.build.is_none() && image_name(&svc.image))
                     || (svc.build.is_some() && svc.image.is_empty()),
@@ -294,6 +335,7 @@ impl Recipe {
             let mut targets = BTreeSet::new();
             for item in &svc.volumes {
                 let (source, dest) = item.split_once(':').context("Use volume:/absolute/path")?;
+                let dest = dest.strip_suffix(":ro").unwrap_or(dest);
                 ensure!(
                     doc.volumes.iter().any(|v| v == source)
                         && dest.starts_with('/')
@@ -360,6 +402,7 @@ impl Recipe {
                     .with_context(|| format!("Add the port that people open to {open}"))?,
                 (None, [only]) => only.clone(),
                 (None, []) => anyhow::bail!("Add ports to the service that people open"),
+                _ if let Some(front) = front(&services, &exposed) => front,
                 _ => anyhow::bail!(
                     "Several services publish a port: {}. Add x-cradle: {{open: true}} to the one that people open.",
                     names.join(", ")
@@ -370,6 +413,29 @@ impl Recipe {
             port > 0 && services.contains_key(&web),
             "Review the service that people open"
         );
+        let tasks: BTreeSet<_> = services.values().flat_map(|s| &s.finished).collect();
+        for name in tasks {
+            ensure!(
+                *name != web && !doc.sharing.contains_key(name),
+                "Another service waits for {name} to finish, so people can't open it and worktrees can't share it."
+            );
+            ensure!(
+                !services.values().any(|s| s.healthy.contains(name)),
+                "Services wait for {name} both to finish and to be healthy. Choose one."
+            );
+        }
+        let mut notes = doc.notes;
+        let closed: Vec<_> = exposed
+            .iter()
+            .filter(|(name, _)| *name != web)
+            .map(|(name, port)| format!("{name}:{port}"))
+            .collect();
+        if !closed.is_empty() {
+            notes.push(format!(
+                "Cradle opens {web}. Other services reach {} by name, and your Mac doesn't.",
+                closed.join(", ")
+            ));
+        }
         for (name, s) in &services {
             for dep in &s.healthy {
                 ensure!(
@@ -398,6 +464,7 @@ impl Recipe {
             cost: Map::new(),
             rules: Default::default(),
             sharing: doc.sharing,
+            notes,
         };
         if let Some(conf) = config {
             recipe.apply_policy(conf, repo, catalog)?;
@@ -447,7 +514,20 @@ impl Recipe {
     pub fn shares_data(&self) -> bool {
         !self.sharing.is_empty()
     }
+    /// A service that others wait for to finish. It runs once at each start.
+    pub fn runs_once(&self, name: &str) -> bool {
+        self.services
+            .values()
+            .any(|s| s.finished.iter().any(|dep| dep == name))
+    }
+    /// The services that keep running.
     pub fn plan(&self, p: &Project, private: &[String]) -> Vec<Placement> {
+        let mut rows = self.steps(p, private);
+        rows.retain(|row| !self.runs_once(&row.service));
+        rows
+    }
+    /// Everything to start, in order.
+    pub fn steps(&self, p: &Project, private: &[String]) -> Vec<Placement> {
         let private = self.expand(private);
         self.order
             .iter()
@@ -476,15 +556,16 @@ impl Recipe {
         }).collect()
     }
     pub fn review(&self, p: &Project) -> Vec<serde_json::Value> {
-        self.plan(p, &[])
+        self.steps(p, &[])
             .into_iter()
             .map(|row| {
                 let svc=&self.services[&row.service];
                 serde_json::json!({"service":row.service,"scope":row.scope,
             "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
-            "files":svc.count,"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
+            "dockerfile":svc.build.as_ref().map(Build::dockerfile),"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
             "live_reload":self.live_reload.get(&row.service),
             "sharing":self.sharing.get(&row.service),"separate":self.separate(&row.service),"mounts":svc.mounts,
+            "supplies":svc.supplies.iter().map(|s|(s.file.as_deref(),&s.target)).collect::<Vec<_>>(),"flags":svc.flags,"once":self.runs_once(&row.service),
             "link_target":!self.live_reload.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
             "link_source":!self.live_reload.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
             "dependencies":self.services[&row.service].depends_on})
@@ -541,11 +622,15 @@ impl Recipe {
     pub fn persistent(&self) -> bool {
         self.shares_data() || self.services.values().any(|s| !s.volumes.is_empty())
     }
-    pub fn mounts(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
-        self.services[name]
-            .volumes
-            .iter()
-            .map(|s| s.split_once(':').unwrap())
+    /// Each volume, where it goes, and whether the service may only read it.
+    pub fn mounts(&self, name: &str) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.services[name].volumes.iter().map(|s| {
+            let (source, target) = s.split_once(':').unwrap();
+            match target.strip_suffix(":ro") {
+                Some(target) => (source, target, true),
+                None => (source, target, false),
+            }
+        })
     }
     pub fn build_identity(&self, name: &str) -> String {
         hash(serde_json::to_vec(&self.services[name]).unwrap())
@@ -568,6 +653,9 @@ impl Recipe {
             found
                 .files
                 .extend(service.env_files.iter().map(|f| f.path.clone()));
+            found
+                .files
+                .extend(service.supplies.iter().filter_map(|s| s.file.clone()));
         }
         found
     }
@@ -581,6 +669,12 @@ impl Recipe {
                     found.is_some() || !file.required,
                     "{name} reads {0}, which isn't in this checkout or the main one. Create {0}, or set required: false.",
                     file.path
+                );
+            }
+            for file in service.supplies.iter().filter_map(|s| s.file.as_ref()) {
+                ensure!(
+                    settings.raw(file)?.is_some(),
+                    "{name} reads {file}, which isn't in this checkout or the main one. Create it first."
                 );
             }
         }
@@ -639,7 +733,7 @@ impl Recipe {
     /// The container's options, arguments and settings for this worktree.
     pub fn launch(&self, service: &str, settings: &Settings) -> Result<Launch> {
         let s = &self.services[service];
-        let mut options = Vec::new();
+        let mut options = s.flags.clone();
         for (flag, value) in [("--workdir", &s.working_dir), ("--user", &s.user)] {
             if let Some(value) = value {
                 options.extend([flag.to_owned(), settings.fill(value)?]);
@@ -668,7 +762,20 @@ impl Recipe {
         for (key, value) in &s.environment {
             env.insert(key.clone(), settings.fill(value)?);
         }
+        let mut files = Vec::new();
+        for item in &s.supplies {
+            let data = match (&item.file, &item.text) {
+                (Some(file), _) => settings
+                    .raw(file)?
+                    .with_context(|| format!("App settings: {service} needs {file}"))?,
+                (None, text) => settings
+                    .fill(text.as_deref().unwrap_or_default())?
+                    .into_bytes(),
+            };
+            files.push((item.target.clone(), data));
+        }
         Ok(Launch {
+            files,
             options,
             arguments,
             env: env.into_iter().collect(),
@@ -695,6 +802,37 @@ mod tests {
             "a".repeat(64)
         )
     }
+    #[test]
+    fn several_ports_open_the_service_in_front() {
+        let read = |yaml: &str| Recipe::parse(yaml, None, "app", "repo");
+        let two = "services:\n  db: {image: any, ports: ['5432:5432']}\n  web_app: {image: any, ports: ['80:80']";
+        let r = read(&format!("{two}, depends_on: [db]}}")).unwrap();
+        assert_eq!((r.web.as_str(), r.port), ("web_app", 80));
+        assert!(r.notes[0].contains("db:5432"), "{:?}", r.notes);
+        let unclear = read(&format!("{two}}}")).unwrap_err().to_string();
+        assert!(unclear.contains("db, web_app"), "{unclear}");
+    }
+
+    #[test]
+    fn a_service_that_others_wait_for_runs_once() {
+        let yaml = "services:\n  web: {image: any, ports: ['80'], depends_on: {setup: {condition: service_completed_successfully}}}\n  setup: {image: any}\n";
+        let r = Recipe::parse(yaml, None, "app", "repo").unwrap();
+        assert!(r.runs_once("setup") && !r.runs_once("web"));
+        assert_eq!(r.order, ["setup", "web"]);
+        for bad in [
+            yaml.replace(
+                "setup: {image: any",
+                "setup: {image: any, x-cradle: {share: project}",
+            ),
+            yaml.replace(
+                "setup: {image: any",
+                "setup: {image: any, ports: ['1'], x-cradle: {open: true}",
+            ),
+        ] {
+            assert!(Recipe::parse(&bad, None, "app", "repo").is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn untrusted_input_cannot_read_host_files() {
         let p = |s: &str| Recipe::parse(s, None, "app", "repo");
@@ -767,7 +905,6 @@ mod review_tests {
             ("cache:/data", "cache:/a/../b"),
             ("cache: {}", "cache: {external: true}"),
             ("'check'", "''"),
-            ("service_healthy", "service_completed_successfully"),
             ("volumes: ['cache:/data']", "privileged: true"),
             ("    ports:", "    inputs: injected\n    ports:"),
         ] {
