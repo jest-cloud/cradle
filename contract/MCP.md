@@ -2,7 +2,7 @@
 
 [Engineering design](../docs/Engineering.md) / [Tool schemas](tools.json) / [Example session](walkthrough.json) / [Failure examples](errors.json)
 
-**Contract draft 0.2.** The [real-project integration](../docs/Real-projects.md) implements the eleven `devstack` tools for Next.js apps including npm workspaces, TanStack Start and a subset of Compose with pinned images and tracked local builds. Cradle manages this integration in **Projects**. The rest of this document describes the broader target, including broader Compose support and additional grant controls. Use the installed bridge path for local clients. The examples are templates.
+**Contract draft 0.2.** The [real-project integration](../docs/Real-projects.md) implements the eleven `devstack` tools for projects with a [Compose file](../docs/Compose.md). Cradle manages this integration in **Projects**. The rest of this document describes the broader target, including additional grant controls. Use the installed bridge path for local clients. The examples are templates.
 
 ## Connect from the desktop
 
@@ -32,7 +32,7 @@ Use a maintained Rust MCP implementation where it supports the required wire ver
 - The local user connects the client. A connected client can add the checkout it works in with `stack_add`, which runs the same discovery and validation as the desktop. **Agents can add checkouts** in Settings is on by default, and only a confirmed desktop action changes it. Validate membership, real paths and approved group bindings on every call.
 - A worktree path selects a target. Apart from `stack_add`, it grants no access. An opaque lease identifies one acquisition and is bound to the approved principal and environment. Use high-entropy values, store hashes for lookup and do not log handles. Provision a separate desktop grant when a narrower boundary is required.
 - A single MCP process may serve multiple conversations. Neither client is assumed to provide a trustworthy thread identity. Treat agents sharing one paired grant as the same principal. Opaque handles prevent accidental crossover. Strict isolation between mutually hostile agents is outside this model.
-- Only desktop actions can approve a new machine-wide provider, broaden sharing, link repositories, enable app settings, approve live Compose sources, install a trust root, pin indefinitely or stop another user's work. No universal exec, shell string, full environment dump, catalog write, shared restart, volume deletion or tools that change Git.
+- Only desktop actions can approve a new machine-wide provider, broaden sharing, link repositories, approve the first use of settings or shared data in a repository, approve live Compose sources, install a trust root, pin indefinitely or stop another user's work. No universal exec, shell string, full environment dump, catalog write, shared restart, volume deletion or tools that change Git.
 
 ## Tool surface
 
@@ -43,7 +43,7 @@ Every call takes `worktree`, an absolute local checkout path. Service and check 
 | Tool | Additional arguments | Result and constraints |
 |---|---|---|
 | `stack_inspect` | None | Environment ID, authorized members, declared service graph, eligible private builds, policy state, checks and warnings. Reads no secret values. |
-| `stack_add` | Optional `app` | Add the checkout, or update it after its branch or dependencies changed. Return the Git root for later calls, environment ID, app, checks and whether it was new. Starts nothing. |
+| `stack_add` | None | Add the checkout, or update it after its branch, Compose file or Dockerfile changed. Return the Git root for later calls, environment ID, checks and whether it was new. Starts nothing. |
 | `stack_plan` | Optional `private_services` | Five-minute plan with each placement, reason, cost, warnings and typed blockers. No pulls, builds, approvals, reservations or changes to the environment. |
 | `stack_start` | `plan_id`, `request_id` | Start the environment from the reviewed plan. Validate and reserve atomically. Return the lease, expiry and start job. Each distinct request for the same running environment gets its own lease. |
 | `stack_status` | Optional `job_id` | Environment state, job status, verified HTTPS app URLs, failing services and polling interval. Zero interval means polling is finished. No activity refresh. |
@@ -54,31 +54,25 @@ Every call takes `worktree`, an absolute local checkout path. Service and check 
 | `stack_retire` | `request_id`, optional `into` | After explicit cleanup authorization, retire the environment of a clean, merged linked checkout with no active holds or traffic. Poll the returned job before Git cleanup. |
 | `stack_release` | `lease_id`, `request_id` | Relinquish just this lease. Return current state and whether another protection remains. Never wait for idle shutdown. |
 
-For Compose services, `stack_inspect` reports where a provider runs in `scope`. A shared provider can still keep each worktree’s data private. Check `warnings` for the managed database and cache isolation policy. If data may be shared, Cradle omits automated checks.
+For Compose services, `stack_inspect` reports where a provider runs in `scope`. A shared provider can still keep each worktree’s data private. Check `warnings` for whether the project keeps the worktrees’ data apart. Status warnings also say when a running app was built from older files. `stack_check` and `stack_handoff` then answer `NOT_READY` until the agent plans and starts again.
 
 All mutations except `stack_add` require an opaque unique `request_id` per intended operation. Repeating `stack_add` is safe without one. Cache the result against principal, tool and key for 24 hours in protected storage. Retain enough encrypted response material for a replay without storing raw lease handles in logs. Identical retry returns the recorded outcome, including original expiry. Different arguments with the same key give `IDEMPOTENCY_CONFLICT`. Always recheck authorization before replay. A released handle cannot perform new actions.
 
 ### Adding a checkout
 
-For setup or execution, call `stack_add` when a tool returns `UNREGISTERED`, or when inspection reports a `changed` policy. `worktree` can be the Git root or any folder inside it. `app` is a directory relative to `worktree`. Cradle picks the app in this order.
-
-1. The `app` argument.
-2. The app in the folder passed as `worktree`.
-3. The app this checkout already uses.
-4. The app at the Git root.
-5. The app used by other checkouts of the same repository, if they all use the same one.
+For setup or execution, call `stack_add` when a tool returns `UNREGISTERED`, or when inspection reports a `changed` policy. `worktree` can be the Git root or any folder inside it. The project needs a [Compose file](../docs/Compose.md) at its Git root.
 
 An update requires a sleeping environment with no lease, job, pin, review or request. Otherwise the call returns `IN_USE` and changes nothing. Cradle records which client added or updated the checkout in its activity.
 
 | Refusal | Cause |
 |---|---|
 | `ACCESS_DENIED` | **Agents can add checkouts** is off. |
-| `INVALID_POLICY` | No supported app was found, or several are possible. Pass `app`. |
-| `AMBIGUOUS_ROOT` | The path is outside Git, or the app belongs to another checkout. |
-| `APPROVAL_REQUIRED` | The checkout has a changed linked service, needs desktop review of live Compose sources or has a new machine-wide sharing policy. |
+| `INVALID_POLICY` | There is no Compose file at the Git root, or Cradle can’t run part of it. The message names the service and field. |
+| `AMBIGUOUS_ROOT` | The path is outside Git, or belongs to another checkout. |
+| `APPROVAL_REQUIRED` | The checkout has a changed linked service, needs desktop review of live Compose sources has a new machine-wide sharing policy, or is the first in its repository to use this shared data or these settings. |
 | `HTTPS_TRUST_REQUIRED` | Local HTTPS is not set up. |
 
-For an npm workspace, pass the app directory (for example `apps/web`) and leave the shared lockfile at the Git root. Inspect the returned source paths before planning. Settings turn off after an approval changes. Only the desktop can enable them. A different Supabase URL needs a new settings approval.
+Editing source files needs no update. Files in mounted folders sync by themselves. Other files that an image is built from need a new build, which `stack_plan` and `stack_start` make.
 
 For [Compose live reload](../docs/Real-projects.md#live-reload-for-a-private-compose-service), the user approves a list of files on the desktop. Editing a listed source file keeps the active environment. Changes to the approved build, permissions or file list require another review.
 

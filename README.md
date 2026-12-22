@@ -8,13 +8,16 @@ Now you want to see the two checkouts side by side. **Which `localhost` port goe
 
 Git worktrees give each task its own code. Cradle gives each worktree **its own development environment**. An environment runs the app and the services it needs. You can edit code, use your dev server’s hot reload and run checks at a stable local HTTPS address. Compatible environments can share services.
 
-**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon. It runs Compose, Next.js and TanStack Start projects and gives agents [eleven MCP tools](contract/MCP.md). The [Ledger and Letters comparison](results/Catalog-memory.md#full-comparison-on-19-december-2026) verified three environments with shared services. The menu bar opens apps over verified HTTPS for approved projects, including Next.js and TanStack Start apps. A Next.js app can live in an [npm workspace](docs/Real-projects.md#run-a-nextjs-app-from-an-npm-workspace) and use [its own settings](docs/Real-projects.md#give-an-app-its-own-settings). The [Compose importer](docs/Real-projects.md#onboard-a-compose-project) can build tracked files, keep private volumes and link services between approved checkouts.
+**Any stack.** Cradle runs the services in your project's [Compose file](docs/Compose.md), whatever language, framework or database they use. The file stays yours and keeps working with Docker Compose.
+
+**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon and gives agents [eleven MCP tools](contract/MCP.md). It accepts 27 of the 39 projects in Docker's public example collection as published, and [says why](docs/Compose.md#check-it-against-real-projects) for the rest.
 
 ## Install
 
 1. Download Cradle from [cradlebuild.com](https://cradlebuild.com/download/mac), open the disk image and drag **Cradle** to **Applications**.
 2. Open Cradle and choose **Show Cradle** in the menu bar. Under **Projects → Settings**, approve the free local runtime and set up HTTPS.
 3. Connect Codex or Claude, install the skills, then reopen the client.
+4. Ask your agent to run the project in Cradle. If the project has no Compose file yet, the agent can draft one.
 
 Cradle checks for a new version when it opens and once a day. It sends no account or project details. **Settings → Check for updates** also works on demand, and you choose when to install. Environments keep running during an update.
 
@@ -40,11 +43,11 @@ Try the [interactive browser demo](https://cradlebuild.com) to compare branches 
 
 ## How much extra memory will the next stack use?
 
-Before launch, Cradle shows which services it can reuse, which need private copies and how much memory those copies are likely to add. You decide what can be shared. Two worktrees could use one MongoDB server with separate databases and credentials.
+Before launch, Cradle shows which services it can reuse, which need private copies and how much memory those copies are likely to add. You decide what can be shared. Two worktrees could use one database server with [a separate database for each](docs/Data-isolation.md).
 
 In **Projects**, select a repository from **All projects** to filter **Worktrees**, **Containers** and **Environments** together. **Containers → All** includes configured services while their environments sleep or stop. Choose **Running** to compare live containers by memory or writable disk usage. Shared services count once per manager. **Manage** opens the owning environment. Choose **Refresh** for a new sample.
 
-In the [recorded lab run](results/README.md#does-the-right-dependency-answer), Ledger started six test services. Letters added only its web service. The invoices branch added three more for its web app, API and modified PDF renderer. When invoices went to sleep, the count dropped **from ten to seven**. The other two environments kept working. In the [full Ledger and Letters comparison](results/Catalog-memory.md#full-comparison-on-19-december-2026), sharing used 10 containers versus 15 and reduced peak host memory by 719 MiB. Accounting for different single-environment baselines, the difference was 215 MiB. Other projects may see different savings.
+These recordings were made with earlier versions of the examples. In the [recorded lab run](results/README.md#does-the-right-dependency-answer), Ledger started six test services. Letters added only its web service. The invoices branch added three more for its web app, API and modified PDF renderer. When invoices went to sleep, the count dropped **from ten to seven**. The other two environments kept working. In the [full Ledger and Letters comparison](results/Catalog-memory.md#full-comparison-on-19-december-2026), sharing used 10 containers versus 15 and reduced peak host memory by 719 MiB. Accounting for different single-environment baselines, the difference was 215 MiB. Other projects may see different savings.
 
 ## Try it
 
@@ -65,7 +68,7 @@ The sandbox uses a private trust root held in memory. The app verifies its own H
 
 The native test, live sandbox and recorded study work offline. A new VM test needs the Docker CLI in Homebrew or `/usr/local/bin`, an internet connection and available disk space for a temporary VM. Each run downloads [Lighter 0.13.11](https://github.com/fieldwork-ai/lighter/releases/tag/v0.13.11), checks the release hash and Apple signatures, and uses an isolated Docker socket and configuration. Default filesystem shares and hardware accelerators are disabled. The lab stops its own VM and removes the temporary files on completion, cancellation or normal close. Avoid force-quitting during VM work.
 
-All routes use real TLS. The Rust fixtures return service identities over HTTP to prove which dependencies answered. The Linux test also exercises Docker network aliases and a named volume. The fixtures stand in for PDF rendering, MongoDB and Redis. They do not implement their storage guarantees or tenant isolation.
+All routes use real TLS. The Rust fixtures return service identities over HTTP to prove which dependencies answered. The Linux test also exercises Docker network aliases and a named volume. The fixtures stand in for a PDF renderer, a database and a cache. They don’t store data the way real ones do.
 
 The built-in test uses embedded configurations, path changes and Compose models. Separately, **Projects** can enroll selected Git checkouts, use an existing trusted local certificate authority and register the local MCP bridge with each client on request. The manager recovers verified bindings after a restart. Use Settings to install the two client skills, review services or adjust limits. [Retirement](docs/Worktree-cleanup.md) removes an unused environment without changing Git.
 
@@ -79,7 +82,6 @@ The built-in test uses embedded configurations, path changes and Compose models.
 | [crates/engine](crates/engine) | Native test workers, scoped Lighter lifecycle, container and memory operations |
 | [crates/gateway](crates/gateway) | Loopback HTTPS, per-host certificates and WebSocket routing |
 | [fixtures/service](fixtures/service) | Dependency-free Rust responder for a minimal Linux ARM64 image |
-| [fixtures/npm-workspace](fixtures/npm-workspace) | Small npm monorepo for the workspace recipe and its tests |
 | [examples](examples) | Ledger and Letters projects, provider catalog and client configuration examples |
 | [contract](contract/MCP.md) and [skills](skills) | MCP contract, example calls, Codex and Claude skills |
 | [docs](docs/Engineering.md) and [results](results/README.md) | Guides, engineering design, recordings and raw measurements |

@@ -52,14 +52,13 @@ Use [Ledger](../examples/ledger/cradle.toml) and [Letters](../examples/letters/c
 | `scope`, `provider`, `state` | A machine service references a catalog definition. Project services use the approved baseline. A plain worktree service uses the current checkout. Unknown state never qualifies for automatic sharing. |
 | `private_on` | Repo-relative globs that select a declared private build. Include adds, edits, deletes, renames and relevant untracked files. Treat unresolved inputs as a blocker for inheritance. |
 | `route`, `port`, `ready`, `private_ready` | Stable browser label, internal port and explicit readiness probes. Use Compose health checks when defined. A TCP-only check is allowed only when deliberately accepted. |
-| `env` | Allowlisted references to declared dependencies such as `{mongo.uri}`, `{cache.uri}` and `{cache.prefix}`. Inject only into the bound consumer at start. Never export actual values to agents. |
 | `checks` | Approved executable and fixed argv, target private service and maximum duration. Changes invalidate approval. Execution remains trusted project code. |
 | `estimate_mib` | Initial incremental estimate for one provider. Use approved measurements plus headroom as data accumulates. |
 
 ### Plan compilation
 
-1. Canonicalize the selected path, reject escapes and match the paired client's local desktop grant. Read files only inside approved roots. Use a non-executing parser to inventory prospective policy before trust. Reject remote includes, unapproved env files, host networking, privileged mode, Docker sockets, unapproved external volumes, devices and broad host mounts.
-2. For a trusted project resolve [Compose configuration](https://docs.docker.com/reference/cli/docker/compose/config/) in a sanitized environment. Start with local builds and images, health checks, explicit dependencies, env bindings, scoped named volumes, approved repo mounts and bridge networks. Reject unsupported semantics with service, field and remedy. Never load unrelated host environment variables into a plan.
+1. Canonicalize the selected path, reject escapes and match the paired client's local desktop grant. Read files only inside approved roots. Use a non-executing parser to inventory prospective policy before trust. Reject remote includes, host networking, privileged mode, Docker sockets, unapproved external volumes, devices and broad host mounts.
+2. For a trusted project resolve [Compose configuration](https://docs.docker.com/reference/cli/docker/compose/config/) in a sanitized environment. Start with local builds and images, health checks, explicit dependencies, env bindings, scoped named volumes, approved repo mounts and bridge networks. Reject unsupported semantics with service, field and remedy. Never load the shell's environment variables into a plan. Values from `.env`, `env_file` and `secrets` stay out of it. The plan holds their names.
 3. Expand the approved entrypoint closure and any linked checkout bindings. Support explicit desktop mappings such as `frontend.api → billing.api`. Decide each edge once. Detect cycles and ambiguous aliases. Give linked projects distinct internal names and consumer-local aliases. Never link by branch-name coincidence.
 4. Compare the checkout against its approved baseline commit, including dirty and untracked inputs. Match private rules and explicit overrides. Compare build inputs, environment fingerprints, platform, immutable image, command, mounted inputs, credentials scope, state mode, health policy and downstream provider identities. Hash private settings using a local keyed digest. A mutable tag alone is insufficient. Do not mount a live worktree into a shared provider.
 5. Propagate private placement up to callers that require a different fixed endpoint or tenant credentials. Repeat to a fixed point. For unsupported private builds or unsafe state, block with the dependency chain. Never borrow another worktree's service or quietly revert an override.
@@ -74,7 +73,7 @@ Give each environment a unique internal bridge network. For linked projects use 
 
 ## Automatic HTTPS
 
-**Implemented for [real projects](Real-projects.md).** Compose, Next.js and TanStack environments share one HTTPS listener on the Mac's loopback interface. Port 443 is implicit in addresses such as `https://ledger-main-7h2x.localhost`. TLS SNI and the matching HTTP authority select the checkout. Test coverage includes origin rejection and independent wake. The environments use a single alternate port per manager when port 443 is occupied. Trust removal and repair on a clean Mac remain open.
+**Implemented for [real projects](Real-projects.md).** All environments share one HTTPS listener on the Mac's loopback interface. Port 443 is implicit in addresses such as `https://ledger-main-7h2x.localhost`. TLS SNI and the matching HTTP authority select the checkout. Test coverage includes origin rejection and independent wake. The environments use a single alternate port per manager when port 443 is occupied. Trust removal and repair on a clean Mac remain open.
 
 The Rust gateway is the single browser entry point. Cradle always serves environments over HTTPS. There is no per-project switch. Private service traffic remains on its existing protocol. Use the upstream's TLS validation when configured. Remove fixed container names and host publications in the generated plan. Reach private backends through engine-assigned loopback ports or an internal forwarding adapter. Never expose a raw backend URL as the app URL.
 
@@ -87,7 +86,7 @@ The Rust gateway is the single browser entry point. Cradle always serves environ
 
 ### Wake on access
 
-Wake only on a valid local environment request. Coalesce simultaneous opens into a single wake. Return a bounded loading response for browsers and a retryable 503 for unavailable APIs. Never replay a mutating request. A healthy reload uses the same URL. If a source or policy change requires review, display a blocked page instead of running new code on a GET. Direct database or Redis connections require the environment already awake.
+Wake only on a valid local environment request. Coalesce simultaneous opens into a single wake. Return a bounded loading response for browsers and a retryable 503 for unavailable APIs. Never replay a mutating request. A healthy reload uses the same URL. If a source or policy change requires review, display a blocked page instead of running new code on a GET. Other direct connections require the environment already awake.
 
 Only a deliberate page load wakes a sleeping environment or resets its idle clock. The origin checks (421 and 403) run first.
 
@@ -97,19 +96,19 @@ Only a deliberate page load wakes a sleeping environment or resets its idle cloc
 | A page reloading itself, by script or a Refresh header | Never wakes it. Shows the starting page during a start. Otherwise a 503 page gives the reason for a refused wake and a **Wake it** link, and stops refreshing. |
 | WebSocket upgrade, fetch, asset, frame, prefetch, POST and other mutations | Plain 503. Never wakes it. |
 
-Blocking sockets alone is not enough. Vite's client retries a socket every second while its tab is visible. Next.js 16 retries 12 times, then calls `location.reload()`, which arrives as a page navigation. Chromium and WebKit both send that reload as `Sec-Fetch-Site: same-origin` with the page's own address as the Referer and no `Sec-Fetch-User`. An app with a Referrer-Policy that hides the path removes this signal, so its self reload still wakes the environment. Firefox has not been measured.
+Blocking sockets alone is not enough. Some development servers' clients retry a socket every second while the tab is visible. Others retry a few times, then call `location.reload()`, which arrives as a page navigation. Chromium and WebKit both send that reload as `Sec-Fetch-Site: same-origin` with the page's own address as the Referer and no `Sec-Fetch-User`. An app with a Referrer-Policy that hides the path removes this signal, so its self reload still wakes the environment. Firefox has not been measured.
 
-While an environment is awake, WebSocket reconnects leave the idle clock unchanged. The proxy counts the handshake as a request until both ends upgrade. It then releases that count for the built-in Vite and Next.js live reload channels. Their clients send periodic messages even in an untouched tab. Application WebSockets, unrecognized upgrades and streaming HTTP responses keep their request count until they close. HTTP polling still resets the idle clock.
+While an environment is awake, an open or reconnecting WebSocket leaves the idle clock unchanged. Live reload clients send a small message on a timer even in an untouched tab, so a message of a size that the page has already sent doesn’t count either. A message of a new size counts as activity. Streaming HTTP responses keep their request count until they close. HTTP polling still resets the idle clock.
 
 | Mode | Release rule |
 |---|---|
 | Stateless | Stable image or approved build, no worktree writes, tenant-specific callbacks or unscoped queues. Shared PDF files must be request-local and cleaned by the service. |
 | Private | Persistent named volume per environment and service. A restart uses the same volume. Shared provider credentials never flow to its private replacement. |
-| MongoDB | Authenticated server, database and least-privileged user per environment and project. Generate collision-resistant names from immutable IDs. Inject a scoped URI. Verify cross-database access fails. Keep admin credentials in the provisioning path. [MongoDB roles](https://www.mongodb.com/docs/manual/reference/built-in-roles/) |
-| Redis | Standalone Redis 7. Generate a restricted ACL user per namespace. Explicitly reset default key and channel patterns and allow only the application's commands within its prefix. Deny flush, administrative, unsafe scripting and unscoped commands. Test keys, queues and Pub/Sub separately. Clients must support the prefix. Fall back to a private server if incompatible. [Redis ACLs](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) · [Pub/Sub scoping](https://redis.io/docs/latest/develop/pubsub/) |
-| Exact shared data | Separate desktop opt-in specifying allowed consumers and visible warning. No automated destructive checks or migrations. Use a private test dataset if writes could affect peers. |
+| Separate data in one server | The project’s Compose file declares `x-cradle: {share: project}` with a `setup` command that uses `CRADLE_NAME`. Cradle runs it once for each worktree and server, and records which data it ran against. It runs `remove` only after a proven interruption. The project owns the access rules. See [Share services](Data-isolation.md). |
+| Separate names in one server | The project puts `CRADLE_NAME` in front of its keys, queues or topics. The review says that Cradle can’t check this. |
+| Same data | A shared service with neither. The review warns that every worktree reads and writes the same data, and agents are told not to reset it. |
 
-For adapters, start with an isolated provider network, require authentication before any consumer attaches and verify namespace permissions before reporting ready. Adapter failures leave the environment blocked. Reuse namespace identity after sleep. Never auto-drop databases or volumes. ClickHouse, Elasticsearch and other stateful services may run privately or share an explicitly approved common dataset until suitable adapters exist.
+Cradle has no code for any particular database, queue or framework. A service that keeps data is private unless its project says how to share it. Never drop databases or volumes automatically.
 
 ## Lifecycle and recovery
 
@@ -139,13 +138,13 @@ Protect restart races with a monotonically increasing generation and compare-and
 
 ### Capacity and memory return
 
-**Implemented in the desktop.** The desktop bridge requests a snapshot on refresh. It uses only the private Lighter socket. It matches running containers to ready checkouts by network and service name, or the environment label for standalone Next.js. A second inventory must confirm the same container IDs. Missing, ambiguous or changed placements and invalid counters suppress the total. Container working sets use memory usage less inactive file cache. A separate sample measures the macOS physical footprint of Lighter and its direct Lighter children. The desktop never adds these values together.
+**Implemented in the desktop.** The desktop bridge requests a snapshot on refresh. It uses only the private Lighter socket. It matches running containers to ready checkouts by network and service name. A second inventory must confirm the same container IDs. Missing, ambiguous or changed placements and invalid counters suppress the total. Container working sets use memory usage less inactive file cache. A separate sample measures the macOS physical footprint of Lighter and its direct Lighter children. The desktop never adds these values together.
 
 **Admission.** Settings allows 1–16 active environments, a managed VM ceiling of 4,096–16,384 MiB and a workload budget from 256 MiB through the ceiling minus 2,048 MiB. The default is four environments and 5,120 MiB, with 2,048 MiB reserved in the 7,168 MiB VM. A lower budget applies to new starts. Engine resizing takes the same lock as admission and requires a stopped VM with no pending reservations. The next boot applies the saved ceiling to the existing disk. Reconnection leaves the original VM configuration intact. Reusing a running stack needs no new reservation.
 
 - The [reservation book](../apps/devstack-mcp/src/admission.rs) counts each active, starting or retained placement once. Engine samples are matched by exact container ID. Unmatched containers add their measured use to the total. A missing sample blocks new starts.
 - A new placement costs at least its reviewed estimate. When recent observations require more, use the highest sampled working set for the compatible build plus 25%. Keep [hourly peaks](../apps/devstack-mcp/src/admission/peaks.rs) for the current hour and the previous 23 hours. Samples can miss short spikes.
-- A start that may build a local image or install Node dependencies also reserves 512 MiB until binding. For npm apps, [verify the matching dependency image](../apps/devstack-mcp/src/runtime/dependencies.rs) in the running private engine. When the image is present, waive the temporary allowance, recheck its exact ID during launch and use that ID. A lost or changed image after reservation requires a new plan. Missing or unverifiable cache entries at planning or admission keep the cold estimate. Builds run serially, so concurrent reservations share this allowance. The allowance and margin are estimates. They do not change container limits.
+- A start that may build a local image also reserves 512 MiB until binding. A cached Docker result alone does not waive the allowance.
 - Planning projects the private capacity that idle work could release. It makes no reservations. If an actual start or browser wake would be refused, the manager first expires eligible providers, then [sleeps idle environments](../apps/devstack-mcp/src/manager/reclamation.rs) oldest first. It checks activity and holds again as it drains each route, then remeasures before admitting or reporting a shortfall. Critical macOS pressure blocks a new start even when the engine has spare capacity.
 
 **Shared Compose provider grace.** [Grace records](../apps/devstack-mcp/src/runtime/grace.rs) keep exact provider and VM identities, dependencies and deadlines in the encrypted journal. Private services stop when the environment sleeps. The manager disconnects the checkout network and holds shared services for five minutes after the last consumer leaves. A pending consumer prevents expiry. A durable new binding cancels the countdown. A downstream service stays protected while a retained caller needs it. Expiry verifies ownership and network membership under the runtime and admission locks. Explicit manager shutdown drains unused providers.
@@ -170,7 +169,7 @@ These fixtures define what a release must show. The [scripts in tools](../tools)
 
 | ID | Exercise | Observable pass condition |
 |---|---|---|
-| E01 | Launch both example projects plus the private PDF branch | 10 service containers, one shared renderer, one private renderer, one MongoDB process and one Redis process. Response markers verify routing. |
+| E01 | Launch both example projects plus the private PDF branch | 10 service containers, one shared renderer and one private renderer. Both Ledger worktrees use one database server and one cache. Response markers verify routing. |
 | E02 | Race ten starts against one provider, replay one start, cancel a consumer | One provider, one lease per distinct accepted call, no double counting or orphan pending references. |
 | E03 | Change a build or approved check between plan and start | The old plan fails. No new code executes. The desktop shows the changed input. |
 | E04 | Shift a shared API's dependency to private | The caller is promoted to private or a clear chain blocks the plan. No shared client starts calling the private target. |
@@ -178,7 +177,7 @@ These fixtures define what a release must show. The [scripts in tools](../tools)
 | E06 | Start, review, release, wait 30 quiet minutes and open the old URL twice | The environment sleeps, then wakes once. Both clients get the correct content. No repeated POST. |
 | E07 | Crash after recording a pending binding, then restart | Journal reconciliation restores the reference or rolls back only this attempt. External resources remain untouched. |
 | E08 | Try a different worktree, another lease, shared logs, raw shell parameters and symlink escapes | Access or validation failures. No sensitive values or unapproved execution. |
-| E09 | Run the [isolated MongoDB and Redis provider test](Data-isolation.md#verification) in disposable worktrees. | Local writes and publishes succeed. Cross-tenant MongoDB updates and Redis publishes fail. Redis rejects `FLUSHDB` and `FLUSHALL`. Both tenants retain their data. |
+| E09 | Run `tools/test-any-stack.py --only shared` with two worktrees of one project. | Each worktree writes to its own database in one server and keeps its data through sleep. A lost setup record stops the next start and deletes nothing. |
 | E10 | Simulate 512 MiB headroom and an 896 MiB request | Refuse the start, show the 384 MiB shortfall and preserve active environments. |
 | E11 | Pair Ledger web with a second checkout's API | The explicit binding wins only inside the linked environment. An unrelated checkout with the same branch name is unaffected. |
 | E12 | Disconnect an agent and later uninstall its connection | Its abandoned lease expires. Its client entry and unchanged managed skill files can be removed without touching other entries. |

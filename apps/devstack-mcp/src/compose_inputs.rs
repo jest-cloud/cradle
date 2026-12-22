@@ -60,6 +60,38 @@ pub(super) fn private_name(part: &str) -> bool {
             .any(|ext| n.ends_with(ext))
 }
 
+/// Whether Cradle leaves a file out. Some files with private names are made to
+/// be shared, such as a template, or npm settings without a password.
+pub(super) fn left_out(root: &Path, name: &str) -> bool {
+    let (folder, file) = name.rsplit_once('/').unwrap_or(("", name));
+    if folder.split('/').any(private_name) {
+        return true;
+    }
+    let lower = file.to_ascii_lowercase();
+    let template = lower.starts_with(".env")
+        && [".example", ".sample", ".template", ".dist"]
+            .iter()
+            .any(|end| lower.ends_with(end));
+    if template || !private_name(file) {
+        return false;
+    }
+    let secret = |line: &str| {
+        let line = line.trim().to_ascii_lowercase();
+        !line.starts_with(['#', ';'])
+            && ["_auth", "_password", "//", "token"]
+                .iter()
+                .any(|word| line.contains(word) && line.contains('='))
+            && !line.contains("${")
+            && !line.starts_with("registry")
+            && !line.contains(":registry")
+    };
+    lower != ".npmrc"
+        || !read_file(root, Path::new(name))
+            .ok()
+            .and_then(|data| String::from_utf8(data).ok())
+            .is_some_and(|text| !text.lines().any(secret))
+}
+
 /// The build runs inside the private VM and gets only the copied files, so a
 /// Dockerfile can use anything except what reaches outside of the build.
 fn check_dockerfile(text: &str) -> Result<()> {
@@ -175,7 +207,7 @@ fn copy_context(
     for entry in files.split(|v| *v == 0).filter(|v| !v.is_empty()) {
         let name = std::str::from_utf8(entry)?;
         ensure!(safe_relative(name), "Unsupported build input");
-        if name.split('/').any(private_name) {
+        if left_out(root, name) {
             continue;
         }
         // Apply exclusions to the entire checkout-relative path before
@@ -359,6 +391,21 @@ impl Recipe {
         Ok(())
     }
 
+    /// Tracked files that a failed build may have needed.
+    pub fn left_out_of_build(&self, root: &Path, name: &str) -> Vec<String> {
+        let root = self.linked_root(root, name);
+        let Some(build) = &self.services[name].build else {
+            return Vec::new();
+        };
+        let listed = git(root, &["ls-files", "--cached", "-z", "--", build.context()]);
+        String::from_utf8_lossy(&listed.unwrap_or_default())
+            .split('\0')
+            .filter(|name| !name.is_empty() && left_out(root, name))
+            .take(5)
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub fn stage_build(&self, root: &Path, name: &str) -> Result<Option<tempfile::TempDir>> {
         let s = &self.services[name];
         let Some(build) = &s.build else {
@@ -417,6 +464,37 @@ mod tests {
                 copy_context(&root, context, None, None, "Dockerfile").is_err(),
                 "{context}"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_shared_files_with_private_names_are_copied() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        for (name, text, out) in [
+            (".env.example", "KEY=", false),
+            (".env", "KEY=", true),
+            (".env.local", "KEY=", true),
+            ("key.pem", "", true),
+            ("app.js", "", false),
+        ] {
+            fs::write(root.join(name), text)?;
+            assert_eq!(left_out(&root, name), out, "{name}");
+        }
+        assert!(left_out(&root, "secrets/app.js"));
+        for (text, out) in [
+            (
+                "legacy-peer-deps=true\nregistry=https://npm.example.test/",
+                false,
+            ),
+            ("@me:registry=https://npm.example.test/", false),
+            ("//npm.example.test/:_authToken=${NPM_TOKEN}", false),
+            ("//npm.example.test/:_authToken=abc", true),
+            ("_password = abc", true),
+        ] {
+            fs::write(root.join(".npmrc"), text)?;
+            assert_eq!(left_out(&root, ".npmrc"), out, "{text}");
         }
         Ok(())
     }

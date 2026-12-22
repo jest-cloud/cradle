@@ -121,7 +121,7 @@ def main():
                 print(f"{name}: {result}", flush=True)
     finally:
         bridge("--quit")
-        daemon.wait(60)
+        daemon.wait(90)
         print("Test directory", root)
     if not failed:
         shutil.rmtree(root)

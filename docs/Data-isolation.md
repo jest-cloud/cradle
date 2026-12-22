@@ -1,40 +1,65 @@
-# Data isolation for Compose environments
+# Share services between worktrees
 
 <a id="data-isolation-for-compose-previews"></a>
 
-**Default behavior.** Two checkouts can reuse a database server while reading and writing different records. Cradle assigns each worktree its own MongoDB database and Redis prefix. Sleeping an environment keeps its records and queues. Waking it restores the same namespace.
+Every worktree gets private services by default. Each has its own database server, its own data and its own cache. Nothing one branch does can reach another.
 
-## Connect an application
+A database server for each worktree uses memory. If your project can keep several sets of data in one server, it can share that server and give each worktree a separate database. Your Compose file says how, because only the project knows what its services do. Cradle runs the commands without knowing what they mean.
 
-Use the [Ledger bindings](../examples/ledger/cradle.toml) and the [approved provider catalog](../examples/machine.toml) as a reference. An application must declare its providers in Compose `depends_on` and run privately when it receives credentials.
+## Give each worktree its own data
 
-| Application binding | Behavior |
-|---|---|
-| `MONGO_URL = "{mongo.uri}"` | Connect as a dedicated user with `readWrite` in one database. Use the database from the URI. |
-| `REDIS_URL = "{cache.uri}"` | Authenticate as the worktree’s Redis user. |
-| `REDIS_PREFIX = "{cache.prefix}"` | Prepend this value to **every key, queue and Pub/Sub channel**. Redis rejects unscoped access. |
+```yaml
+services:
+  web:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgres://postgres:dev@db/${CRADLE_NAME:-app}
+    depends_on: [db]
+  db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_PASSWORD: dev}
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck: {test: pg_isready -U postgres, interval: 1s, retries: 30}
+    x-cradle:
+      share: project
+      setup: createdb -U postgres "$CRADLE_NAME"
+      remove: dropdb -U postgres --if-exists "$CRADLE_NAME"
+volumes:
+  data:
+```
 
-If a consumer cannot set a prefix or authenticate with a named ACL user, omit the prefix binding. Cradle runs a password-protected Redis instance for that checkout. The Redis command allowlist covers basic key operations, lists and Pub/Sub. Administrative commands, unrestricted key enumeration, scripts and flush commands are unavailable to application users.
+| Field | What it does |
+| --- | --- |
+| `share: project` | All worktrees of this repository with the same definition use one copy of the service. |
+| `setup` | Cradle runs this inside the shared service once for each worktree, after its health check passes. |
+| `remove` | Undoes `setup`. If a setup is interrupted, Cradle runs this before it tries again. |
+| `${CRADLE_NAME}` | A name that belongs to this worktree. Use it wherever the project needs to tell worktrees apart. |
 
-The private manager provisions the database users before starting application containers. Keep its state directory private, including the adapter key. Keep the original data volumes and matching manager state together. Applications own their seed data and migrations.
+With the default in `${CRADLE_NAME:-app}`, the same file works with `docker compose up`.
 
-## Share one dataset deliberately
+This works for any service that can hold more than one set of data. It could be a database on a server, a virtual host on a message broker, a namespace, a bucket or an index. A cache often needs no `setup`. Put the name in front of each key instead, as [Ledger](../examples/ledger/compose.yaml) does with `CACHE_PREFIX`.
 
-1. Sleep both environments and release their holds. Choose two approved, unlinked checkouts of the same repository with matching data providers.
-2. In **Projects → Environments**, open **Share data between checkouts**. Inspect the checkout paths and the applications that will access each provider.
-3. Choose **Review access**. Approve the native confirmation only if both applications can safely write to the same data. Each consumer receives its own credentials for a new common dataset. Existing private records stay separate.
-4. To return to private data, sleep both environments, choose **End shared access** and confirm. Cradle keeps the old common dataset. A later approval creates a new one.
+## What the review tells you
 
-Cradle disables automated checks while mutable data is shared. It cannot prevent trusted application code from changing records or running migrations at startup. Use private data for destructive tests. End shared access before changing a checkout’s approval or retiring it.
+Before the first start, Cradle shows each shared service with the exact `setup` and `remove` commands, and one of these.
+
+- **The project gives each worktree its own data.** There is a `setup` command.
+- **The project uses each worktree's own name.** A service that connects to the shared one uses `CRADLE_NAME`. Cradle can't check that it keeps data apart.
+- **Every worktree reads and writes the same data.** Nothing separates them. One branch can change or delete what another needs.
+
+You approve the first use of sharing in a repository. After that, agents can add other worktrees with exactly the same setup.
+
+## Limits
+
+- **Sharing is for worktrees that trust each other.** They use the same server, often with the same password. Cradle doesn't stop one worktree's code from opening another's database.
+- **Migrations stay separate only if the data does.** A command that affects the whole server affects every worktree.
+- **A changed definition is a new service.** If a branch changes the image, settings or commands of a shared service, it gets its own copy with new data. The old one stays.
+- **Shared data stays after a worktree is gone.** Retiring an environment doesn't run `remove`. See [cleanup and retained data](Worktree-cleanup.md).
+- The service that people open is always private.
+
+Leave out `x-cradle`, or use `share: worktree`, to go back to private copies.
 
 ## Verification
 
-Run `cargo test --workspace --locked --release` for policy and confirmation tests. The [isolated provider test](../apps/devstack-mcp/src/runtime/tenant_test.rs) also needs Lighter and access to the pinned provider images. Run it with `cargo test --workspace --locked --release scoped_compose_worktrees -- --ignored`. It creates two temporary Git worktrees and a disposable private VM. It starts from a normalized Compose recipe and does not require changes to personal desktop clients or HTTPS trust.
-
-**18 December 2026.** The isolated run used the same invoice ID (42), Redis key (`invoice:42`), queue (`queue`) and Pub/Sub channel (`events`) in both namespaces. Each consumer retrieved its own values. MongoDB rejected peer reads and updates in both directions. Redis rejected access to peer keys, queue writes and channel publishes as well as unscoped operations, flushes, scripts and administrative commands. The second environment kept its data when the first stopped. The first retrieved its records and queue after both providers stopped and restarted.
-
-The [desktop tests](../apps/cradle-build/ui/index.html) covered the consumer list, the active sharing warning and controls during a hold. [Manager tests](../apps/devstack-mcp/src/manager/sharing.rs) rejected changes with a live pin, from an agent, without confirmation or with a stale selection.
-
-A second live run verified that the sleeping environment’s old credentials were denied while the other consumer stayed usable. The test then loaded a pair approval, verified common records and queues under distinct credentials, removed the approval and recovered the original private data. This exercise used the saved approval format. Native confirmation controls were tested separately.
-
-**Interrupted startup.** The integrated provider test also created both accounts for a borrower, disconnected its network before binding and reopened the encrypted journal. Two rollback passes revoked only the borrower's credentials. The original checkout's binding remained valid and the borrower could start again. The journal records the account identity and exact provider ID. Recovery checks the provider against known live or retained bindings before revoking access.
+[The live test](../tools/test-any-stack.py) runs unrelated stacks in a private manager. With `--only shared`, two worktrees share one PostgreSQL server. Each counts its own visits, both keep their count through sleep, and a lost setup record never leads to deleted data.

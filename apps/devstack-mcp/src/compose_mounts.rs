@@ -1,7 +1,7 @@
 //! Folders and files that a project mounts from its own checkout. The private
 //! VM never sees the Mac's disk, so Cradle copies them in and repeats that for
 //! each change. Nothing a container writes comes back to the checkout.
-use super::{Map, Recipe, inputs::private_name};
+use super::{Map, Recipe, inputs::left_out};
 use crate::project::{Project, Snapshot, git, read_file};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -73,7 +73,7 @@ fn list(root: &Path, source: &str) -> Result<Map<String>> {
     let mut bytes = 0;
     for raw in listed.split(|b| *b == 0).filter(|raw| !raw.is_empty()) {
         let name = std::str::from_utf8(raw).context("Use UTF-8 file names")?;
-        if name.split('/').any(private_name) {
+        if left_out(root, name) {
             continue;
         }
         let full = root.join(name);

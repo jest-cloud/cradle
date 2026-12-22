@@ -1,6 +1,6 @@
 # Run Ledger and Letters
 
-The two example applications demonstrate the [three-environment workflow](#worked-example). Ledger displays invoice 42 and generates a PDF. Letters uses the same PDF service and rejects the private invoice renderer. The shared Gotenberg service merges a sample invoice and payment slip within a 128 MiB service budget. The private Node renderer generates a sample invoice directly. Both samples use fixed content. Ledger also shows how a project shares its own database server and cache between worktrees. [Share services](Real-projects.md) explains the fields.
+The two example applications demonstrate the [three-environment workflow](#worked-example). Ledger displays invoice 42 and generates a PDF. Letters uses the same PDF service and rejects the private invoice renderer. The shared Gotenberg service merges a sample invoice and payment slip within a 128 MiB service budget. The private Node renderer generates a sample invoice directly. Both samples use fixed content. Ledger also shows how a project shares its own database server and cache between worktrees. [Share services](Data-isolation.md) explains the fields.
 
 ## Worked example
 
@@ -28,11 +28,11 @@ With no private renderer the third environment would add 768 MiB. If two agents 
 
 ## What the review covers
 
-- **Project policy** writes only `cradle.toml` in the selected Git root. Compose remains unchanged. A file, catalog or build input that changes after review invalidates confirmation. The desktop obtains the destination from its folder picker.
+- **Project policy** writes only `cradle.toml` in the selected Git root. Compose remains unchanged. A file, catalog or Dockerfile that changes after review invalidates confirmation. The desktop obtains the destination from its folder picker.
 - **Machine catalog** writes only `machine.toml` in the manager’s private state. The project cannot edit this catalog through MCP. Cradle checks image digests, ports, cost and readiness. A provider with a changed definition gets a new identity. The catalog’s example budget illustrates the larger machine in the spec. Set actual admission limits in Settings.
 - **Shared data** belongs to the project. Its Compose file says which services worktrees share and which command gives each worktree its own data. The review shows both.
 - **Private placement** compares a checkout with the primary checkout’s current commit. The revision is part of approval. Exact paths and directory patterns ending in `/**` are supported. A matching untracked file blocks reuse until it is reviewed and added to Git. A changed renderer uses a tracked local Dockerfile. Its callers become private in dependency order. Unknown or unsafe definitions block the plan.
-- **Build inputs** come from a private copy of reviewed tracked files. Ordinary untracked files never enter the image. A dirty tracked input requires a new review. Fresh source approval and a deliberate application of the new placement are separate operations.
+- **Build inputs** come from a private copy of tracked files. Untracked files never enter the image. A changed Dockerfile requires a new review. Other changes only need a new build. Fresh source approval and a deliberate application of the new placement are separate operations.
 - **Checks** use declared argument lists on private containers. The example images include the `timeout` utility for the guest deadline. HTTP readiness probes require curl, wget or Node inside the image. A local build can download packages.
 
 ## Repeat the checks

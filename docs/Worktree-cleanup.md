@@ -14,6 +14,6 @@ The [agent workflow](../contract/MCP.md#ending-an-environment) also checks for a
 
 ## Retained data
 
-Retirement never deletes data. **Leftovers** lists each retired Compose environment that had named volumes, separately from live approvals. Its volumes stay on the manager’s private engine. Next.js and TanStack Start environments have no volumes to keep.
+Retirement never deletes data. **Leftovers** lists each retired Compose environment that had named volumes, separately from live approvals. Its volumes stay on the manager’s private engine. If the project [shares a service](Data-isolation.md), the data that this worktree had in it stays too.
 
-Approving the same checkout again, in Cradle or through an agent, uses its original volumes and removes it from the list. A new checkout at the same path has a separate identity and starts with empty volumes. Cradle has no action to remove a retained volume.
+Approving the same checkout again, in Cradle or through an agent, uses its original volumes and removes it from the list. A new checkout at the same path has a separate identity and starts with empty volumes. Cradle has no action to remove a retained volume or to run a shared service’s `remove` command for a finished worktree.

@@ -253,10 +253,14 @@ async fn create(
         let mut build = vec!["buildx", "build", "--quiet", "--load", &cache];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
-        built = vm
-            .engine_timeout(&build, 900)
-            .await
-            .context("Compose build failed")?;
+        built = vm.engine_timeout(&build, 900).await.with_context(|| {
+            let missing = recipe.left_out_of_build(&p.root, &row.service);
+            if missing.is_empty() {
+                "Compose build failed.".to_owned()
+            } else {
+                format!("Compose build failed. LEFT OUT: {}\n", missing.join(", "))
+            }
+        })?;
         ensure!(
             built.starts_with("sha256:") && built.len() == 71,
             "Build did not return an image ID"

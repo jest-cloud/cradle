@@ -68,11 +68,10 @@ python3 tools/test-engine-memory.py
 
 The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
 
-The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose and Next.js checkouts. It compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
+The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
 
 ### Local evidence on 18 December 2026
 
-- **Build reservations.** A [simulated full stack](../apps/devstack-mcp/src/admission/cache_test.rs) had 2,162 MiB available. With both dependency images verified it needed 1,704 MiB, leaving 458 MiB. Removing one image restored the 512 MiB build allowance and the 54 MiB shortfall. Two live disposable Next.js environments both started with 1,858 MiB remaining before the second start. The first needed 1,912 MiB and the cached second needed 1,400 MiB.
 - **Engine memory.** The running engine rejected a live resize. After shutdown, the same disposable Compose environment answered at its original HTTPS URL on the same disk. Lighter reported a ceiling of 6,144 MiB before and 8,192 MiB after the resize.
 
 - **Setup.** The installer rejected a missing approval, loaded the local archive into temporary manager state and repeated the check from cache. Both disposable VMs reported Docker 28.3.3 and shut down. The setup test used existing system command line tools. A clean Mac still needs testing.
@@ -82,7 +81,7 @@ The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose
 
 ### Review a stale app plan
 
-If a Compose, Next.js or TanStack Start launch is refused after a plan, refresh **Environments** before asking the client to plan again. The checkout can show up to eight added, changed or removed source paths relative to the latest plan. Review any extra changes in Git. Reapprove changed dependencies and tracked Compose build inputs before starting. A new file under a private placement rule must be reviewed and tracked in Git first. File contents and change hints stay out of client logs. The hint can be unavailable after a restart, for a missing manifest or when Cradle cannot safely read the directory.
+If a launch is refused after a plan, refresh **Environments** before asking the client to plan again. The checkout can show up to eight added, changed or removed source paths relative to the latest plan. Review any extra changes in Git. A changed Compose file or Dockerfile needs a new review. Other source edits don’t. A new file under a private placement rule must be reviewed and tracked in Git first. File contents and change hints stay out of client logs. The hint can be unavailable after a restart, for a missing manifest or when Cradle cannot safely read the directory.
 
 For [agent registration](../contract/MCP.md#adding-a-checkout), choose the real local checkout and app directories. A symlink to another checkout cannot stand in for the selected directory. An agent can target multiple approved checkouts under the same paired grant. Service names must match the selected checkout. A grant never authorizes desktop-only operations.
 

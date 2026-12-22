@@ -564,7 +564,13 @@ impl Entry {
                     self.finish_cancellation(stopped).await;
                     return;
                 }
-                let msg = start_failure(&format!("{err:#}"));
+                let mut msg = start_failure(&format!("{err:#}")).to_owned();
+                if let Some((_, rest)) = format!("{err:#}").split_once("LEFT OUT: ")
+                    && let Some(files) = rest.lines().next()
+                {
+                    msg.push_str(&format!(" It left out {files}."));
+                }
+                let msg = msg.as_str();
                 eprintln!("Start failed: {msg}");
                 let mut s = self.state.lock().await;
                 s.state = "failed".into();
