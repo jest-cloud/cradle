@@ -1062,6 +1062,29 @@ impl Hub {
                 }
             }
         }
+        // Only a previously requested sleep can be completed here. A failed
+        // start, a crash during active work or another consumer must not
+        // turn into permission to shut down a service.
+        if hub.recovery_pause.is_none()
+            && let [(id, (p, s))] = saved.as_mut_slice()
+            && *id == p.env()
+            && approvals.contains(p)
+            && s.state == "failed"
+            && s.pending.is_none()
+            && s.retiring.is_none()
+            && !s.held()
+            && s.events
+                .back()
+                .is_some_and(|v| v.ends_with(" Could not confirm service exit."))
+            && let Some(b) = s.binding.as_ref()
+            && hub.pool.has_grace()
+            && hub.pool.finish_interrupted_sleep(p, b).await.is_ok()
+        {
+            s.state = "sleeping".into();
+            s.binding = None;
+            s.event("Finished the interrupted sleep on the original engine.");
+            hub.journal.put(id, &(&*p, &*s))?;
+        }
         let mut bindings = Vec::new();
         let mut pending = Vec::new();
         for (id, (p, s)) in &saved {

@@ -43,11 +43,12 @@ estimate_mib = 1400
     agents["git"](path, "add", ".")
 
 
-def guest_memory(lab, expected):
+def guest_memory(lab, expected, cpus):
     engine = lab.state / "engine"
     socket = engine / "docker.sock"
     assert socket.resolve() == socket and socket.is_socket()
     config = json.loads((engine / "config.json").read_text())
+    assert config["cpus"] == cpus
     assert config["memory_mib"] == expected and config["shares"] == []
     assert config["resources"] == "cooperative"
     launcher = next(engine.glob("cradle-pilot-*/lighter-*/bin/lighter"))
@@ -134,7 +135,7 @@ def exercise(lab):
         return url
 
     assert status()["limits"]["engine_mib"] == 7168 and not status()["engine_active"]
-    small = lab.bridge("--limits", "4", "4096", "6144")
+    small = lab.bridge("--limits", "4", "4096", "6144", "3")
     refuse(6145, 8192, b"MiB of workloads")
     refuse(512, 4095, b"engine memory limit")
     refuse(512, 16385, b"engine memory limit")
@@ -154,7 +155,7 @@ def exercise(lab):
     manifest.write_text(manifest.read_text().split("[services.pdf]")[0])
     lab.approve(probe)
     url = start(probe, b"probe/")
-    guest_memory(lab, 6144)
+    guest_memory(lab, 6144, 3)
     assert status()["engine_active"]
     refuse(6144, 8192, b"wait for the engine to stop")
     assert status()["limits"] == small
@@ -162,10 +163,10 @@ def exercise(lab):
     original = disk.stat().st_ino
     lab.bridge("--sleep", probe)
     wait(lambda: not status()["engine_active"])
-    big = lab.bridge("--limits", "4", "6144", "8192")
-    assert big == {"environments": 4, "workload_mib": 6144, "engine_mib": 8192}
+    big = lab.bridge("--limits", "4", "6144", "8192", "4")
+    assert big == {"environments": 4, "workload_mib": 6144, "engine_mib": 8192, "engine_cpus": 4}
     assert start(probe, b"probe/") == url
-    guest_memory(lab, 8192)
+    guest_memory(lab, 8192, 4)
     assert disk.stat().st_ino == original
     print("Resize kept the original disk and app URL.")
 
@@ -177,6 +178,7 @@ def exercise(lab):
     # exactly 54 MiB less than the second start and its build need.
     needed = 1400 + cold["additional_mib"]
     assert lab.bridge("--limits", "4", str(needed - 54))["workload_mib"] == needed - 54
+    assert status()["limits"]["engine_cpus"] == 4
     assert status()["limits"]["engine_mib"] == 8192
     short = lab.listed()[str(second)]
     assert short["headroom_mib"] == cold["additional_mib"] - 54

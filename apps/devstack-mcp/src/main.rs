@@ -49,7 +49,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 11;
+const DESKTOP_REVISION: u64 = 12;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -299,6 +299,7 @@ async fn update_limits(state: &Path, change: admission::LimitsUpdate) -> Result<
         data.as_object_mut()
             .context("Missing resource limits.")?
             .remove("engine_mib");
+        data.as_object_mut().unwrap().remove("engine_cpus");
     }
     Ok(data)
 }
@@ -481,13 +482,14 @@ async fn main() -> Result<()> {
         }
         "--limits" => {
             ensure!(
-                matches!(args.len(), 3 | 4),
-                "Expected environment count, workload MiB and optional engine MiB."
+                matches!(args.len(), 3..=5),
+                "Expected environment count, workload MiB and optional engine MiB and CPU count."
             );
             let settings = admission::LimitsUpdate {
                 environments: arg(1)?.parse()?,
                 workload_mib: arg(2)?.parse()?,
                 engine_mib: args.get(3).map(|s| s.parse()).transpose()?,
+                engine_cpus: args.get(4).map(|s| s.parse()).transpose()?,
             };
             println!("{}", update_limits(&state, settings).await?);
             Ok(())
@@ -508,6 +510,8 @@ async fn main() -> Result<()> {
                 json!({"trust":authority::status(&state),
                     "readiness":installation::readiness(&state),
                     "engine_active":cradle_engine::machine::Machine::active(&state.join("engine")).unwrap_or(true),
+                    "max_cpus":cradle_engine::machine::max_managed_cpus(),
+                    "default_cpus":cradle_engine::machine::DEFAULT_MANAGED_CPUS,
                     "limits":admission::Limits::read(&state).ok()
                 })
             );
@@ -798,6 +802,7 @@ mod worktree_tests {
             environments: 2,
             workload_mib: 4096,
             engine_mib: Some(6144),
+            engine_cpus: None,
         };
         let mut pending = std::pin::pin!(update_limits(root, change));
         assert!(
@@ -822,6 +827,7 @@ mod worktree_tests {
             environments: 2,
             workload_mib: 4096,
             engine_mib: Some(6144),
+            engine_cpus: None,
         };
         let manager = async {
             let (mut stream, _) = listener.accept().await?;
@@ -850,6 +856,7 @@ mod worktree_tests {
             environments: 3,
             workload_mib: 6144,
             engine_mib,
+            engine_cpus: None,
         };
         let full = update_limits(root, change(Some(8192))).await?;
         assert_eq!(full["engine_mib"], 8192);
@@ -883,10 +890,10 @@ mod worktree_tests {
         assert!(pending_update(&json!({"projects":[]})));
         assert!(pending_update(&json!({"projects":[],"manager_version":1})));
         assert!(!pending_update(
-            &json!({"projects":[],"desktop_revision":DESKTOP_REVISION})
+            &json!({"projects":[],"desktop_revision":DESKTOP_REVISION,"build":BUILD})
         ));
         assert!(!pending_update(
-            &json!({"projects":[],"desktop_revision":DESKTOP_REVISION+1})
+            &json!({"projects":[],"desktop_revision":DESKTOP_REVISION+1,"build":BUILD})
         ));
         assert!(!pending_update(&Value::Null));
     }

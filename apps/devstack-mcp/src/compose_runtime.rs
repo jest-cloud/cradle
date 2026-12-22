@@ -260,6 +260,16 @@ fn unneeded<'a>(
         })
         .collect()
 }
+/// A transient failure looking up a base image can otherwise abort a whole
+/// wake. Match the builder's final diagnostic, never a project's RUN output.
+fn metadata_timeout(message: &str) -> bool {
+    message.lines().last().is_some_and(|line| {
+        line.contains("failed to solve:")
+            && line.contains("failed to resolve source metadata for ")
+            && line.ends_with("TLS handshake timeout")
+    })
+}
+
 /// Build or download the image for a service.
 async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) -> Result<String> {
     let recipe = &p.compose;
@@ -625,9 +635,15 @@ impl Runtime {
         for row in &rows {
             ensure!(!provision.cancelled().await, "Start cancelled");
             if !self.compose.nodes.contains_key(&row.key) {
-                let image = prepare(&self.vm, p, row, &values)
-                    .await
-                    .with_context(|| ServiceFailure(row.service.clone()))?;
+                let mut result = prepare(&self.vm, p, row, &values).await;
+                if let Err(error) = &result
+                    && metadata_timeout(&error.root_cause().to_string())
+                {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    ensure!(!provision.cancelled().await, "Start cancelled");
+                    result = prepare(&self.vm, p, row, &values).await;
+                }
+                let image = result.with_context(|| ServiceFailure(row.service.clone()))?;
                 images.insert(row.service.clone(), image);
             }
         }
@@ -1082,7 +1098,7 @@ impl Runtime {
                 .context("Missing provider")?;
             ensure!(users.contains(&env));
             if users.len() == 1 && !self.grace.providers.contains_key(key) {
-                self.vm.engine(&["stop", "-t", "8", id]).await?;
+                self.vm.engine_timeout(&["stop", "-t", "8", id], 90).await?;
                 let kept = super::provision::keeps_files(&self.vm, id).await?;
                 if !kept || self.compose.fresh.remove(id) {
                     self.vm.engine(&["container", "rm", id]).await?;
@@ -1109,6 +1125,17 @@ impl Runtime {
 mod tests {
     use super::{built, private_volume, unneeded};
     use serde_json::json;
+
+    #[test]
+    fn only_retry_transient_base_image_lookups() {
+        let error = "ERROR: failed to solve: failed to resolve source metadata for demo: net/http: TLS handshake timeout";
+        assert!(super::metadata_timeout(error));
+        assert!(!super::metadata_timeout(&format!("{error}\nstep failed")));
+        assert!(!super::metadata_timeout("RUN curl: TLS handshake timeout"));
+        assert!(!super::metadata_timeout(
+            &error.replace("TLS handshake timeout", "denied")
+        ));
+    }
 
     #[test]
     fn only_images_that_no_worktree_needs_are_removed() {

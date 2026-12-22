@@ -28,6 +28,8 @@ where
 #[serde(rename_all = "PascalCase")]
 pub struct Container {
     pub id: String,
+    #[serde(default, rename = "ImageID")]
+    pub image_id: Option<String>,
     #[serde(default, deserialize_with = "empty_if_null")]
     pub names: Vec<String>,
     pub state: String,
@@ -75,6 +77,22 @@ impl Meter {
     /// accounting continue to use the running inventory.
     pub async fn all_containers(&self) -> Result<Vec<Container>> {
         self.socket.get("/v1.41/containers/json?all=true").await
+    }
+
+    /// Look up image sizes in one local read. Images can share layers, so
+    /// these figures must never be included in a total for disk usage.
+    pub async fn image_sizes(&self) -> Result<BTreeMap<String, u64>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Image {
+            id: String,
+            size: Option<i64>,
+        }
+        let rows: Vec<Image> = self.socket.get("/v1.41/images/json").await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| Some((row.id, u64::try_from(row.size?).ok()?)))
+            .collect())
     }
 
     /// Only the writable layers. Image layers and volumes may be shared.

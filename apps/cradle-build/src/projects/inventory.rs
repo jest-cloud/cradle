@@ -13,12 +13,38 @@ use std::{
 };
 use tokio::time::timeout;
 
+// The manager disconnects completed tasks from the network and excludes
+// them from running placements. Show the retained container for inspection
+// only. In particular a migration must never get an independent Start button.
+fn completed_task<'a>(projects: &'a [Value], c: &Container) -> Option<(&'a str, &'a str)> {
+    let key = c.labels.get("cradle.placement")?;
+    if c.state != "exited"
+        || !c.labels.contains_key(cradle_engine::machine::KEPT)
+        || !c.names.iter().any(|n| n.strip_prefix('/') == Some(key))
+    {
+        return None;
+    }
+    projects.iter().find_map(|p| {
+        if p["missing"] == true || p["state"] != "ready" {
+            return None;
+        }
+        let id = p["id"].as_str()?;
+        let service = key.strip_prefix(id)?.strip_prefix('-')?;
+        let task = p["compose"]
+            .as_array()?
+            .iter()
+            .find(|r| r["once"] == true && r["service"] == service)?;
+        Some((id, task["service"].as_str()?))
+    })
+}
+
 fn rows(
     projects: &[Value],
     before: &[Container],
     after: &[Container],
     memory: &BTreeMap<String, u64>,
     disk: &BTreeMap<String, u64>,
+    images: &BTreeMap<String, u64>,
 ) -> Vec<Value> {
     let first = visible_services(projects, before);
     let slots = visible_services(projects, after);
@@ -36,6 +62,19 @@ fn rows(
                 "state":c.state, "bytes":memory.get(&c.id).filter(|_| c.state == "running"),
                 "disk":disk.get(&c.id)
             });
+            if let Some(bytes) = c.image_id.as_ref().and_then(|id| images.get(id)) {
+                row["image_bytes"] = json!(bytes);
+            }
+            if service.is_none()
+                && let Some((owner, name)) = completed_task(projects, c)
+                && before.iter().any(|old| {
+                    old.id == c.id && completed_task(projects, old) == Some((owner, name))
+                })
+            {
+                row["owner"] = json!(owner);
+                row["name"] = json!(name);
+                row["once"] = json!(true);
+            }
             if let Some((owner, name)) = service
                 && let Some(project) = projects.iter().find(|p| p["id"] == *owner)
                 && before
@@ -102,7 +141,7 @@ async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
         .collect();
     let mut memory = BTreeMap::new();
     let limit = Duration::from_secs(2);
-    let (_, disk, host) = tokio::join!(
+    let (_, disk, host, images) = tokio::join!(
         timeout(limit, async {
             let mut samples = meter.memory_samples(&ids);
             while let Some(sample) = samples.next().await {
@@ -112,15 +151,17 @@ async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
             }
         }),
         meter.writable_bytes(),
-        lighter_footprint(engine)
+        lighter_footprint(engine),
+        timeout(limit, meter.image_sizes())
     );
+    let images = images.ok().and_then(Result::ok).unwrap_or_default();
     let disk = disk.unwrap_or_default();
     // A timed-out verification must not drop every row from the current
     // project filter. Keep the first sample visible without action tickets.
     let services = match timeout(Duration::from_secs(4), meter.all_containers()).await {
-        Ok(Ok(after)) => rows(projects, &before, &after, &memory, &disk),
+        Ok(Ok(after)) => rows(projects, &before, &after, &memory, &disk, &images),
         _ => {
-            let mut sample = rows(projects, &before, &before, &memory, &disk);
+            let mut sample = rows(projects, &before, &before, &memory, &disk, &images);
             for row in &mut sample {
                 row.as_object_mut().unwrap().remove("ticket");
             }
@@ -245,7 +286,14 @@ mod tests {
         let inventory = [container("web", "a"), container("another", "b")];
         let memory = BTreeMap::from([("web".to_string(), 100)]);
         let disk = BTreeMap::from([("another".to_string(), 0)]);
-        let snapshot = rows(&projects, &inventory, &inventory, &memory, &disk);
+        let snapshot = rows(
+            &projects,
+            &inventory,
+            &inventory,
+            &memory,
+            &disk,
+            &BTreeMap::new(),
+        );
         assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot[0]["owner"], "a");
         assert_eq!(snapshot[0]["bytes"], 100);
@@ -254,8 +302,44 @@ mod tests {
         assert!(snapshot[1]["owner"].is_null() && snapshot[1]["bytes"].is_null());
         assert_eq!(snapshot[1]["disk"], 0);
         let changed = [container("changed", "a")];
-        let snapshot = rows(&projects, &inventory, &changed, &memory, &disk);
+        let snapshot = rows(
+            &projects,
+            &inventory,
+            &changed,
+            &memory,
+            &disk,
+            &BTreeMap::new(),
+        );
         assert!(snapshot[0]["owner"].is_null() && snapshot[0]["bytes"].is_null());
+    }
+
+    #[test]
+    fn detached_one_shot_is_visible_without_a_start_action() {
+        let projects = [json!({"id":"app", "state":"ready",
+            "compose":[{"service":"setup","once":true}]})];
+        let mut task: Container = serde_json::from_value(json!({
+            "Id":"one","Names":["/app-setup"],"State":"exited",
+            "Labels":{"cradle.placement":"app-setup","cradle.kept":"stored"}
+        }))
+        .unwrap();
+        let sample = |task: &Container| {
+            let tasks = std::slice::from_ref(task);
+            rows(
+                &projects,
+                tasks,
+                tasks,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            )
+            .remove(0)
+        };
+        let row = sample(&task);
+        assert_eq!(row["owner"], "app");
+        assert_eq!(row["name"], "setup");
+        assert!(row["ticket"].is_null());
+        task.labels.clear();
+        assert!(sample(&task)["owner"].is_null());
     }
 
     #[test]
@@ -269,7 +353,14 @@ mod tests {
         let projects = [p];
         for state in ["exited", "paused", "running"] {
             all[1].state = state.into();
-            let sample = rows(&projects, &all, &all, &BTreeMap::new(), &BTreeMap::new());
+            let sample = rows(
+                &projects,
+                &all,
+                &all,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
             assert_eq!(sample.len(), 2);
             assert!(sample.iter().all(|s| s["owner"] == "app"));
             assert!(sample[0]["ticket"].is_null());
@@ -284,6 +375,7 @@ mod tests {
             &projects,
             &all,
             &replaced,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
         );
@@ -392,6 +484,17 @@ mod tests {
             .filter(|s| s["owner"] == project["id"] && s["ticket"].is_string())
             .count();
         println!("Selectable private containers: {controls}");
+        for s in resources["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["owner"] == project["id"])
+        {
+            println!(
+                "Service {} image {} memory {}",
+                s["name"], s["image_bytes"], s["bytes"]
+            );
+        }
     }
 
     #[tokio::test]
@@ -413,9 +516,9 @@ mod tests {
             let web = "a".repeat(64);
             let other = "b".repeat(64);
             let exited = "c".repeat(64);
-            // Two inventory reads, one bulk disk request, two missing sizes
+            // Two inventory reads, bulk disk and image requests, two missing sizes
             // and two stats requests. Never use a malformed ID as a path.
-            for _ in 0..7 {
+            for _ in 0..8 {
                 let mut conn = BufReader::new(listener.accept().await.unwrap().0);
                 let mut request = String::new();
                 conn.read_line(&mut request).await.unwrap();
@@ -423,12 +526,15 @@ mod tests {
                 while conn.read_line(&mut line).await.unwrap() > 0 && line != "\r\n" {
                     line.clear();
                 }
-                assert!(request.starts_with("GET /v1.41/containers/"));
+                let images = request.starts_with("GET /v1.41/images/json ");
+                assert!(images || request.starts_with("GET /v1.41/containers/"));
                 assert!(
                     !request.contains(&exited),
                     "inactive containers have no memory sample"
                 );
-                let payload=if request.starts_with("GET /v1.41/containers/json?all=true&size=true ") {
+                let payload=if images {
+                    json!([{"Id":"image-1","Size":12345},{"Id":"image-2","Size":-1}])
+                } else if request.starts_with("GET /v1.41/containers/json?all=true&size=true ") {
                     json!([{"Id":web,"SizeRootFs":12345},{"Id":other},{"Id":"../bad"},{"Id":exited,"SizeRw":42}])
                 } else if request.contains(&format!("/{web}/json?size=true ")) {
                     json!({"Id":web,"SizeRw":0,"Config":{"Env":["private"]}})
@@ -436,9 +542,9 @@ mod tests {
                     json!({"Id":web,"SizeRw":1000})
                 } else if request.contains("/json?all=true ") {
                     json!([
-                        {"Id":web,"Names":["/web"],"State":"running","Labels":{"cradle.placement":"web"},
+                        {"Id":web,"ImageID":"image-1","Names":["/web"],"State":"running","Labels":{"cradle.placement":"web"},
                          "NetworkSettings":{"Networks":{"app":{}}}},
-                        {"Id":other,"Names":["/other"],"State":"running","Labels":null,
+                        {"Id":other,"ImageID":"image-2","Names":["/other"],"State":"running","Labels":null,
                          "NetworkSettings":null},
                         {"Id":exited,"Names":["/old"],"State":"exited"}
                     ])
@@ -461,7 +567,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             data["services"][0],
-            json!({"container":"web","state":"running","owner":"app","name":"Web","bytes":80,"disk":0})
+            json!({"container":"web","state":"running","owner":"app","name":"Web","bytes":80,"disk":0,"image_bytes":12345})
         );
         assert_eq!(
             data["services"][1],

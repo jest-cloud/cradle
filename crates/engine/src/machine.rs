@@ -15,6 +15,14 @@ pub const RELEASE: &str = "https://github.com/fieldwork-ai/lighter/releases/down
 pub const DIGEST: &str = "8e0113ebd97ee8c8cbdcfd7bc5993a3cf7f4eadd6d683116c35270f4d07bd9ef";
 const LIGHTER: &str = "lighter-0.13.11/bin/lighter";
 pub const DEFAULT_MANAGED_MIB: u64 = 7168;
+pub const DEFAULT_MANAGED_CPUS: u64 = 5;
+
+pub fn max_managed_cpus() -> u64 {
+    std::thread::available_parallelism()
+        .map(|count| count.get() as u64)
+        .unwrap_or(DEFAULT_MANAGED_CPUS)
+}
+
 /// The most that images, volumes and the build cache may use together. The file
 /// takes only the space that they need, and an older, smaller one grows.
 const DISK_GIB: u64 = 64;
@@ -260,7 +268,7 @@ impl Machine {
         &mut self,
         cached: Option<&Path>,
         lab: bool,
-        memory_mib: Option<u64>,
+        resources: Option<(u64, u64)>,
     ) -> Result<()> {
         for folder in ["home", "tmp", "docker", "vm"] {
             std::fs::create_dir(self.base().join(folder))?;
@@ -314,12 +322,13 @@ impl Machine {
         }
         // Reconnection only verifies the existing configuration. In particular,
         // never rewrite a live VM's memory ceiling or synthesize lost settings.
-        let Some(memory_mib) = memory_mib else {
+        let Some((memory_mib, cpus)) = resources else {
             Self::configured_memory(&self.storage())?;
             return Ok(());
         };
         let storage = self.storage();
         let memory = memory_mib.to_string();
+        let cpu_count = cpus.to_string();
         let disk = DISK_GIB.to_string();
         if !storage.join("config.json").try_exists()? {
             self.lighter(&[
@@ -327,7 +336,7 @@ impl Machine {
                 "--resources",
                 "cooperative",
                 "--cpus",
-                if self.storage.is_some() { "5" } else { "3" },
+                &cpu_count,
                 "--memory",
                 &memory,
                 "--disk",
@@ -355,6 +364,9 @@ impl Machine {
             // Lighter persists the configuration alongside the existing disk.
             // Update only these fields, on the next cold boot.
             let mut change = vec!["config"];
+            if Self::configured_cpus(&storage)? != cpus {
+                change.extend(["--cpus", &cpu_count]);
+            }
             if Self::configured_memory(&storage)? != memory_mib {
                 change.extend(["--memory", &memory]);
             }
@@ -369,6 +381,10 @@ impl Machine {
         ensure!(
             Self::configured_memory(&storage)? == memory_mib,
             "Lighter did not apply the requested memory ceiling"
+        );
+        ensure!(
+            Self::configured_cpus(&storage)? == cpus,
+            "Lighter did not apply the requested CPU count"
         );
         self.started = true;
         self.lighter(&["start", "--timeout", "65"])?;
@@ -400,11 +416,11 @@ impl Machine {
             GUEST.len() >= 1024,
             "The Linux fixture is missing. Use the packaged Cradle Build app."
         );
-        Self::launch(cached, true, None, Some(4096)).await
+        Self::launch(cached, true, None, Some((4096, 3))).await
     }
     /// Production source is never mounted. The caller supplies a filtered snapshot.
     pub async fn project(cached: Option<&Path>) -> Result<Self> {
-        Self::launch(cached, false, None, Some(4096)).await
+        Self::launch(cached, false, None, Some((4096, 3))).await
     }
     /// The runtime retains locked images and project-scoped volumes on disk.
     /// Lighter and the temporary tools still exit after the last consumer sleeps.
@@ -421,6 +437,11 @@ impl Machine {
         let config: serde_json::Value =
             serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
         config["disk_gib"].as_u64().context("Missing VM disk size")
+    }
+    pub fn configured_cpus(storage: &Path) -> Result<u64> {
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
+        config["cpus"].as_u64().context("Missing VM CPU count")
     }
     pub fn configured_memory(storage: &Path) -> Result<u64> {
         let config: serde_json::Value =
@@ -442,12 +463,24 @@ impl Machine {
         storage: PathBuf,
         memory_mib: u64,
     ) -> Result<Self> {
+        Self::managed_with_resources(cached, storage, memory_mib, DEFAULT_MANAGED_CPUS).await
+    }
+    pub async fn managed_with_resources(
+        cached: Option<&Path>,
+        storage: PathBuf,
+        memory_mib: u64,
+        cpus: u64,
+    ) -> Result<Self> {
+        ensure!(
+            (1..=max_managed_cpus()).contains(&cpus),
+            "Invalid engine CPU count"
+        );
         ensure!(
             (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&memory_mib),
             "Choose an engine memory limit of {MIN_MANAGED_MIB}–{MAX_MANAGED_MIB} MiB."
         );
         ensure!(!Self::active(&storage)?, "Managed VM already active");
-        Self::launch(cached, false, Some(storage), Some(memory_mib)).await
+        Self::launch(cached, false, Some(storage), Some((memory_mib, cpus))).await
     }
     /// Prepare the verified CLI without starting or taking ownership of a VM.
     /// Only the manager can authorize shutdown after checking its complete inventory.
@@ -504,7 +537,7 @@ impl Machine {
         cached: Option<&Path>,
         lab: bool,
         storage: Option<PathBuf>,
-        memory_mib: Option<u64>,
+        resources: Option<(u64, u64)>,
     ) -> Result<Self> {
         let docker = docker_cli(storage.as_deref())?;
         let dir = tempfile::Builder::new()
@@ -522,7 +555,7 @@ impl Machine {
         if vm.storage.is_some() {
             std::fs::write(vm.base().join(".cradle-launcher"), DIGEST)?;
         }
-        vm.prepare(cached, lab, memory_mib).await?;
+        vm.prepare(cached, lab, resources).await?;
         Ok(vm)
     }
     fn stop_vm(&mut self) -> Result<()> {

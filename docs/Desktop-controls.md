@@ -9,7 +9,7 @@ An environment runs an app and its services for a Git checkout. Find it under **
 Open **Projects → Containers** and choose a repository. Scroll the table, filter by service or branch, and sort by memory or writable disk. **Refresh** keeps the filter, search and scroll position. If an engine misses a reading, its last inventory stays visible without live measurements or container actions until it responds again.
 
 - Choose **Stop** to free a private service’s working memory. Find it under **Inactive** and use **Start** to bring back the same container. For a group action, check services in the same state and environment.
-- Click a name, right-click its row or choose **•••** to inspect dependencies, see which services may be affected, restart a service or open **Logs & health**. **Pause** suspends work and retains memory. **Resume** continues the process.
+- Click a name, right-click its row or choose **•••** to see the image size including shared layers, inspect dependencies, see which services may be affected, restart a service or open **Logs & health**. **Pause** suspends work and retains memory. **Resume** continues the process.
 - The confirmation names the environment and the services involved. Cradle validates the entire selection against the manager’s private container IDs before acting. If the engine only completes part of a batch, refresh before retrying.
 - Shared providers and the service that owns the preview URL stay under environment control. A running job, a lease, a review hold or an active request can temporarily block changes. Check **Environments** for details.
 - A service stop lasts for this run. A fresh environment start or cold VM restart restores the approved stack. Service controls never remove a container, image or volume.
@@ -27,15 +27,16 @@ For offline use, run each environment once while connected so that images and de
 
 ## Resource limits
 
-Open **Projects → Settings → Resource limits** in the Cradle build that owns the environments. Each manager saves its own settings. If an environment is short on memory, **Review limits** opens this panel. Expand the environment’s activity details to see which services need memory and whether the plan includes temporary build space.
+Choose **Edit host limits** from **Containers** or open **Projects → Settings → Resource limits** in the Cradle build that owns the environments. Each manager saves its own settings. If an environment is short on memory, **Review limits** opens this panel. Expand the environment’s activity details to see which services need memory and whether the plan includes temporary build space.
 
 | Setting | Default | Allowed values |
 |---|---:|---|
+| Engine CPUs | 5 | 1 through the number of logical CPUs available on the Mac |
 | Engine memory | 7,168 MiB | 4,096–16,384 MiB |
 | Workload budget | 5,120 MiB | 256 MiB up to engine memory minus 2,048 MiB |
 | Active environments | 4 | 1–16 |
 
-Changes to the budget and environment count affect new starts. Existing environments keep running. To resize the engine, let active work finish, sleep all environments and wait for the engine to stop. A retained shared provider can keep it running for five minutes. Refresh Settings, choose the new ceiling and review the budget before selecting **Save limits**. The next start uses the new size with the existing disk.
+Changes to the budget and environment count affect new starts. Existing environments keep running. To change engine CPUs or memory, let active work finish, sleep all environments and wait for the engine to stop. A retained shared provider can keep it running for five minutes. Refresh Settings, choose the new ceiling and review the budget before selecting **Save limits**. The next start uses the new size with the existing disk.
 
 If the budget was at its maximum, it follows the new ceiling. For example, an 8,192 MiB engine permits 6,144 MiB of workloads. A custom budget stays as entered. Reduce it if it exceeds the new maximum. Cradle still blocks new work under critical macOS memory pressure.
 
@@ -78,7 +79,7 @@ python3 tools/test-engine-memory.py
 
 The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
 
-The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
+The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It checks the CPU count, compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
 
 ### Local evidence on 18 December 2026
 

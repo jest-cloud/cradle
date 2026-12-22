@@ -64,8 +64,14 @@ impl Pool {
                 self.cache.is_file(),
                 "Choose Lighter in Cradle Settings before starting an environment."
             );
-            let memory_mib = crate::admission::Limits::read(root)?.engine_mib;
-            let vm = Machine::managed_with_memory(Some(&self.cache), storage, memory_mib).await?;
+            let limits = crate::admission::Limits::read(root)?;
+            let vm = Machine::managed_with_resources(
+                Some(&self.cache),
+                storage,
+                limits.engine_mib,
+                limits.engine_cpus,
+            )
+            .await?;
             *runtime = Some(Runtime {
                 grace: Default::default(),
                 compose: Default::default(),
@@ -422,6 +428,97 @@ impl Pool {
         );
         Ok(())
     }
+    // After an interrupted sleep the primary may already be stopped and
+    // disconnected. Never publish its route or start it just to stop it.
+    // Only resume teardown with the entire original inventory still present
+    // and all shared providers already secured by the retention journal.
+    pub async fn finish_interrupted_sleep(&self, p: &Project, b: &Binding) -> Result<()> {
+        let root = self.root();
+        let env = p.env();
+        let storage = root.join("engine");
+        let grace = grace::Grace::load(root)?;
+        ensure!(!grace.providers.is_empty() && b.pid == lighter_pid(root)?);
+        let meter = cradle_engine::usage::Meter::new(&storage)?;
+        let vm = Machine::reconnect(Some(&self.cache), storage).await?;
+        ensure!(engine_id(&vm).await? == b.engine);
+        ensure!(
+            vm.engine(&["network", "inspect", "-f", "{{.Id}}", &env])
+                .await?
+                == b.network
+        );
+        let all = tokio::time::timeout(std::time::Duration::from_secs(15), meter.all_containers())
+            .await??;
+        let plan = p.compose.plan(p, &b.private);
+        ensure!(plan.len() == b.containers.len());
+        let mut stopped = false;
+        let mut shared = 0;
+        for row in plan {
+            let id = b
+                .containers
+                .get(&row.key)
+                .context("Missing original placement")?;
+            let c = all
+                .iter()
+                .find(|c| &c.id == id)
+                .context("Missing original container")?;
+            ensure!(
+                c.labels.get("cradle.placement") == Some(&row.key)
+                    && c.names
+                        .iter()
+                        .any(|n| n.strip_prefix('/') == Some(&row.key))
+            );
+            if row.scope == "worktree" {
+                ensure!(row.key == format!("{env}-{}", row.service));
+                if c.state == "exited" {
+                    stopped = true;
+                    let nets = vm
+                        .engine(&[
+                            "container",
+                            "inspect",
+                            "-f",
+                            "{{len .NetworkSettings.Networks}}",
+                            id,
+                        ])
+                        .await?;
+                    ensure!(
+                        c.exclusive_to(&env)
+                            || (nets == "0" && c.labels.contains_key(cradle_engine::machine::KEPT))
+                    );
+                } else {
+                    ensure!(c.state == "running" && c.exclusive_to(&env));
+                }
+            } else {
+                shared += 1;
+                ensure!(
+                    grace.providers.get(&row.key).is_some_and(|r| &r.id == id)
+                        && c.state == "running"
+                        && c.attached(&env)
+                );
+            }
+        }
+        ensure!(stopped && shared == grace.providers.len());
+        ensure!(
+            vm.awake()
+                .await?
+                .iter()
+                .all(|id| b.containers.values().any(|known| id == known))
+        );
+        let mut compose = compose_runtime::Graph::default();
+        compose.restore(p, b)?;
+        grace
+            .restore(root, &vm, &mut compose, &self.admission)
+            .await?;
+        let mut runtime = Runtime {
+            grace,
+            compose,
+            vm,
+            active: BTreeMap::from([(env, b.primary.clone())]),
+        };
+        // The following normal recovery pass takes ownership of the retained
+        // providers. A failed validation or exit leaves the private VM intact.
+        runtime.remove(p).await
+    }
+
     pub async fn recover(
         &self,
         entries: &[(&Project, &Binding)],

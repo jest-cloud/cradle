@@ -366,8 +366,9 @@ impl Projects {
                 worktrees::desktop(verb, id).await?;
             }
             command if command.starts_with("limits-") && scope.is_none() => {
-                let [count, budget, engine] = limit_values(&command[7..])?;
-                call(&["--limits", count, budget, engine]).await?;
+                let mut args = vec!["--limits"];
+                args.extend(limit_values(&command[7..])?);
+                call(&args).await?;
                 note = "Resource limits saved. Running environments are unchanged.";
             }
             "trust" | "untrust" => {
@@ -650,7 +651,7 @@ impl Projects {
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
-            "engine_active":trust["engine_active"],"codex":codex,"claude":claude,"note":note,
+            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });
@@ -687,12 +688,11 @@ async fn uninstall() -> Result<Value> {
     Ok(json!({"kind":"exit"}))
 }
 
-fn limit_values(text: &str) -> Result<[&str; 3]> {
-    let mut parts = text.split('-');
-    let values = std::array::from_fn(|_| parts.next().unwrap_or_default());
+fn limit_values(text: &str) -> Result<Vec<&str>> {
+    let values: Vec<_> = text.splitn(5, '-').collect();
     ensure!(
-        parts.next().is_none() && values.iter().all(|s| s.parse::<u64>().is_ok()),
-        "Enter whole numbers for active environments, the workload budget and engine memory."
+        matches!(values.len(), 3 | 4) && values.iter().all(|s| s.parse::<u64>().is_ok()),
+        "Enter whole numbers for active environments, workload, memory and CPUs."
     );
     Ok(values)
 }
@@ -704,7 +704,17 @@ mod tests {
     #[test]
     fn resource_limits_keep_workload_and_engine_in_order() {
         assert_eq!(limit_values("3-6144-8192").unwrap(), ["3", "6144", "8192"]);
-        for invalid in ["3-6144", "3--6144-8192", "3-6144-8.5", "4-500-8192-extra"] {
+        assert_eq!(
+            limit_values("3-6144-8192-6").unwrap(),
+            ["3", "6144", "8192", "6"]
+        );
+        for invalid in [
+            "3-6144-8192-6-1",
+            "3-6144",
+            "3--6144-8192",
+            "3-6144-8.5",
+            "4-500-8192-extra",
+        ] {
             assert!(limit_values(invalid).is_err());
         }
     }

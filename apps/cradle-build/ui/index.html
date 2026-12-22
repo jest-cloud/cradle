@@ -517,7 +517,7 @@ function memory(){
   $('repeat').onclick=()=>confirmTest('study');
  }
 }
-let refreshTimer=0,projectsData=null;
+let refreshTimer=0,projectsData=null,missedReadings=0;
 function escapeText(s){
  const node=document.createElement('span');
  node.textContent=s??'';
@@ -778,6 +778,7 @@ const unitOps=s=>s.state==='running'?['Stop','Restart','Pause']:s.state==='exite
 function unitLock(s){
  const p=unitProject(s);
  if(s.lab.unavailable||s.lab.resources?.unavailable)return 'Refresh to verify this engine.';
+ if(s.once)return 'This task runs once during environment startup.';
  if(!s.ticket||!p)return s.owner==='shared'?'Shared services are managed with their environments.':
   p&&p.service?.split('.').pop()===s.name?'This service owns the preview URL. Manage it from Environments.':'Manage this service from its environment.';
  if(!s.lab.updated||!s.lab.container_controls)return 'Update the manager to enable controls.';
@@ -816,7 +817,7 @@ function containersPanel({containers,running,partial,memory},development){
   const manager=development?escapeText(development.split('/').pop()):labName(l);
   const lock=unitLock(s),op=unitOps(s)[0];
   const select=!lock&&op?'<input type="checkbox" data-select="'+i+'">':'<span class="spacer"></span>';
-  const control=!lock&&op?'<button class="tool unit-primary" data-unit="'+i+'">'+op+'</button>':p?manageEnvironment(l,p):'<span class="read">Read only</span>';
+  const control=!lock&&op?'<button class="tool unit-primary" data-unit="'+i+'">'+op+'</button>':p&&!s.once?manageEnvironment(l,p):'<span class="read">Read only</span>';
   const idle=isRunning(s)?'':'idle',state=s.state||'unknown';
   return '<tr class="'+idle+'"><td class="instance"><div class="flex">'+select+'<button type="button" class="unit-name" data-detail="'+i+'">'+escapeText(s.name||s.container)+'</button></div></td>'+
    '<td class="state">'+statusText(state)+'</td>'+
@@ -852,7 +853,7 @@ function unitDetails(s){
  const service=p?.compose?.find(r=>r.service===s.name);
  const callers=p?.compose?.filter(r=>!r.once&&r.dependencies?.includes(s.name)).map(r=>r.service);
  const fields=[['Container',s.container],['Environment',p?.branch||p?.root],['Image',service?.image||service?.build],
-  ['Memory',bytes(s.bytes)],['Writable disk',bytes(s.disk)],['Depends on',service?.dependencies?.join(', ')],['Used by',callers?.join(', ')],
+  ['Image size',s.image_bytes!=null?bytes(s.image_bytes)+' (includes shared layers)':null],['Memory',bytes(s.bytes)],['Writable disk',bytes(s.disk)],['Depends on',service?.dependencies?.join(', ')],['Used by',callers?.join(', ')],
   ['Shared by',s.lab.projects.filter(v=>s.consumers?.includes(v.id)).map(v=>v.branch||v.root).join(', ')]];
  d.innerHTML='<div class="flex spread"><h2 id="unitTitle">'+escapeText(s.name||s.container)+'</h2>'+statusText(s.state)+'</div>'+
   '<dl>'+fields.filter(([,v])=>v).map(([k,v])=>'<dt>'+k+'</dt><dd>'+escapeText(v)+'</dd>').join('')+'</dl>'+
@@ -868,8 +869,10 @@ function unitDetails(s){
 let unitLogFocus='';
 function bindUnits(scroll){
  const input=$('unitSearch'),list=$('unitList'),tools=$('unitSelection');
+ const link=$('resourceLimits')?btn('unitLimits',projectsData?.development?'Edit limits':'Edit host limits','tool'):'';
+ const bindLimitLink=()=>{if($('unitLimits'))$('unitLimits').onclick=()=>showPage('settings','resourceLimits')};
  input.value=unitSearch;
- if(!list){input.disabled=true;return}
+ if(!list){input.disabled=true;tools.innerHTML=link;bindLimitLink();return}
  const lines=[...list.querySelectorAll('tbody tr')];
  function update(){
   const needle=unitSearch.trim().toLowerCase();
@@ -888,7 +891,8 @@ function bindUnits(scroll){
    box.disabled=busy||!!(head&&(unitProject(head)!==unitProject(s)||head.state!==s.state));
   }
   tools.innerHTML=head?'<b>'+selected.length+' selected</b>'+unitOps(head).map(op=>btn('batch'+op,op,'tool')).join('')+btn('clearUnits','Clear','tool'):
-   '<span>'+lines.filter(r=>!r.hidden).length+' shown</span>';
+   '<span>'+lines.filter(r=>!r.hidden).length+' shown</span>'+link;
+  bindLimitLink();
   if(head){
    $('clearUnits').onclick=()=>{unitSelection.clear();update()};
    for(const op of unitOps(head))$('batch'+op).onclick=()=>reviewUnits(selected,op);
@@ -1137,15 +1141,17 @@ function runtimePanel(m){
 }
 function resourcePanel(m){
  const count=m.limits?.environments??4,mb=m.limits?.workload_mib??5120,engine=m.limits?.engine_mib??7168;
+ const cpus=m.limits?.engine_cpus??m.default_cpus??5;
+ const cpuField=m.max_cpus?'<label>Engine CPUs<input type="number" id="cpuLimit" min="1" max="'+Number(m.max_cpus)+'" required value="'+Number(cpus)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>':'';
  const heading='<section class="panel pad limits" id="resourceLimits" tabindex="-1"><h2>Resource limits</h2>';
  if(!m.updated||typeof m.engine_active!=='boolean')return heading+'<p>Refresh or update this manager to edit its limits.</p></section>';
  return heading+'<p>Cradle reserves 2,048 MiB for the engine. The workload budget covers environments and builds on this manager.</p>'+
  (m.limits===null?'<p class="notice">Could not read saved limits. Save valid limits to replace them. The defaults are shown below.</p>':'')+
- '<div class="tools"><label>Engine memory (MiB)<input type="number" id="engineLimit" min="4096" max="16384" required value="'+Number(engine)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>'+
+ '<div class="tools">'+cpuField+'<label>Engine memory (MiB)<input type="number" id="engineLimit" min="4096" max="16384" required value="'+Number(engine)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>'+
  '<label>Workload budget (MiB)<input type="number" id="memoryLimit" min="256" required value="'+Number(mb)+'" aria-describedby="budgetHint"></label>'+
  '<label>Active environments<input type="number" id="countLimit" min="1" max="16" required value="'+Number(count)+'"></label>'+
  btn('saveLimits','Save limits','primary')+'</div><p id="budgetHint" role="status"></p>'+
- '<p id="engineHint">'+(m.engine_active?'Engine memory is locked while the engine is in use. Sleep all environments, wait for the engine to stop, then refresh. You can still edit the budget and environment count.':'Choose 4,096–16,384 MiB for the next engine start. Running environments keep their resources.')+'</p></section>';
+ '<p id="engineHint">'+(m.engine_active?'CPUs and engine memory are locked while the engine is in use. Sleep all environments, wait for the engine to stop, then refresh. You can still edit the budget and environment count.':(m.max_cpus?'Choose 1–'+Number(m.max_cpus)+' CPUs and ':'Choose ')+'4,096–16,384 MiB for the next engine start.')+'</p></section>';
 }
 function providerCatalog(m){
  const rows=new Map();
@@ -1269,7 +1275,12 @@ function projects(m){
  if(focused)$(focused)?.focus({preventScroll:true});
  $('projectNote').textContent=m.note||'';
  projectActions();
- if(managers.some(l=>l.projects.some(p=>p.job||['starting','waking','stopping','retiring'].includes(p.state))))refreshTimer=setTimeout(function refresh(){
+ // The socket can disappear between the last job update and VM shutdown.
+ // Retry a few times so a transient miss never leaves a frozen dashboard.
+ const changing=managers.some(l=>l.projects.some(p=>p.job||['starting','waking','stopping','retiring'].includes(p.state)));
+ const missed=managers.some(l=>l.unavailable||l.resources?.unavailable);
+ if(!missed)missedReadings=0;
+ if(changing||missed&&missedReadings++<2)refreshTimer=setTimeout(function refresh(){
   if(busy||tab!=='projects')return;
   // Avoid interrupting a project choice or a confirmation with a refresh.
   if(document.querySelector('dialog[open],#projectFilter[aria-expanded=true]'))refreshTimer=setTimeout(refresh,2500);
@@ -1364,7 +1375,7 @@ function keepReadings(m,previous){
    next.projects=old.projects.map(p=>({...p,url:null}));
    next.updated=false;
   }
-  next.resources={unavailable:true,stale:true,services:old.resources.services.map(s=>({...s,ticket:null,bytes:null,disk:null}))};
+  next.resources={unavailable:true,stale:true,services:old.resources.services.map(s=>({...s,ticket:null,bytes:null,disk:null,image_bytes:null}))};
  }
  return m;
 }
@@ -1685,7 +1696,7 @@ function testSettingsAndLinks(){
  const peer={id:'env_abcdef1234567890',root:'/sample/<img>',state:'stopped',can_retire:true,
   compose:[{service:'renderer',link_source:true}]};
  const linked={id:scope,branch:'feature',root:'/sample/feature',manager:true,state:'running',updated:true,projects:[app,peer]};
- const m={projects:[app,peer],labs:[linked],updated:true,trust:'owned',engine_active:false,limits:{environments:3,workload_mib:2048,engine_mib:7168},
+ const m={projects:[app,peer],labs:[linked],updated:true,trust:'owned',engine_active:false,max_cpus:10,limits:{engine_cpus:6,environments:3,workload_mib:2048,engine_mib:7168},
   readiness:{platform:true,docker:'/bin/docker',mkcert:'/bin/mkcert',runtime_cached:true}};
  projects(m);
  el.querySelector('[data-view="settings"]').click();
@@ -1696,7 +1707,7 @@ function testSettingsAndLinks(){
  check(page('0.1.9').startsWith(appPanel({app:{...packaged,available:'0.1.9'}}))&&page(null).endsWith(appPanel({app:packaged}))&&page('0.1.9').split('id="project-update"').length===2,'an available update comes first');
  check(!settings.hidden&&$('project-untrust')&&$('saveLimits')&&settings.textContent.includes('pdf · project')&&!settings.textContent.includes('secret'),'host settings and shared services');
  check($('countLimit').valueAsNumber===3&&$('memoryLimit').valueAsNumber===2048,'saved limits');
- for(const [field,min,max] of [['countLimit',1,16],['memoryLimit',256,5120],['engineLimit',4096,16384]]){
+ for(const [field,min,max] of [['cpuLimit',1,10],['countLimit',1,16],['memoryLimit',256,5120],['engineLimit',4096,16384]]){
   for(const n of [min-1,min,min+0.5,max,max+1]){
    $(field).value=n;
    check($(field).validity.valid===(n===min||n===max),field+' range');
@@ -1716,10 +1727,16 @@ function testSettingsAndLinks(){
  let command;
  configureLimits(value=>{command=value});
  $('saveLimits').click();
- check(command==='project-limits-3-7168-9216','separate engine and workload command');
+ check(command==='project-limits-3-7168-9216-6','separate engine and workload command');
  projects({...m,engine_active:true});
- check($('engineLimit').disabled&&$('engineLimit').value==='7168'&&!$('memoryLimit').disabled&&!$('memoryLimit').validity.valid,'live VM retains its size and revalidates edits');
+ check($('cpuLimit').disabled&&$('engineLimit').disabled&&$('engineLimit').value==='7168'&&!$('memoryLimit').disabled&&!$('memoryLimit').validity.valid,'live VM retains its size and revalidates edits');
  $('memoryLimit').value='2048';
+ configureLimits(value=>{command=value});
+ $('saveLimits').click();
+ check(command==='project-limits-3-2048-7168','live edits retain engine CPU count');
+ showPage('containers');
+ $('unitLimits').click();
+ check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'containers links to manager limits');
  const blocked={...app,blocker:'Short by 54 MiB.',headroom_mib:2162,additional_mib:2216,
   placements:[{service:'store.web',action:'wake',scope:'worktree',additional_mib:1262,reason:'Includes 512 MiB temporary build allowance <img>'}]};
  projects({...m,projects:[blocked],labs:[{...linked,projects:[blocked]}]});

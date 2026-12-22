@@ -196,8 +196,10 @@ pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<V
     let tools = stage_tools(&cache, &temp, mode != "check")?;
     // Managed checks the pinned digest, Apple signatures, guest settings and
     // inventory before returning. Its socket and disk exist only in staging.
-    let memory_mib = crate::admission::Limits::read(state)?.engine_mib;
-    let vm = Machine::managed_with_memory(Some(&file), engine, memory_mib).await?;
+    let limits = crate::admission::Limits::read(state)?;
+    let vm =
+        Machine::managed_with_resources(Some(&file), engine, limits.engine_mib, limits.engine_cpus)
+            .await?;
     let version = vm
         .engine(&["version", "--format", "{{.Server.Version}}"])
         .await?;

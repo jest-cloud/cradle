@@ -1,7 +1,7 @@
 function configureLimits(deliver=send){
  const save=$('saveLimits');
  if(!save)return;
- const engine=$('engineLimit'),budget=$('memoryLimit'),count=$('countLimit'),hint=$('budgetHint');
+ const cpus=$('cpuLimit'),engine=$('engineLimit'),budget=$('memoryLimit'),count=$('countLimit'),hint=$('budgetHint');
  // Keep a full-size budget in sync with the VM, but preserve a custom budget.
  function update(resizing){
   if(!engine.validity.valid){
@@ -17,8 +17,8 @@ function configureLimits(deliver=send){
  engine.oninput=()=>update(true);
  update(false);
  save.onclick=()=>{
-  if(![engine,budget,count].every(input=>input.reportValidity()))return;
-  deliver('project-limits-'+count.valueAsNumber+'-'+budget.valueAsNumber+'-'+engine.valueAsNumber);
+  if(![cpus,engine,budget,count].every(input=>!input||input.reportValidity()))return;
+  deliver('project-limits-'+count.valueAsNumber+'-'+budget.valueAsNumber+'-'+engine.valueAsNumber+(cpus&&!cpus.disabled?'-'+cpus.valueAsNumber:''));
  };
 }
 
