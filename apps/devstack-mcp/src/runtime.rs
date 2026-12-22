@@ -84,6 +84,9 @@ impl Pool {
             journal.bind(binding.clone()).await?;
             self.admission.bind(p, private, &binding.containers).await;
             running.promote(self.root(), &self.admission).await?;
+            if let Err(error) = running.tidy_images(p, self.root()).await {
+                eprintln!("Could not remove old images: {error:#}");
+            }
             anyhow::Ok(worker)
         }
         .await;
