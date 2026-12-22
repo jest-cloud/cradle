@@ -291,8 +291,13 @@ impl Recipe {
     ) -> Result<Self> {
         let doc = syntax::normalize(yaml, env)?;
         ensure!(
-            (1..=32).contains(&doc.services.len()),
-            "Choose 1 to 32 services"
+            !doc.services.is_empty(),
+            "No service would start. Each one belongs to a profile, and Cradle doesn't turn profiles on. Remove profiles from the services you need, or write a smaller compose.yaml with only those."
+        );
+        ensure!(
+            doc.services.len() <= 32,
+            "Cradle runs up to 32 services for a project, and this file has {}. Write a smaller compose.yaml with the ones you need.",
+            doc.services.len()
         );
         let mut services = Map::new();
         let exposed = doc.published;

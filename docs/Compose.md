@@ -88,7 +88,7 @@ Like Compose, Cradle runs it again at each start. If it ends with an error, the 
 | `volumes` | Named volumes are private to the worktree and survive sleep. Folders and files from the checkout are copied in. |
 | `ports` | Cradle gives one service an HTTPS address. Other services reach each other by name. Your Mac can't connect to them directly. |
 | `mem_limit`, `deploy.resources.limits.memory` | Set the most memory a service may use. The default is 2 GiB. |
-| `profiles` | Services that belong to a profile stay off. |
+| `profiles` | Services that belong to a profile stay off, except the empty profile `""`. |
 | `cap_add` | `SYS_NICE`, `IPC_LOCK` and `SYS_PTRACE` work, because they stay inside the container. |
 | `networks`, `restart`, `container_name`, `hostname`, `labels`, `logging`, `platform` for arm64, and limits on CPU use | Ignored. Cradle connects, names, starts and stops the services itself. |
 | `develop` | Ignored. Mount the source folder instead. |

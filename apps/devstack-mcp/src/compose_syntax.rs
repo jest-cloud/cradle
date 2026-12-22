@@ -954,12 +954,13 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     Ok((open, shared.then_some(rules)))
 }
 
-/// Compose starts these only when someone asks for the profile.
+/// Compose starts these only when someone asks for the profile. An empty
+/// profile name counts as asked for.
 fn optional(service: &Value) -> bool {
     service
         .get("profiles")
         .and_then(Value::as_sequence)
-        .is_some_and(|p| !p.is_empty())
+        .is_some_and(|p| !p.is_empty() && !p.iter().any(|name| name.as_str() == Some("")))
 }
 pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
     let vars = Vars {
@@ -1196,12 +1197,12 @@ mod tests {
     #[test]
     fn shared_blocks_ports_and_profiles_follow_compose() {
         let read = normalize(
-            "x-common: &common\n  environment: {A: b}\nservices:\n  web:\n    <<: *common\n    image: any\n    ports: ['127.0.0.1:8080:80/tcp', 9000]\n  api:\n    image: any\n    ports: [{target: 4000, published: 4000}]\n    volumes: ['/cache', 'data:/data']\n  tool:\n    image: any\n    profiles: [debug]\nvolumes:\n  data:\n",
+            "x-common: &common\n  environment: {A: b}\nservices:\n  web:\n    <<: *common\n    image: any\n    ports: ['127.0.0.1:8080:80/tcp', 9000]\n  api:\n    image: any\n    ports: [{target: 4000, published: 4000}]\n    volumes: ['/cache', 'data:/data']\n  tool:\n    image: any\n    profiles: [debug]\n  main:\n    image: any\n    profiles: [debug, '']\nvolumes:\n  data:\n",
             &env(),
         )
         .unwrap();
         assert_eq!(read.services["web"]["environment"]["A"], "b");
-        assert!(!read.services.contains_key("tool"));
+        assert!(!read.services.contains_key("tool") && read.services.contains_key("main"));
         assert_eq!(read.published, [("api".into(), 4000), ("web".into(), 80)]);
         assert_eq!(read.services["api"]["volumes"][0], "api-data-0:/cache");
         assert_eq!(read.volumes, ["data", "api-data-0"]);
