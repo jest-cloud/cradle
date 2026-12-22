@@ -606,6 +606,10 @@ impl Runtime {
             let tool =
                 tokio::task::spawn_blocking(move || crate::installation::builder(&state)).await??;
             self.vm.add_builder(&tool)?;
+            // A start that failed leaves its images too.
+            if let Err(error) = self.tidy_images(p, root).await {
+                eprintln!("Could not remove old images: {error:#}");
+            }
         }
         // Get every image before anything runs, as Compose does. A service may
         // need another that its file doesn't mention, and a download in

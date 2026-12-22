@@ -15,6 +15,9 @@ pub const RELEASE: &str = "https://github.com/fieldwork-ai/lighter/releases/down
 pub const DIGEST: &str = "8e0113ebd97ee8c8cbdcfd7bc5993a3cf7f4eadd6d683116c35270f4d07bd9ef";
 const LIGHTER: &str = "lighter-0.13.11/bin/lighter";
 pub const DEFAULT_MANAGED_MIB: u64 = 7168;
+/// The most that images, volumes and the build cache may use together. The file
+/// takes only the space that they need, and an older, smaller one grows.
+const DISK_GIB: u64 = 64;
 pub const MIN_MANAGED_MIB: u64 = 4096;
 pub const MAX_MANAGED_MIB: u64 = 16384;
 const BUNDLE: &str = "lighter-0.13.11/share/lighter/lighter.app";
@@ -307,6 +310,7 @@ impl Machine {
         };
         let storage = self.storage();
         let memory = memory_mib.to_string();
+        let disk = DISK_GIB.to_string();
         if !storage.join("config.json").try_exists()? {
             self.lighter(&[
                 "config",
@@ -317,7 +321,7 @@ impl Machine {
                 "--memory",
                 &memory,
                 "--disk",
-                if self.storage.is_some() { "18" } else { "8" },
+                if self.storage.is_some() { &disk } else { "8" },
                 "--publish",
                 "localhost",
                 "--gpu",
@@ -337,11 +341,20 @@ impl Machine {
                 "--unshare",
                 "/var/folders",
             ])?;
-        } else if Self::configured_memory(&storage)? != memory_mib {
+        } else {
             // Lighter persists the configuration alongside the existing disk.
-            // Update only the memory field on the next cold boot.
-            ensure!(!Self::active(&storage)?, "Managed VM already active");
-            self.lighter(&["config", "--memory", &memory])?;
+            // Update only these fields, on the next cold boot.
+            let mut change = vec!["config"];
+            if Self::configured_memory(&storage)? != memory_mib {
+                change.extend(["--memory", &memory]);
+            }
+            if Self::configured_disk(&storage)? < DISK_GIB {
+                change.extend(["--disk", &disk]);
+            }
+            if change.len() > 1 {
+                ensure!(!Self::active(&storage)?, "Managed VM already active");
+                self.lighter(&change)?;
+            }
         }
         ensure!(
             Self::configured_memory(&storage)? == memory_mib,
@@ -393,6 +406,11 @@ impl Machine {
             storage.join("docker.sock").try_exists()?
                 || storage.join("lighter.pid").try_exists()?,
         )
+    }
+    fn configured_disk(storage: &Path) -> Result<u64> {
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
+        config["disk_gib"].as_u64().context("Missing VM disk size")
     }
     pub fn configured_memory(storage: &Path) -> Result<u64> {
         let config: serde_json::Value =
