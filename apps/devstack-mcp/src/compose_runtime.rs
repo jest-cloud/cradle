@@ -118,6 +118,8 @@ fn private_volume(info: &serde_json::Value, owner: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Graph {
     grants: BTreeMap<(String, String), crate::tenants::Grant>,
+    // Made by a start that has not finished. They hold nothing worth keeping.
+    fresh: BTreeSet<String>,
     // Exact container ID, then the active environment IDs using it.
     pub(super) nodes: BTreeMap<String, (String, BTreeSet<String>)>,
     pub(super) networks: BTreeMap<String, (String, Vec<String>)>,
@@ -235,7 +237,7 @@ async fn create(
     network: &str,
     access: &Access,
     provision: &mut Provision<'_, impl StartJournal>,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let recipe = p.compose.as_ref().unwrap();
     let source = recipe.image(&row.service);
     let launch = recipe.launch(p, &row.service);
@@ -365,7 +367,12 @@ async fn create(
     if account.is_none_or(|a| a.adapter != crate::tenants::Adapter::MongoDatabase) {
         args.push("--init");
     }
-    if row.scope == "worktree" {
+    // Files outside a volume survive sleep, as they do when Compose stops a
+    // service. Live reload and shared services have their own rules.
+    let keep = row.scope == "worktree"
+        && account.is_none()
+        && !recipe.live_reload.contains_key(&row.service);
+    if row.scope == "worktree" && !keep {
         args.extend(["--network", network, "--network-alias", &row.service]);
     } else {
         // Docker resolves HostConfig.NetworkMode on every future attach.
@@ -374,12 +381,35 @@ async fn create(
         args.extend(["--network", "bridge"]);
     }
     let publication;
+    let kept;
     if row.service == recipe.web {
         publication = cradle_engine::machine::publication(recipe.port)?;
         args.extend(["--publish", &publication]);
     }
     for mount in &mounts {
         args.extend(["--mount", mount]);
+    }
+    if keep {
+        let id = vm
+            .engine(&["image", "inspect", "--format", "{{.Id}}", image])
+            .await?;
+        // The published port is chosen for each new container.
+        let settings: Vec<_> = args
+            .iter()
+            .filter(|arg| !arg.starts_with("127.0.0.1:"))
+            .collect();
+        let made_from = crate::project::hash(serde_json::to_vec(&(
+            id,
+            settings,
+            &launch.options,
+            &launch.arguments,
+            &launch.env,
+        ))?);
+        if let Some(id) = provision.wake(vm, &row.key, &made_from).await? {
+            return Ok((id, false));
+        }
+        kept = format!("{}={made_from}", cradle_engine::machine::KEPT);
+        args.extend(["--label", &kept]);
     }
     let env = access.env(recipe, &row.service, launch.env)?;
     if let Some(env) = &env {
@@ -411,7 +441,7 @@ async fn create(
         args.push(image);
         args.extend(launch.arguments.iter().map(String::as_str));
     }
-    provision.container(vm, &row.key, &args).await
+    Ok((provision.container(vm, &row.key, &args).await?, true))
 }
 impl super::Pool {
     pub(super) async fn sync_compose(
@@ -536,15 +566,24 @@ impl Runtime {
                     }
                     id
                 } else {
-                    let id = create(&self.vm, p, &row, &network, &access, provision).await?;
+                    let (id, fresh) =
+                        create(&self.vm, p, &row, &network, &access, provision).await?;
                     self.compose.add(&env, &row.key, &id)?;
-                    if row.scope != "worktree" {
+                    if fresh {
+                        self.compose.fresh.insert(id.clone());
+                    }
+                    let bridged = row.scope != "worktree"
+                        || access.account(&row.service).is_none()
+                            && !r.live_reload.contains_key(&row.service);
+                    if bridged {
                         self.vm
                             .engine(&["network", "connect", "--alias", &row.service, &network, &id])
                             .await?;
-                        self.vm
-                            .engine(&["network", "disconnect", "bridge", &id])
-                            .await?;
+                        if fresh {
+                            self.vm
+                                .engine(&["network", "disconnect", "bridge", &id])
+                                .await?;
+                        }
                         let nets = self
                             .vm
                             .engine(&[
@@ -559,7 +598,7 @@ impl Runtime {
                             serde_json::from_str(&nets)?;
                         ensure!(
                             links.len() == 1 && links.contains_key(&env),
-                            "Unexpected shared provider network"
+                            "Unexpected service network"
                         );
                     }
                     if let Some(stage) = r.stage_live(&p.root, &row.service, &files, None)? {
@@ -623,6 +662,11 @@ impl Runtime {
         }
         let id = primary.context("Missing app service")?;
         let port = self.vm.published_port(&id, r.port).await?;
+        for (key, (id, _)) in &self.compose.nodes {
+            if key.starts_with(&env) {
+                self.compose.fresh.remove(id);
+            }
+        }
         self.active.insert(env, id.clone());
         Ok(Worker { id, files, port })
     }
@@ -647,7 +691,19 @@ impl Runtime {
             }
             if users.len() == 1 && !self.grace.providers.contains_key(key) {
                 self.vm.engine(&["stop", "-t", "8", id]).await?;
-                self.vm.engine(&["container", "rm", id]).await?;
+                let label = format!(
+                    "{{{{index .Config.Labels \"{}\"}}}}",
+                    cradle_engine::machine::KEPT
+                );
+                let kept = self
+                    .vm
+                    .engine(&["container", "inspect", "-f", &label, id])
+                    .await?;
+                if kept.is_empty() || self.compose.fresh.remove(id) {
+                    self.vm.engine(&["container", "rm", id]).await?;
+                } else {
+                    super::provision::leave_networks(&self.vm, id).await?;
+                }
                 self.compose.nodes.remove(key);
             } else {
                 self.vm

@@ -735,9 +735,8 @@ impl Pool {
                 .collect();
             provision::rollback(root, &vm, pending, entries, &expected, &retained).await?;
         }
-        let actual = vm.engine(&["ps", "-aq", "--no-trunc"]).await?;
         ensure!(
-            expected == actual.lines().map(str::to_owned).collect(),
+            expected == vm.awake().await?.into_iter().collect(),
             "Unaccounted containers in managed VM"
         );
         if entries.is_empty() && grace.providers.is_empty() {

@@ -23,6 +23,10 @@ const PREFIX: &str = "cradle-pilot";
 
 /// Docker's automatic port allocator only sees other containers in its own VM.
 /// Pick on macOS, then verify the actual listener before trusting the mapping.
+/// Marks a container that keeps its files while its environment sleeps. The
+/// value identifies the exact image and settings it was made from.
+pub const KEPT: &str = "cradle.kept";
+
 pub fn publication(guest: u16) -> Result<String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     Ok(format!("{}:{guest}", listener.local_addr()?))
@@ -334,10 +338,7 @@ impl Machine {
             self.storage().join("docker.sock").exists(),
             "Missing isolated engine socket"
         );
-        ensure!(
-            self.engine(&["ps", "-aq"]).await?.is_empty(),
-            "Engine was not empty"
-        );
+        ensure!(self.awake().await?.is_empty(), "Engine was not empty");
         if !lab {
             return Ok(());
         }
@@ -426,6 +427,22 @@ impl Machine {
             "Missing recovered engine socket"
         );
         Ok(vm)
+    }
+    /// Every container except those that belong to a sleeping environment.
+    pub async fn awake(&self) -> Result<Vec<String>> {
+        let format = format!("{{{{.ID}}}} {{{{.State}}}} {{{{.Label \"{KEPT}\"}}}}");
+        let list = self
+            .engine(&["ps", "-a", "--no-trunc", "--format", &format])
+            .await?;
+        Ok(list
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let id = words.next()?;
+                let asleep = words.next() == Some("exited") && words.next().is_some();
+                (!asleep).then(|| id.to_owned())
+            })
+            .collect())
     }
     pub fn confirm_ownership(&mut self) {
         self.started = true;

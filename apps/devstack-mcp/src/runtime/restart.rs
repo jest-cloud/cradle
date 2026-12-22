@@ -232,9 +232,11 @@ impl Pool {
             "Unexpected recovered VM"
         );
         let ids = all.keys().cloned().collect::<BTreeSet<_>>();
-        let actual = vm.engine(&["ps", "-aq", "--no-trunc"]).await?;
+        // Everything is stopped here, so a sleeping container looks like one
+        // of ours. Only containers that nobody marked as kept are unexpected.
+        // The next check proves that each recorded container still exists.
         ensure!(
-            actual.lines().map(String::from).collect::<BTreeSet<_>>() == ids,
+            vm.awake().await?.iter().all(|id| ids.contains(id)),
             "Unexpected VM inventory"
         );
         ensure!(

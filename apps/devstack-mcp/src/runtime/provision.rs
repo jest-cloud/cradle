@@ -4,6 +4,7 @@
 use super::{Binding, Machine, Project, engine_id, lighter_pid};
 use crate::tenants::{Access, Grant};
 use anyhow::{Context, Result, ensure};
+use cradle_engine::machine::KEPT;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -51,6 +52,17 @@ struct Claim {
     name: String,
     token: String,
     id: Option<String>,
+    // This container slept with its files. A failed start puts it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
+}
+
+#[derive(Deserialize)]
+struct Asleep {
+    id: String,
+    status: String,
+    token: String,
+    kept: String,
 }
 
 pub(super) struct Provision<'a, T> {
@@ -113,6 +125,52 @@ impl<'a, T: StartJournal> Provision<'a, T> {
         self.create(vm, Some(name), args).await
     }
 
+    /// Wake the container that slept under this name, if it was made from the
+    /// same image and settings. Compose also replaces one that changed.
+    pub(super) async fn wake(
+        &mut self,
+        vm: &Machine,
+        name: &str,
+        kept: &str,
+    ) -> Result<Option<String>> {
+        ensure!(!self.cancelled().await, "Start cancelled");
+        let format = format!(
+            r#"{{"id":{{{{json .ID}}}},"status":{{{{json .State}}}},"token":{{{{json (.Label "{LABEL}")}}}},"kept":{{{{json (.Label "{KEPT}")}}}}}}"#
+        );
+        let filter = format!("name=^/?{name}$");
+        let found = vm
+            .engine(&[
+                "ps",
+                "-a",
+                "--no-trunc",
+                "--filter",
+                &filter,
+                "--format",
+                &format,
+            ])
+            .await?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let old: Asleep = serde_json::from_str(&found)?;
+        ensure!(
+            full_id(&old.id) && old.status == "exited" && !old.kept.is_empty(),
+            "Unexpected container for a sleeping environment"
+        );
+        if old.kept != kept {
+            vm.engine(&["container", "rm", &old.id]).await?;
+            return Ok(None);
+        }
+        self.pending.containers.push(Claim {
+            name: name.into(),
+            token: old.token,
+            id: Some(old.id.clone()),
+            kept: true,
+        });
+        self.journal.pending(&self.pending).await?;
+        Ok(Some(old.id))
+    }
+
     // A fresh token per create closes the gap between Docker allocating the
     // object and returning its ID. Save the ID before starting or attaching.
     async fn create(
@@ -126,6 +184,7 @@ impl<'a, T: StartJournal> Provision<'a, T> {
             name: container.unwrap_or(&self.env).into(),
             token: crate::project::id("resource"),
             id: None,
+            kept: false,
         };
         let label = format!("{LABEL}={}", claim.token);
         let mut cmd = if let Some(name) = container {
@@ -182,6 +241,8 @@ struct Container {
     name: String,
     token: String,
     status: String,
+    #[serde(default)]
+    kept: String,
 }
 
 impl Claim {
@@ -205,6 +266,7 @@ impl Claim {
 struct Rollback {
     revoke: Vec<(String, Grant)>,
     containers: Vec<String>,
+    asleep: BTreeSet<String>,
     disconnect: Vec<String>,
     network: Option<String>,
 }
@@ -311,6 +373,9 @@ impl Pending {
                         "Container also used by a live binding"
                     );
                     plan.containers.push(c.id.clone());
+                    if claim.kept {
+                        plan.asleep.insert(c.id.clone());
+                    }
                 }
             }
         }
@@ -355,10 +420,29 @@ impl Pending {
     }
 }
 
+/// A stopped container still names its network. Once that network is gone the
+/// container could never start again.
+pub(super) async fn leave_networks(vm: &Machine, id: &str) -> Result<()> {
+    let names = vm
+        .engine(&[
+            "container",
+            "inspect",
+            "-f",
+            "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}",
+            id,
+        ])
+        .await?;
+    for name in names.split_whitespace() {
+        vm.engine(&["network", "disconnect", "--force", name, id])
+            .await?;
+    }
+    Ok(())
+}
+
 async fn inventory(vm: &Machine) -> Result<(Vec<Container>, Vec<Network>)> {
     // Include stopped and never-started containers, without reading the
     // commands or environment of other environments.
-    let format = r#"{"id":{{json .ID}},"name":{{json .Names}},"status":{{json .State}},"token":{{json (.Label "cradle.provision")}}}"#;
+    let format = r#"{"id":{{json .ID}},"name":{{json .Names}},"status":{{json .State}},"token":{{json (.Label "cradle.provision")}},"kept":{{json (.Label "cradle.kept")}}}"#;
     let list = vm
         .engine(&["ps", "-a", "--no-trunc", "--format", format])
         .await?;
@@ -464,13 +548,22 @@ pub(super) async fn rollback(
         plans.push(plan);
     }
     ensure!(
-        accounted == containers.iter().map(|c| c.id.clone()).collect(),
+        containers
+            .iter()
+            .all(|c| { accounted.contains(&c.id) || c.status == "exited" && !c.kept.is_empty() })
+            && accounted
+                .iter()
+                .all(|id| containers.iter().any(|c| c.id == *id)),
         "Unaccounted containers in managed VM"
     );
     for plan in plans {
         for id in plan.containers.iter().rev() {
             vm.engine(&["stop", "-t", "8", id]).await?;
-            vm.engine(&["container", "rm", id]).await?;
+            if plan.asleep.contains(id) {
+                leave_networks(vm, id).await?;
+            } else {
+                vm.engine(&["container", "rm", id]).await?;
+            }
         }
         // Idempotent even if a prior recovery already removed the user.
         for (id, grant) in &plan.revoke {
@@ -498,6 +591,7 @@ mod tests {
                 name: "env".into(),
                 token: "network-token".into(),
                 id: None,
+                kept: false,
             }),
             containers: vec![],
             borrowed: BTreeMap::new(),
@@ -548,12 +642,14 @@ mod tests {
             name: "env-web".into(),
             token: "web-token".into(),
             id: None,
+            kept: false,
         });
         let mut web = Container {
             id: "b".repeat(64),
             name: "env-web".into(),
             token: "web-token".into(),
             status: "created".into(),
+            kept: String::new(),
         };
         let check = |c: &Container| plan(&p, std::slice::from_ref(c), std::slice::from_ref(&net));
         assert_eq!(check(&web)?.containers, [web.id.clone()]);
@@ -575,11 +671,13 @@ mod tests {
             name: "env-web".into(),
             token: "web-token".into(),
             status: "running".into(),
+            kept: String::new(),
         };
         p.containers.push(Claim {
             name: web.name.clone(),
             token: web.token.clone(),
             id: Some(web.id.clone()),
+            kept: false,
         });
         let mut other = Network {
             id: "c".repeat(64),
@@ -671,6 +769,7 @@ mod grant_tests {
                     name: guest.env(),
                     token: "pending-network".into(),
                     id: Some("c".repeat(64)),
+                    kept: false,
                 }),
                 containers: vec![],
                 borrowed: BTreeMap::new(),
@@ -693,6 +792,7 @@ mod grant_tests {
                 name: key,
                 status: "running".into(),
                 token: "owner".into(),
+                kept: String::new(),
             });
         }
         // Lose the entire start object, without ever attaching an endpoint.
