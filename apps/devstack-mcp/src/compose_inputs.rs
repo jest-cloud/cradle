@@ -182,6 +182,99 @@ pub(super) fn content_hash(base: &Path, rel: &Path, meta: &fs::Metadata) -> Resu
     Ok(digest)
 }
 
+/// The files that Docker would leave out of the build anyway. Reading them first
+/// lets a small image build from the root of a large repository.
+struct Ignored(Vec<(bool, Vec<u8>)>);
+
+impl Ignored {
+    /// Docker reads the rules next to the Dockerfile, or else those at the top
+    /// of the build folder. Without rules that Cradle can read, nothing is left
+    /// out here, and Docker reports what is wrong.
+    fn read(base: &Path, tracked: &[u8], root: &Path, own: &str) -> Result<Self> {
+        let folder = base.strip_prefix(root)?;
+        for name in [own, ".dockerignore"] {
+            let path = folder.join(name);
+            let listed = tracked
+                .split(|v| *v == 0)
+                .any(|v| v == path.as_os_str().as_encoded_bytes());
+            if listed && base.join(name).is_file() {
+                return Ok(Self::parse(&String::from_utf8_lossy(&read_file(
+                    base,
+                    Path::new(name),
+                )?)));
+            }
+        }
+        Ok(Self(Vec::new()))
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut rules = Vec::new();
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            if line.starts_with('#') {
+                continue;
+            }
+            let line = line.trim();
+            let (keep, line) = match line.strip_prefix('!') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, line),
+            };
+            let parts: Vec<_> = line
+                .split('/')
+                .filter(|part| !matches!(*part, "" | "."))
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            // Character sets, escapes and parent folders are rare. Leave files
+            // with those to Docker.
+            if line.contains(['[', '\\']) || parts.contains(&"..") {
+                rules.clear();
+                break;
+            }
+            rules.push((keep, parts.join("/").into_bytes()));
+        }
+        Self(rules)
+    }
+
+    /// The last rule that matches the file or a folder above it decides.
+    fn contains(&self, name: &str) -> bool {
+        let mut ignored = false;
+        for (keep, rule) in &self.0 {
+            if *keep == ignored && covers(rule, name.as_bytes()) {
+                ignored = !keep;
+            }
+        }
+        ignored
+    }
+}
+
+/// Whether a rule matches this path or a folder that holds it.
+fn covers(rule: &[u8], path: &[u8]) -> bool {
+    match rule {
+        [] => matches!(path, [] | [b'/', ..]),
+        [b'*', b'*'] => true,
+        [b'*', b'*', b'/', rest @ ..] | [b'*', b'*', rest @ ..] => {
+            covers(rest, path)
+                || (0..path.len()).any(|i| path[i] == b'/' && covers(rest, &path[i + 1..]))
+        }
+        [b'*', rest @ ..] => {
+            let end = path.iter().position(|b| *b == b'/').unwrap_or(path.len());
+            (0..=end).any(|i| covers(rest, &path[i..]))
+        }
+        [b'?', rest @ ..] => {
+            // One character, which can take several bytes.
+            let len = path
+                .iter()
+                .skip(1)
+                .take_while(|b| **b & 0xc0 == 0x80)
+                .count()
+                + 1;
+            !path.is_empty() && path[0] != b'/' && covers(rest, &path[len..])
+        }
+        [first, rest @ ..] => path.first() == Some(first) && covers(rest, &path[1..]),
+    }
+}
+
 fn copy_context(
     root: &Path,
     context: &str,
@@ -201,11 +294,20 @@ fn copy_context(
     // Only the enrolled checkout's index can grant tracked status. Running
     // Git inside the context could silently select a nested repository.
     let files = git(root, &["ls-files", "--cached", "-z", "--", context])?;
+    let own = format!("{dockerfile}.dockerignore");
+    let rules = [dockerfile, &own, ".dockerignore"];
+    let ignored = Ignored::read(&base, &files, root, &own)?;
     let mut snapshot = Map::new();
     let mut live = Map::new();
     let mut total = 0;
     for entry in files.split(|v| *v == 0).filter(|v| !v.is_empty()) {
         let name = std::str::from_utf8(entry)?;
+        // Docker always sends the files that say how to build.
+        let inside = root.join(name);
+        let inside = inside.strip_prefix(&base)?.to_str().unwrap_or_default();
+        if !rules.contains(&inside) && ignored.contains(inside) {
+            continue;
+        }
         ensure!(safe_relative(name), "Unsupported build input");
         if left_out(root, name) {
             continue;
@@ -222,8 +324,9 @@ fn copy_context(
         };
         total += meta.size();
         ensure!(
-            total <= 128 * 1024 * 1024 && snapshot.len() < 8192,
-            "Reduce build context to 128 MiB and 8192 files"
+            total <= super::mounts::BYTES && snapshot.len() < super::mounts::FILES,
+            "The build folder has over {} files or 512 MiB. Add what the image doesn't need to .dockerignore.",
+            super::mounts::FILES
         );
         let dynamic = reload.is_some_and(|r| r.includes(name));
         let content = if dynamic || dest.is_some() || name == dockerfile {
@@ -436,6 +539,49 @@ impl Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NAMES: [&str; 6] = [
+        "a.md",
+        "app/b/test.md",
+        "app/main.go",
+        "app/node_modules/x.js",
+        "docs/a.txt",
+        "node_modules/y.js",
+    ];
+
+    /// Rules, and the files that a Docker build with them still receives.
+    /// Checked against Docker 28.3.3.
+    const KEPT: [(&str, &[usize]); 12] = [
+        ("docs", &[0, 1, 2, 3, 5]),
+        ("/docs/ \n# app\n", &[0, 1, 2, 3, 5]),
+        ("node_modules", &[0, 1, 2, 3, 4]),
+        ("**/node_modules", &[0, 1, 2, 4]),
+        ("*.md", &[1, 2, 3, 4, 5]),
+        ("**/*.md\n!app/b/test.md", &[1, 2, 3, 4, 5]),
+        ("*\n!app/\n**/node_modules", &[1, 2]),
+        ("app/*.go\n?.md", &[1, 3, 4, 5]),
+        ("app/**", &[0, 4, 5]),
+        ("app/**/test.md", &[0, 2, 3, 4, 5]),
+        ("!a.md\n*", &[]),
+        ("**/b\n./app//main.go", &[0, 3, 4, 5]),
+    ];
+
+    #[test]
+    fn dockerignore_rules_leave_out_what_docker_would() {
+        let kept = |rules: &str| -> Vec<usize> {
+            let ignored = Ignored::parse(rules);
+            (0..NAMES.len())
+                .filter(|i| !ignored.contains(NAMES[*i]))
+                .collect()
+        };
+        for (rules, expected) in KEPT {
+            assert_eq!(kept(rules), expected, "{rules}");
+        }
+        // Docker decides about rules that Cradle doesn't read.
+        assert_eq!(kept("docs\n[a-c].md").len(), NAMES.len());
+        assert_eq!(kept("../x\ndocs").len(), NAMES.len());
+    }
+
     #[test]
     fn selecting_a_subdirectory_preserves_checkout_boundaries() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -546,6 +692,13 @@ mod tests {
         fs::write(root.join(".dockerignore"), "*.md")?;
         git(&["add", ".dockerignore"]);
         assert!(r.stage_build(&root, "web").is_err());
+        // The rules themselves always reach the build, like the Dockerfile.
+        fs::write(root.join(".dockerignore"), "*")?;
+        let (files, _) = copy_context(&root, ".", None, None, "Dockerfile")?;
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            [".dockerignore", "Dockerfile"]
+        );
         git(&["rm", "-qf", ".dockerignore"]);
         // A mounted folder keeps its own files current.
         let mut mounted = Recipe::parse(

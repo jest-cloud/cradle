@@ -50,6 +50,8 @@ Mount the source folder under `volumes`, as `web` does above. The private VM nev
 - Files that the container writes stay in the container. They never come back to your checkout.
 - A mounted folder can hold up to 20,000 files and 512 MiB.
 
+A build can use up to 20,000 files and 512 MiB, not counting what `.dockerignore` leaves out. In a large repository, put the rules for one image next to its Dockerfile, such as `web.Dockerfile.dockerignore`.
+
 A service with only a `build` gets new code from a new build. When its files change, Cradle says that the app still runs the older build. Sleep and start the environment to rebuild it. An agent does the same by planning and starting again.
 
 ## Settings and secrets
