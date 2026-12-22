@@ -276,8 +276,10 @@ impl Project {
         } else {
             None
         };
+        let settings = crate::compose::settings::Settings::load(&root)?;
         let repo = hash(common.as_os_str().as_encoded_bytes());
-        let mut recipe = crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo)?;
+        let mut recipe =
+            crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo, &settings)?;
         recipe.file = file.to_owned();
         *live = recipe.capture(&root)?;
         let manifest = hash(serde_json::to_vec(&(yaml, policy))?);
@@ -307,7 +309,7 @@ impl Project {
         Ok(())
     }
     pub fn describe(&self) -> Value {
-        json!({"members":self.members(),"compose":self.compose.review(self),"branch":self.branch,"root":self.root,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
+        json!({"members":self.members(),"compose":self.compose.review(self),"settings":self.compose.settings(),"branch":self.branch,"root":self.root,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
     }
     pub fn sources(&self) -> Result<Snapshot> {
         let mut live = BTreeMap::new();

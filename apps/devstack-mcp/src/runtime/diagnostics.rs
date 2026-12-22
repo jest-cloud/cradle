@@ -129,7 +129,10 @@ impl Pool {
             if row["scope"] != "worktree" {
                 continue;
             }
-            if let Some(health) = p.compose.health(&name) {
+            if let Some(health) = p
+                .compose
+                .filled_health(&name, &crate::compose::settings::Settings::of(p)?)?
+            {
                 row["retry"] = Value::Bool(true);
                 if retry == Some(&name) {
                     let mut cmd = vec!["exec", id.as_str()];

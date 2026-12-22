@@ -169,6 +169,19 @@ impl Hub {
                 DESKTOP,
             )
         );
+        // A checkout that someone approved already reads these files and names.
+        let reads = p.compose.settings();
+        ensure!(
+            reads.within(&Default::default())
+                || siblings
+                    .iter()
+                    .any(|approved| reads.within(&approved.compose.settings())),
+            Refusal::new(
+                "APPROVAL_REQUIRED",
+                "This project gives its services settings from files that can hold secrets, and nobody has approved that for this repository.",
+                DESKTOP,
+            )
+        );
         self.enroll(p.clone()).await?;
         let saved = resolve(&self.root, root.to_str().unwrap_or_default())?;
         if existing != Some(&saved) {

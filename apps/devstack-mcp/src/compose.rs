@@ -1,5 +1,5 @@
 //! A reviewed subset of the Compose model. Never invoke Compose on a checkout
-//! to discover it: includes, env files and host interpolation must not run.
+//! to discover it: includes and the shell's own variables must not count.
 #[path = "catalog.rs"]
 pub mod catalog;
 #[path = "compose_inputs.rs"]
@@ -10,11 +10,14 @@ mod links;
 mod live;
 #[path = "compose_mounts.rs"]
 mod mounts;
+#[path = "compose_settings.rs"]
+pub mod settings;
 #[path = "compose_syntax.rs"]
 mod syntax;
 use crate::project::{Project, hash};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use settings::Settings;
 use std::collections::{BTreeMap, BTreeSet};
 pub use {mounts::Upload, syntax::Sharing};
 type Map<T> = BTreeMap<String, T>;
@@ -126,6 +129,8 @@ struct Service {
     entrypoint: Vec<String>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     environment: Map<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    env_files: Vec<settings::EnvFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     working_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +216,17 @@ pub struct Launch {
     pub arguments: Vec<String>,
     pub env: Vec<(String, String)>,
 }
+/// What a project reads from files that can hold secrets.
+#[derive(Default, Serialize)]
+pub struct Reads {
+    pub names: BTreeSet<String>,
+    pub files: BTreeSet<String>,
+}
+impl Reads {
+    pub fn within(&self, approved: &Self) -> bool {
+        self.names.is_subset(&approved.names) && self.files.is_subset(&approved.files)
+    }
+}
 fn valid(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
@@ -219,8 +235,9 @@ fn valid(s: &str) -> bool {
             .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
 }
 impl Recipe {
+    #[cfg(test)]
     pub fn parse(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> Result<Self> {
-        Self::with_catalog(yaml, policy, project, repo, None)
+        Self::with_catalog(yaml, policy, project, repo, None, &Map::new())
     }
     pub fn with_catalog(
         yaml: &str,
@@ -228,8 +245,9 @@ impl Recipe {
         project: &str,
         repo: &str,
         catalog: Option<&str>,
+        env: &Map<String>,
     ) -> Result<Self> {
-        let doc = syntax::normalize(yaml)?;
+        let doc = syntax::normalize(yaml, env)?;
         ensure!(
             (1..=32).contains(&doc.services.len()),
             "Choose 1 to 32 services"
@@ -538,6 +556,45 @@ impl Recipe {
     pub fn dependencies(&self, name: &str) -> &[String] {
         &self.services[name].depends_on
     }
+    /// The names of the settings that this project reads, never the values.
+    pub fn settings(&self) -> Reads {
+        let mut found = Reads::default();
+        for service in self.services.values() {
+            let text = serde_json::to_string(service).unwrap_or_default();
+            for part in text.split("\\u0002").skip(1) {
+                let name = part.split("\\u0003").next().unwrap_or_default();
+                found.names.insert(name.to_owned());
+            }
+            found
+                .files
+                .extend(service.env_files.iter().map(|f| f.path.clone()));
+        }
+        found
+    }
+    /// Read every settings file now, so a missing one is reported before an
+    /// approval instead of at the first start.
+    pub fn check_settings(&self, settings: &Settings) -> Result<()> {
+        for (name, service) in &self.services {
+            for file in &service.env_files {
+                let found = settings.file(&file.path)?;
+                ensure!(
+                    found.is_some() || !file.required,
+                    "{name} reads {0}, which isn't in this checkout or the main one. Create {0}, or set required: false.",
+                    file.path
+                );
+            }
+        }
+        Ok(())
+    }
+    pub fn filled_health(&self, name: &str, settings: &Settings) -> Result<Option<Health>> {
+        let Some(mut health) = self.health(name).cloned() else {
+            return Ok(None);
+        };
+        for word in &mut health.test {
+            *word = settings.fill(word)?;
+        }
+        Ok(Some(health))
+    }
     pub fn health(&self, name: &str) -> Option<&Health> {
         self.services[name].healthcheck.as_ref()
     }
@@ -545,9 +602,14 @@ impl Recipe {
         &self.services[name].healthy
     }
     /// Options for the image build, relative to the staged folder.
-    pub fn build_options(&self, service: &str, folder: &str) -> Vec<String> {
+    pub fn build_options(
+        &self,
+        service: &str,
+        folder: &str,
+        settings: &Settings,
+    ) -> Result<Vec<String>> {
         let Some(build) = &self.services[service].build else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut out = vec!["--file".into(), format!("{folder}/{}", build.dockerfile())];
         if let Build::Long { target, args, .. } = build {
@@ -555,10 +617,10 @@ impl Recipe {
                 out.push(format!("--target={target}"));
             }
             for (key, value) in args {
-                out.push(format!("--build-arg={key}={value}"));
+                out.push(format!("--build-arg={key}={}", settings.fill(value)?));
             }
         }
-        out
+        Ok(out)
     }
     /// The most a service may use. The estimate only decides what fits, and a
     /// first start that installs packages can need several times as much.
@@ -574,31 +636,43 @@ impl Recipe {
     pub fn image(&self, service: &str) -> &str {
         &self.services[service].image
     }
-    /// The container's options and arguments with this worktree's own name.
-    pub fn launch(&self, p: &Project, service: &str) -> Launch {
+    /// The container's options, arguments and settings for this worktree.
+    pub fn launch(&self, service: &str, settings: &Settings) -> Result<Launch> {
         let s = &self.services[service];
-        let own = p.scoped_name();
-        let fill = |text: &String| text.replace(syntax::NAME, &own);
         let mut options = Vec::new();
         for (flag, value) in [("--workdir", &s.working_dir), ("--user", &s.user)] {
             if let Some(value) = value {
-                options.extend([flag.to_owned(), fill(value)]);
+                options.extend([flag.to_owned(), settings.fill(value)?]);
             }
         }
-        let mut arguments: Vec<_> = s.entrypoint.iter().map(fill).collect();
+        let fill = |list: &[String]| -> Result<Vec<String>> {
+            list.iter().map(|text| settings.fill(text)).collect()
+        };
+        let mut arguments = fill(&s.entrypoint)?;
         if !arguments.is_empty() {
             options.extend(["--entrypoint".to_owned(), arguments.remove(0)]);
         }
-        arguments.extend(s.command.iter().map(fill));
-        Launch {
+        arguments.extend(fill(&s.command)?);
+        // Later files win over earlier ones, and environment wins over both.
+        let mut env = Map::new();
+        for file in &s.env_files {
+            match settings.file(&file.path)? {
+                Some(values) => env.extend(values),
+                None => ensure!(
+                    !file.required,
+                    "App settings: {service} needs {}",
+                    file.path
+                ),
+            }
+        }
+        for (key, value) in &s.environment {
+            env.insert(key.clone(), settings.fill(value)?);
+        }
+        Ok(Launch {
             options,
             arguments,
-            env: s
-                .environment
-                .iter()
-                .map(|(key, value)| (key.clone(), fill(value)))
-                .collect(),
-        }
+            env: env.into_iter().collect(),
+        })
     }
 }
 
@@ -630,7 +704,7 @@ mod tests {
         assert!(r.provider.is_empty());
         for bad in [
             "volumes: ['/Users:/host']",
-            "env_file: .env",
+            "env_file: ../.env",
             "privileged: true",
             "command: ['$HOME']",
             "volumes: ['/var/run/docker.sock:/s']",

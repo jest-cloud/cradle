@@ -1,14 +1,35 @@
 //! Turn an ordinary Compose file into the small model that Cradle reviews and
-//! runs. Nothing here reads the Mac's environment or any other file. A field
+//! runs. Nothing here reads the Mac's environment or opens a file. A field
 //! that Cradle can't honor is refused by name, never dropped silently, unless
 //! it only matters to a long-running Docker host.
-use super::Map;
+use super::{Map, settings::EnvFile};
 use anyhow::{Context, Result, bail, ensure};
 use serde_yaml_ng::{Mapping, Value};
 
 /// Stands for the worktree's own name until launch, so that every worktree of
 /// a project has the same approval. YAML can't contain this character.
 pub const NAME: &str = "\u{1}";
+
+/// Mark the name of a value from .env that is only read at launch.
+pub const OPEN: char = '\u{2}';
+pub const CLOSE: char = '\u{3}';
+
+/// Where `$NAME` finds a value.
+pub struct Vars<'a> {
+    pub values: &'a Map<String>,
+    /// Keep the name, because the value could be private.
+    pub hidden: bool,
+    /// Use nothing for a name without a value, instead of refusing it.
+    pub lenient: bool,
+}
+
+pub fn setting_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.len() <= 256
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
 
 /// These change nothing about a local environment that Cradle starts, stops
 /// and connects by itself.
@@ -53,15 +74,15 @@ fn blocked(field: &str) -> Option<&'static str> {
             "Every environment has its own private network, and services reach each other by name."
         }
         "platform" => "Services run on Apple silicon. Use an image that supports arm64.",
-        "extends" | "secrets" | "configs" | "env_file" | "links" | "volumes_from" | "tmpfs"
-        | "ulimits" | "shm_size" | "read_only" | "develop" => "Cradle doesn't support it yet.",
+        "extends" | "secrets" | "configs" | "links" | "volumes_from" | "tmpfs" | "ulimits"
+        | "shm_size" | "read_only" | "develop" => "Cradle doesn't support it yet.",
         _ => return None,
     })
 }
 
 /// Compose's `${NAME}` forms. Only Cradle's own value and the file's defaults
 /// are available.
-fn interpolate(text: &str) -> Result<String> {
+pub fn interpolate(text: &str, vars: &Vars) -> Result<String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find('$') {
@@ -110,15 +131,29 @@ fn interpolate(text: &str) -> Result<String> {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'),
             "Write $$ for a plain dollar sign in {text:?}"
         );
-        let known = name == "CRADLE_NAME";
-        match operator {
-            ":-" | "-" if known => out.push_str(NAME),
-            ":-" | "-" => out.push_str(&interpolate(word)?),
-            ":+" | "+" if known => out.push_str(&interpolate(word)?),
-            ":+" | "+" => {}
-            "" | ":?" | "?" if known => out.push_str(NAME),
-            "" | ":?" | "?" => bail!(
-                "{name} has no value. Cradle doesn't read your Mac's environment. Add a default, such as ${{{name}:-value}}."
+        let value = if name == "CRADLE_NAME" {
+            Some(NAME.to_owned())
+        } else {
+            // With a colon, an empty value counts as missing.
+            vars.values
+                .get(name)
+                .filter(|value| !(operator.starts_with(':') && value.is_empty()))
+                .map(|value| {
+                    if vars.hidden {
+                        format!("{OPEN}{name}{CLOSE}")
+                    } else {
+                        value.clone()
+                    }
+                })
+        };
+        match (operator, value) {
+            (":+" | "+", Some(_)) => out.push_str(&interpolate(word, vars)?),
+            (":+" | "+", None) => {}
+            ("" | ":-" | "-" | ":?" | "?", Some(value)) => out.push_str(&value),
+            (":-" | "-", None) => out.push_str(&interpolate(word, vars)?),
+            ("", None) if vars.lenient => {}
+            ("" | ":?" | "?", None) => bail!(
+                "{name} has no value. Add it to .env in this checkout or the main one, or add a default such as ${{{name}:-value}}. Cradle doesn't read your shell's variables."
             ),
             _ => bail!("Review ${{{name}{operator}{word}}}"),
         }
@@ -127,10 +162,10 @@ fn interpolate(text: &str) -> Result<String> {
     Ok(out)
 }
 
-fn interpolate_all(value: &mut Value) -> Result<()> {
+fn interpolate_all(value: &mut Value, vars: &Vars) -> Result<()> {
     match value {
         Value::String(text) if text.contains('$') => {
-            let new = interpolate(text)?;
+            let new = interpolate(text, vars)?;
             // Compose reads a whole-value variable as its YAML type.
             *value = match serde_yaml_ng::from_str(&new) {
                 Ok(typed @ (Value::Number(_) | Value::Bool(_))) => typed,
@@ -139,15 +174,35 @@ fn interpolate_all(value: &mut Value) -> Result<()> {
         }
         Value::Sequence(items) => {
             for item in items {
-                interpolate_all(item)?;
+                interpolate_all(item, vars)?;
             }
         }
         Value::Mapping(map) => {
             for (key, item) in map.iter_mut() {
                 // Commands in x- fields run in a shell, which owns their $.
-                if !key.as_str().is_some_and(|k| k.starts_with("x-")) {
-                    interpolate_all(item)?;
+                let key = key.as_str().unwrap_or_default();
+                if key.starts_with("x-") {
+                    continue;
                 }
+                // These can hold passwords and tokens. Images, ports and
+                // folders decide what someone approves, so those are resolved.
+                let private = matches!(
+                    key,
+                    "environment"
+                        | "command"
+                        | "entrypoint"
+                        | "healthcheck"
+                        | "args"
+                        | "user"
+                        | "working_dir"
+                );
+                interpolate_all(
+                    item,
+                    &Vars {
+                        hidden: vars.hidden || private,
+                        ..*vars
+                    },
+                )?;
             }
         }
         _ => {}
@@ -215,14 +270,14 @@ fn argv(value: &Value) -> Result<Vec<String>> {
     }
 }
 
-fn pairs(value: &Value, what: &str) -> Result<Map<String>> {
+/// A name without a value takes it from .env.
+fn pairs(value: &Value, what: &str, vars: &Vars) -> Result<Map<String>> {
     let mut out = Map::new();
     let mut add = |key: String, value: Option<String>| -> Result<()> {
-        let value = value.with_context(|| {
-            format!(
-                "{what} {key} has no value. Cradle doesn't read your Mac's environment. Set it in the Compose file."
-            )
-        })?;
+        let value = match value {
+            Some(value) => value,
+            None => interpolate(&format!("${{{key}}}"), vars)?,
+        };
         ensure!(
             !key.is_empty()
                 && !key.starts_with(|c: char| c.is_ascii_digit())
@@ -477,7 +532,7 @@ fn depends(value: &Value) -> Result<Value> {
     Ok(Value::Mapping(out))
 }
 
-fn build(value: &Value) -> Result<Value> {
+fn build(value: &Value, vars: &Vars) -> Result<Value> {
     let Value::Mapping(map) = value else {
         return Ok(value.clone());
     };
@@ -494,7 +549,7 @@ fn build(value: &Value) -> Result<Value> {
                 out.insert(key.into(), text.into());
             }
             "args" => {
-                let args = pairs(value, "Build argument")?;
+                let args = pairs(value, "Build argument", vars)?;
                 ensure!(
                     !args.values().any(|v| v.contains(NAME)),
                     "A build is the same for every worktree, so its arguments can't use CRADLE_NAME."
@@ -507,7 +562,39 @@ fn build(value: &Value) -> Result<Value> {
     Ok(Value::Mapping(out))
 }
 
-fn service(name: &str, value: Value, volumes: &mut Vec<String>) -> Result<(Value, Vec<u16>)> {
+fn env_files(value: &Value) -> Result<Vec<EnvFile>> {
+    let list = match value {
+        Value::Sequence(items) => items.clone(),
+        one => vec![one.clone()],
+    };
+    list.iter()
+        .map(|item| {
+            let (path, required) = match item {
+                Value::Mapping(map) => (
+                    map.get("path").and_then(Value::as_str),
+                    map.get("required").and_then(Value::as_bool) != Some(false),
+                ),
+                text => (text.as_str(), true),
+            };
+            let path = path.context("Name the file under env_file")?;
+            let path = path.strip_prefix("./").unwrap_or(path);
+            ensure!(
+                super::inputs::safe_relative(path),
+                "{path} is outside this checkout. Use a file inside it for env_file."
+            );
+            Ok(EnvFile {
+                path: path.to_owned(),
+                required,
+            })
+        })
+        .collect()
+}
+fn service(
+    name: &str,
+    value: Value,
+    volumes: &mut Vec<String>,
+    vars: &Vars,
+) -> Result<(Value, Vec<u16>)> {
     let map = value.as_mapping().context("Describe the service")?;
     let mut out = Mapping::new();
     let mut published = Vec::new();
@@ -521,9 +608,16 @@ fn service(name: &str, value: Value, volumes: &mut Vec<String>) -> Result<(Value
             "image" | "working_dir" | "user" => scalar(value)
                 .with_context(|| format!("Use text for {key}"))?
                 .into(),
-            "build" => build(value)?,
+            "build" => build(value, vars)?,
             "command" | "entrypoint" => serde_yaml_ng::to_value(argv(value)?)?,
-            "environment" => serde_yaml_ng::to_value(pairs(value, "Setting")?)?,
+            "environment" => serde_yaml_ng::to_value(pairs(value, "Setting", vars)?)?,
+            "env_file" => {
+                out.insert(
+                    "env_files".into(),
+                    serde_yaml_ng::to_value(env_files(value)?)?,
+                );
+                continue;
+            }
             "depends_on" => depends(value)?,
             "healthcheck" => match health(value)? {
                 Some(health) => health,
@@ -637,7 +731,16 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     Ok((open, shared.then_some(rules)))
 }
 
-pub fn normalize(yaml: &str) -> Result<Normal> {
+pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
+    let vars = Vars {
+        values: env,
+        hidden: false,
+        lenient: false,
+    };
+    let private = Vars {
+        hidden: true,
+        ..vars
+    };
     ensure!(yaml.len() <= 262_144, "The Compose file is over 256 KiB");
     let mut doc: Value = serde_yaml_ng::from_str(yaml).context("Fix the YAML in compose.yaml")?;
     doc.apply_merge()
@@ -691,8 +794,8 @@ pub fn normalize(yaml: &str) -> Result<Normal> {
             continue;
         }
         let mut value = value.clone();
-        let (value, ports) = interpolate_all(&mut value)
-            .and_then(|()| service(name, value, &mut volumes))
+        let (value, ports) = interpolate_all(&mut value, &vars)
+            .and_then(|()| service(name, value, &mut volumes, &private))
             .with_context(|| format!("Review {name} in compose.yaml"))?;
         if let Some(own) = listed.get(name).and_then(|v| v.get("x-cradle")) {
             let (opens, rules) =
@@ -724,17 +827,28 @@ pub fn normalize(yaml: &str) -> Result<Normal> {
 mod tests {
     use super::*;
 
+    fn env() -> Map<String> {
+        [("TAG", "17"), ("TOKEN", "hunter2"), ("BLANK", "")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into()
+    }
     fn one(fields: &str) -> Result<Value> {
         let indented = fields.replace('\n', "\n    ");
         let yaml = format!("services:\n  web:\n    image: any\n    {indented}\n");
-        Ok(normalize(&yaml)?.services.remove("web").unwrap())
+        Ok(normalize(&yaml, &env())?.services.remove("web").unwrap())
     }
     fn refusal(fields: &str) -> String {
         format!("{:#}", one(fields).unwrap_err())
     }
 
     #[test]
-    fn variables_use_only_the_file_and_the_worktree_name() {
+    fn variables_come_from_the_file_dot_env_and_the_worktree_name() {
+        let values = env();
+        let vars = Vars {
+            values: &values,
+            hidden: false,
+            lenient: false,
+        };
         for (input, expected) in [
             ("a$$b", "a$b"),
             ("${PORT:-80}", "80"),
@@ -742,14 +856,45 @@ mod tests {
             ("${A-x}/${B:+never}", "x/"),
             ("db/${CRADLE_NAME:-app}", "db/\u{1}"),
             ("${CRADLE_NAME:+on}", "on"),
+            ("v$TAG", "v17"),
+            ("${TAG:-9}", "17"),
+            ("[${BLANK}|${BLANK-x}|${BLANK:-x}]", "[||x]"),
+            ("${TAG:+a}${BLANK:+b}${BLANK+c}", "ac"),
         ] {
-            assert_eq!(interpolate(input).unwrap(), expected, "{input}");
+            assert_eq!(interpolate(input, &vars).unwrap(), expected, "{input}");
         }
         // HOME exists on every Mac, so this also proves it isn't read.
         for input in ["$HOME", "${HOME}", "${HOME:?}", "${HOME", "$1", "${A!b}"] {
-            assert!(interpolate(input).is_err(), "{input}");
+            assert!(interpolate(input, &vars).is_err(), "{input}");
         }
         assert!(refusal("command: echo $HOME").contains("HOME has no value"));
+    }
+
+    #[test]
+    fn possible_secrets_stay_names_and_visible_choices_are_resolved() {
+        let read = one("environment: [TOKEN, 'URL=x:${TOKEN}@y', 'A=${NO:-b}']\ncommand: run ${TOKEN}\nhealthcheck: {test: 'ping $TOKEN'}\nenv_file: [./a.env, {path: b/c.env, required: false}]").unwrap();
+        let image = normalize("services: {db: {image: 'db:$TAG'}}", &env()).unwrap();
+        assert_eq!(image.services["db"]["image"], "db:17");
+        let set = &read["environment"];
+        assert_eq!(set["TOKEN"], "\u{2}TOKEN\u{3}");
+        assert_eq!(set["URL"], "x:\u{2}TOKEN\u{3}@y");
+        assert_eq!(set["A"], "b");
+        assert_eq!(read["command"][1], "\u{2}TOKEN\u{3}");
+        assert_eq!(read["env_files"][0]["path"], "a.env");
+        assert_eq!(read["env_files"][1]["required"], false);
+        let built = one("build: {context: ., args: {TOKEN: }}").unwrap();
+        assert_eq!(built["build"]["args"]["TOKEN"], "\u{2}TOKEN\u{3}");
+        assert!(
+            !serde_yaml_ng::to_string(&(read, built))
+                .unwrap()
+                .contains("hunter2")
+        );
+        for path in ["../.env", "/etc/env", "~/x", "a/../../b"] {
+            assert!(
+                refusal(&format!("env_file: {path}")).contains("outside"),
+                "{path}"
+            );
+        }
     }
 
     #[test]
@@ -806,6 +951,7 @@ mod tests {
     fn shared_blocks_ports_and_profiles_follow_compose() {
         let read = normalize(
             "x-common: &common\n  environment: {A: b}\nservices:\n  web:\n    <<: *common\n    image: any\n    ports: ['127.0.0.1:8080:80/tcp', 9000]\n  api:\n    image: any\n    ports: [{target: 4000, published: 4000}]\n    volumes: ['/cache', 'data:/data']\n  tool:\n    image: any\n    profiles: [debug]\nvolumes:\n  data:\n",
+            &env(),
         )
         .unwrap();
         assert_eq!(read.services["web"]["environment"]["A"], "b");
@@ -826,11 +972,10 @@ mod tests {
             ),
             ("volumes: ['~/.ssh:/s']", "outside this checkout"),
             ("volumes: ['./a/../../b:/s']", "outside this checkout"),
-            ("environment: [TOKEN]", "TOKEN has no value"),
+            ("environment: [MISSING]", "MISSING has no value"),
             ("environment: {A: \"x\\ny\"}", "one line"),
             ("ports: ['53:53/udp']", "Only TCP"),
             ("ports: ['3000-3005:3000-3005']", "one port at a time"),
-            ("env_file: .env", "doesn't support it yet"),
             ("inputs: injected", "doesn't know the field inputs"),
         ] {
             let error = refusal(fields);
@@ -840,9 +985,9 @@ mod tests {
             );
         }
         assert!(one("privileged: false").is_ok());
-        assert!(normalize("services: {}\nsecrets: {}").is_err());
+        assert!(normalize("services: {}\nsecrets: {}", &env()).is_err());
         assert!(
-            normalize("services: {}\nvolumes: {d: {external: true}}").is_err(),
+            normalize("services: {}\nvolumes: {d: {external: true}}", &env()).is_err(),
             "an external volume belongs to something else"
         );
     }
@@ -850,9 +995,8 @@ mod tests {
     #[test]
     fn sharing_is_described_by_the_project() {
         let read = |own: &str| {
-            normalize(&format!(
-                "services:\n  db:\n    image: any\n    x-cradle: {own}\n"
-            ))
+            let yaml = format!("services:\n  db:\n    image: any\n    x-cradle: {own}\n");
+            normalize(&yaml, &env())
         };
         let rules = read("{share: project, setup: 'make \"$CRADLE_NAME\"', remove: [undo, now]}")
             .unwrap()

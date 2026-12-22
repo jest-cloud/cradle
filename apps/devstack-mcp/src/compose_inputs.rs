@@ -9,9 +9,10 @@ use std::{
     path::{Component, Path},
 };
 
-fn safe_relative(s: &str) -> bool {
+pub(super) fn safe_relative(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 512
+        && !s.starts_with('~')
         && !s.contains(['\0', '\r', '\n', '\\'])
         && Path::new(s)
             .components()

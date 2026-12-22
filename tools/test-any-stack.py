@@ -162,10 +162,38 @@ APP = (
 )
 
 
+SETTINGS = """
+services:
+  web:
+    image: python:${PY_TAG}-alpine
+    env_file:
+      - config/app.env
+      - {path: config/none.env, required: false}
+    environment:
+      TOKEN:
+      URL: x:${TOKEN}@y
+      MODE: service
+      NAMED: ${CRADLE_NAME}
+    command:
+      - python
+      - -c
+      - |
+        import http.server as h, json, os
+        def get(s):
+            s.send_response(200); s.end_headers()
+            s.wfile.write(json.dumps(dict(os.environ)).encode())
+        H = type("H", (h.BaseHTTPRequestHandler,), {"do_GET": get})
+        h.HTTPServer(("0.0.0.0", 8000), H).serve_forever()
+    healthcheck:
+      test: test "$$TOKEN" = "${TOKEN}"
+    ports: ["8000:8000"]
+"""
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp").resolve())
-    parser.add_argument("--only", choices=[*STACKS, "shared", "starting"])
+    parser.add_argument("--only", choices=[*STACKS, "shared", "starting", "settings"])
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
     print("Private test directory", root, flush=True)
@@ -295,6 +323,64 @@ def main():
                     assert probe(now["url"])[1] == "302"
                     bridge("--sleep", path)
             print("Waited for a slow app that redirects, and reported one that exits", flush=True)
+        if args.only in (None, "settings"):
+            main_tree, branch = root / "tuned", root / "tuned-branch"
+            (main_tree / "config").mkdir(parents=True)
+            (main_tree / "compose.yaml").write_text(SETTINGS)
+            (main_tree / ".gitignore").write_text(".env\n*.env\n")
+            git = ["/usr/bin/git", "-C", main_tree, "-c", "user.name=Test"]
+            git += ["-c", "user.email=test@example.test"]
+            for step in (
+                ["init", "-q", "-b", "main"],
+                ["add", "-A"],
+                ["commit", "-qm", "Start"],
+                ["worktree", "add", "-q", "-b", "branch", branch],
+            ):
+                sp.run([*git, *step], check=True)
+            paths.extend([main_tree, branch])
+            missing = sp.run([exe, "--discover", main_tree], text=True, capture_output=True)
+            assert missing.returncode and "PY_TAG has no value" in missing.stderr, missing
+            # Only the main checkout has the files that Git ignores.
+            (main_tree / ".env").write_text("PY_TAG=3.13\nTOKEN='first hunter2'\n")
+            (main_tree / "config/app.env").write_text('MODE=file\nEXTRA="${TOKEN}!" # note\n')
+            agent = lib["Client"](
+                {"command": str(exe), "args": ["--client", "codex"]}, str(main_tree), "codex"
+            )
+            agent.call("add", worktree=str(main_tree), denied="APPROVAL_REQUIRED")
+            review = bridge("--discover", main_tree)
+            assert review["settings"] == {
+                "names": ["TOKEN"],
+                "files": ["config/app.env", "config/none.env"],
+            }, review["settings"]
+            bridge("--approve", main_tree, review["approval"])
+            said = [review, agent.call("add", worktree=str(branch))]
+            for path in (main_tree, branch):
+                bridge("--start", path)
+            seen = [json.loads(probe(ready(path))[0]) for path in (main_tree, branch)]
+            for item in seen:
+                assert item["TOKEN"] == "first hunter2" and item["URL"] == "x:first hunter2@y", item
+                assert item["EXTRA"] == "first hunter2!" and item["MODE"] == "service", item
+            assert seen[0]["NAMED"] != seen[1]["NAMED"], seen
+            # A worktree's own file wins, and the next start picks it up.
+            bridge("--sleep", branch)
+            (branch / ".env").write_text("PY_TAG=3.13\nTOKEN=second-hunter2\n")
+            bridge("--start", branch)
+            own = json.loads(probe(ready(branch))[0])
+            assert own["TOKEN"] == "second-hunter2" and own["EXTRA"] == "second-hunter2!", own
+            # Reading another file needs someone's approval again.
+            bridge("--sleep", branch)
+            (main_tree / "more.env").write_text("MORE=hunter2")
+            file = branch / "compose.yaml"
+            file.write_text(file.read_text().replace("config/none.env", "more.env"))
+            agent.call("add", worktree=str(branch), denied="APPROVAL_REQUIRED")
+            agent.close()
+            said.append(bridge("--list"))
+            assert "hunter2" not in json.dumps(said)
+            for file in state.rglob("*"):
+                if file.is_file() and "engine" not in file.relative_to(state).parts:
+                    assert b"hunter2" not in file.read_bytes(), file
+            bridge("--sleep", main_tree)
+            print("Settings reached the services and no saved file or reply", flush=True)
         if args.only in (None, "shared"):
             main_tree, branch = root / "shop", root / "shop-branch"
             main_tree.mkdir()

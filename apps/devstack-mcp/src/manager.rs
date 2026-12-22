@@ -1936,6 +1936,8 @@ fn start_failure(reason: &str) -> &'static str {
         "A local image build failed. Run docker build on the same folder to see why. Cradle copies only files that are in Git, without ones that usually hold secrets."
     } else if reason.contains("volume") {
         "Review volume declarations and ownership before starting this service."
+    } else if reason.contains("App settings") {
+        "A setting that this project reads is missing. Compare .env and its env_file files with the Compose file."
     } else if reason.contains("HTTPS") || reason.contains("certificate") {
         "HTTPS verification failed. Review local trust and port availability."
     } else if reason.contains("Source changed") {

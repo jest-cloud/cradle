@@ -2,7 +2,7 @@
 //! paths, published Compose ports and project environment files are never used.
 use super::diagnostics::ServiceFailure;
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
-use crate::compose::{Health, Placement};
+use crate::compose::{Health, Placement, settings::Settings};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -152,6 +152,8 @@ pub(super) async fn restart(
 ) -> Result<()> {
     let r = &p.compose;
     let rows = r.plan(p, &b.private);
+    // An unreadable settings file must not stop everything from coming back.
+    let values = Settings::of(p).ok();
     let mut remaining = Duration::from_secs(120);
     let mut pending = BTreeMap::new();
     for row in rows {
@@ -162,7 +164,7 @@ pub(super) async fn restart(
                     || std::future::ready(false),
                     dep,
                     id,
-                    health,
+                    &health,
                     &mut remaining,
                 )
                 .await?;
@@ -186,7 +188,10 @@ pub(super) async fn restart(
             )
             .await?;
         }
-        if let Some(health) = r.health(&row.service) {
+        if let Some(health) = values
+            .as_ref()
+            .and_then(|values| r.filled_health(&row.service, values).ok()?)
+        {
             pending.insert(row.service, (id, health));
         }
     }
@@ -196,7 +201,7 @@ pub(super) async fn restart(
             || std::future::ready(false),
             &name,
             id,
-            health,
+            &health,
             &mut remaining,
         )
         .await?;
@@ -224,11 +229,12 @@ async fn create(
     p: &Project,
     row: &Placement,
     network: &str,
+    values: &Settings,
     provision: &mut Provision<'_, impl StartJournal>,
 ) -> Result<(String, bool)> {
     let recipe = &p.compose;
     let source = recipe.image(&row.service);
-    let launch = recipe.launch(p, &row.service);
+    let launch = recipe.launch(&row.service, values)?;
     let built;
     let shared = recipe.catalog_image(row);
     let stage = if shared.is_some() {
@@ -241,7 +247,7 @@ async fn create(
         // Installing packages needs the internet, which every running service
         // has too. Like Docker Desktop, both can also reach servers on the Mac,
         // including ones on its loopback address. They can't reach its files.
-        let options = recipe.build_options(&row.service, folder);
+        let options = recipe.build_options(&row.service, folder, values)?;
         let mut build = vec!["build", "--quiet"];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
@@ -504,6 +510,7 @@ impl Runtime {
             "Environment already present"
         );
         let rows = r.plan(p, private);
+        let values = Settings::of(p)?;
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
             .await?;
@@ -511,7 +518,7 @@ impl Runtime {
             .networks
             .insert(env.clone(), (network.clone(), vec![]));
         let mut primary = None;
-        let mut pending: BTreeMap<String, (String, &Health)> = BTreeMap::new();
+        let mut pending: BTreeMap<String, (String, Health)> = BTreeMap::new();
         let mut remaining = Duration::from_secs(120);
         for row in rows {
             ensure!(!provision.cancelled().await, "Start cancelled");
@@ -525,7 +532,7 @@ impl Runtime {
                         || provision.cancelled(),
                         dep,
                         &id,
-                        health,
+                        &health,
                         &mut remaining,
                     )
                     .await?;
@@ -548,7 +555,8 @@ impl Runtime {
                     self.compose.add(&env, &row.key, &id)?;
                     id
                 } else {
-                    let (id, fresh) = create(&self.vm, p, &row, &network, provision).await?;
+                    let (id, fresh) =
+                        create(&self.vm, p, &row, &network, &values, provision).await?;
                     self.compose.add(&env, &row.key, &id)?;
                     if fresh {
                         self.compose.fresh.insert(id.clone());
@@ -620,13 +628,13 @@ impl Runtime {
                 if let Some(rules) = r.sharing.get(&row.service)
                     && !rules.setup.is_empty()
                 {
-                    if let Some(health) = r.health(&row.service) {
+                    if let Some(health) = r.filled_health(&row.service, &values)? {
                         check_health(
                             &self.vm,
                             || provision.cancelled(),
                             &row.service,
                             &id,
-                            health,
+                            &health,
                             &mut remaining,
                         )
                         .await?;
@@ -639,7 +647,7 @@ impl Runtime {
             .await
             .with_context(|| ServiceFailure(row.service.clone()))?;
 
-            if let Some(health) = r.health(&row.service) {
+            if let Some(health) = r.filled_health(&row.service, &values)? {
                 pending.insert(row.service.clone(), (id.clone(), health));
             }
             if row.service == r.web {
@@ -652,7 +660,7 @@ impl Runtime {
                 || provision.cancelled(),
                 &name,
                 &id,
-                health,
+                &health,
                 &mut remaining,
             )
             .await?;

@@ -121,9 +121,26 @@ pub fn validate(contents: &str) -> Result<()> {
     read_catalog(contents).map(|_| ())
 }
 
-pub fn discover(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> Result<Recipe> {
+pub fn discover(
+    yaml: &str,
+    policy: Option<&str>,
+    project: &str,
+    repo: &str,
+    settings: &Settings,
+) -> Result<Recipe> {
+    let recipe = read(yaml, policy, project, repo, &settings.values)?;
+    recipe.check_settings(settings)?;
+    Ok(recipe)
+}
+fn read(
+    yaml: &str,
+    policy: Option<&str>,
+    project: &str,
+    repo: &str,
+    env: &Map<String>,
+) -> Result<Recipe> {
     let Some(input) = policy else {
-        return Recipe::parse(yaml, None, project, repo);
+        return Recipe::with_catalog(yaml, None, project, repo, None, env);
     };
     let c: Policy = toml::from_str(input)?;
     if !c
@@ -131,7 +148,7 @@ pub fn discover(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> 
         .values()
         .any(|row| row.scope.as_deref() == Some("machine") && row.state.is_none())
     {
-        return Recipe::parse(yaml, policy, project, repo);
+        return Recipe::with_catalog(yaml, policy, project, repo, None, env);
     }
     let state = crate::state()?;
     let contents = crate::project::read_file(&state, Path::new("machine.toml"))
@@ -142,6 +159,7 @@ pub fn discover(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> 
         project,
         repo,
         Some(std::str::from_utf8(&contents)?),
+        env,
     )
 }
 
@@ -441,7 +459,14 @@ mod tests {
     const LEDGER: &str = include_str!("../../../examples/ledger/cradle.toml");
     const YAML: &str = include_str!("../../../examples/ledger/compose.yaml");
     fn ledger() -> Result<Recipe> {
-        Recipe::with_catalog(YAML, Some(LEDGER), "ledger", "repo", Some(EXAMPLE))
+        Recipe::with_catalog(
+            YAML,
+            Some(LEDGER),
+            "ledger",
+            "repo",
+            Some(EXAMPLE),
+            &Map::new(),
+        )
     }
     #[test]
     fn approved_catalog_builds_all_three_placements() -> Result<()> {
@@ -452,6 +477,7 @@ mod tests {
             "letters",
             "second",
             Some(EXAMPLE),
+            &Map::new(),
         )?;
         assert_eq!(l.provider["pdf"], letters.provider["pdf"]);
         // The project shares its own database and cache with its worktrees.
@@ -475,8 +501,15 @@ mod tests {
             LEDGER.replace("pdf/**", "../**"),
         ] {
             assert!(
-                Recipe::with_catalog(YAML, Some(&invalid), "ledger", "repo", Some(EXAMPLE))
-                    .is_err()
+                Recipe::with_catalog(
+                    YAML,
+                    Some(&invalid),
+                    "ledger",
+                    "repo",
+                    Some(EXAMPLE),
+                    &Map::new()
+                )
+                .is_err()
             );
         }
         assert!(validate(&EXAMPLE.replace("@sha256:", ":")).is_err());

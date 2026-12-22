@@ -103,7 +103,13 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
                 .parent()
                 .context("Missing repository")?,
         )?;
-        let mut recipe = catalog::discover(&model, Some(next), &name, &key)?;
+        let mut recipe = catalog::discover(
+            &model,
+            Some(next),
+            &name,
+            &key,
+            &crate::compose::settings::Settings::load(&base)?,
+        )?;
         let live = recipe.capture(&base)?;
         hash(serde_json::to_vec(&(&model, &recipe, live))?)
     };

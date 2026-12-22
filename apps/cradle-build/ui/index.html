@@ -1124,12 +1124,17 @@ function reviewService(v){
  if(v.dependencies.length)text+=line('Starts after '+list(v.dependencies));
  return '<div class="livebox"><strong>'+escapeText(v.service)+'</strong> <small>'+escapeText(place+' · '+v.estimate_mib+' MiB')+'</small>'+text+'</div>';
 }
+function reviewSettings(s){
+ if(!s?.names.length&&!s?.files.length)return '';
+ const from=[s.names.length?'<p>From .env · <span class="mono">'+escapeText(s.names.join(', '))+'</span></p>':'',s.files.length?'<p>Every setting in · <span class="mono">'+escapeText(s.files.join(', '))+'</span></p>':''].join('');
+ return '<h3>Settings</h3><div class="livebox">'+from+'<p>Cradle reads these files from this checkout, or from the main one when this one has none. It gives the values only to the services that ask for them, and never saves or shows them. Those services can use the internet, so use development credentials.</p></div>';
+}
 function reviewProject(p,manager){
  tabs('projects');
  el.innerHTML=heading('Local approval','Review checkout','Approve only projects whose application and test code you trust.','')+
  '<p class="mono tip">Manager · '+escapeText(manager||projectsData?.development||'Host')+'</p>'+
  '<section class="panel pad project"><h2>'+escapeText(p.service)+'</h2><p class="mono">'+escapeText(p.root)+'</p>'+
- '<h3>Services</h3><p>Only the app opens a port on this Mac. Services can use the internet and reach servers running on this Mac.</p>'+p.compose.map(reviewService).join('')+
+ '<h3>Services</h3><p>Only the app opens a port on this Mac. Services can use the internet and reach servers running on this Mac.</p>'+p.compose.map(reviewService).join('')+reviewSettings(p.settings)+
  '<h3>'+(manager||projectsData?.development?'What this worktree can do':'What connected agents can do')+'</h3><p>Start the environment, read lifecycle events, run '+p.checks.map(escapeText).join(' and ')+', and keep the environment awake for 30 minutes after Cradle verifies HTTPS. App code runs with network access. Cradle uses your trusted local certificate authority for this hostname.</p>'+
  '<p class="address">'+escapeText(p.host)+'</p></section><div class="tools review">'+projectButton('list','Cancel')+projectButton('approve','Approve checkout','primary')+'</div>';
  projectActions();
@@ -1464,6 +1469,8 @@ function testSettingsAndLinks(){
  words=shown({...db,sharing:{setup:[],remove:[]},separate:'name'});
  check(words.includes("Cradle doesn't check this")&&!words.includes('the same data'),'data that the project separates by name');
  check(shown({service:'web',scope:'worktree',build:'./web',files:3,dependencies:['db'],mounts:[['./src','/app/<i>']]}).includes('./src → /app/<i>')&&!el.querySelector('.livebox i'),'review copied folders');
+ reviewProject({...app,checks:[],compose:[],settings:{names:['API_KEY','<b>'],files:['config/app.env']}});
+ check(el.textContent.includes('API_KEY, <b>')&&el.textContent.includes('config/app.env')&&el.textContent.includes('never saves or shows them')&&!el.querySelector('.livebox b'),'review the names of settings');
  projects({...m,asOf:new Date()});
 
  el.querySelector('[data-view="environments"]').click();
