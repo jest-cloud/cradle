@@ -1,7 +1,7 @@
-"""Test VM resizing and cold vs cached starts on disposable Compose and Next.js apps.
+"""Test VM resizing and the memory that a build reserves, with disposable projects.
 
-Requires the normal Apple silicon runtime prerequisites, npm, existing local
-HTTPS trust and the validation venv. No host Docker context or environment is used.
+Requires the normal Apple silicon runtime prerequisites, existing local HTTPS
+trust and the validation venv. No host Docker context or environment is used.
 """
 
 import argparse
@@ -17,9 +17,30 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 agents = runpy.run_path(str(BASE / "tools/test-agent-add.py"))
 Lab = agents["Lab"]
-next_app = runpy.run_path(str(BASE / "tools/test-check-recovery.py"))
-wait = next_app["wait_for"]
+wait = runpy.run_path(str(BASE / "tools/test-check-recovery.py"))["wait_for"]
 stop_vm = runpy.run_path(str(BASE / "tools/test-cold-recovery.py"))["stop_vm"]
+
+
+def fixture(path):
+    # Its estimate fills most of the budget, and it needs an image build.
+    path.mkdir()
+    (path / "Dockerfile").write_text(
+        "FROM python:3.13-alpine\n"
+        "RUN mkdir /srv/www && echo '<main>built</main>' > /srv/www/index.html\n"
+        'CMD ["python", "-m", "http.server", "8000", "-d", "/srv/www"]\n'
+    )
+    (path / "compose.yaml").write_text(
+        'services:\n  web:\n    build: .\n    ports: ["8000:8000"]\n'
+    )
+    (path / "cradle.toml").write_text(f"""version = 1
+project = "{path.name}"
+compose = ["compose.yaml"]
+entrypoints = ["web"]
+[services.web]
+estimate_mib = 1400
+""")
+    agents["git"](path, "init", "-q", "-b", "main")
+    agents["git"](path, "add", ".")
 
 
 def guest_memory(lab, expected):
@@ -95,7 +116,7 @@ def exercise(lab):
         assert result.returncode != 0 and reason in result.stderr, result
         assert (lab.state / "limits.json").read_bytes() == before
 
-    def start(path, marker=b"<main>check</main>"):
+    def start(path, marker=b"<main>built</main>"):
         lab.bridge("--start", path)
 
         def ready():
@@ -118,16 +139,15 @@ def exercise(lab):
     refuse(512, 4095, b"engine memory limit")
     refuse(512, 16385, b"engine memory limit")
     first, second = lab.root / "first", lab.root / "second"
-    next_app["fixture"](first)
-    next_app["fixture"](second, first / "package-lock.json")
     for path in (first, second):
+        fixture(path)
         lab.approve(path)
     cold = lab.listed()[str(first)]
     assert cold["additional_mib"] == 1400 + 512, cold["placements"]
     assert not status()["engine_active"], "Planning started the VM"
 
-    # Restart before installing the larger Next.js dependencies. Lighter needs
-    # free space to stage a verified launcher on every cold boot.
+    # Resize with a small project first. Lighter needs free space to stage a
+    # verified launcher on every cold boot.
     probe = lab.root / "probe"
     agents["compose"](probe)
     manifest = probe / "cradle.toml"
@@ -149,23 +169,30 @@ def exercise(lab):
     assert disk.stat().st_ino == original
     print("Resize kept the original disk and app URL.")
 
-    # The VM is now running, but it has no npm image for this app yet.
     assert lab.listed()[str(first)]["additional_mib"] == cold["additional_mib"]
     first_url = start(first)
     lab.bridge("--sleep", probe)
     assert status()["engine_active"]
-    # Leave exactly 54 MiB less than a second cold start would need.
-    budget = 1400 + cold["additional_mib"] - 54
-    assert lab.bridge("--limits", "4", str(budget))["workload_mib"] == budget
+    # The first build is over, so only the running service counts. Leave
+    # exactly 54 MiB less than the second start and its build need.
+    needed = 1400 + cold["additional_mib"]
+    assert lab.bridge("--limits", "4", str(needed - 54))["workload_mib"] == needed - 54
     assert status()["limits"]["engine_mib"] == 8192
-    warm = lab.listed()[str(second)]
-    assert warm["headroom_mib"] == cold["additional_mib"] - 54
-    assert not warm["blocker"] and warm["additional_mib"] == 1400, warm["placements"]
-    plan = lab.client(second).call("plan")
-    assert not plan["blockers"] and plan["additional_mib"] == warm["additional_mib"]
+    short = lab.listed()[str(second)]
+    assert short["headroom_mib"] == cold["additional_mib"] - 54
+    message = "Needs 1912 MiB with 1858 MiB available. Short by 54 MiB."
+    assert short["additional_mib"] == 1912, short["placements"]
+    assert message in short["blocker"], short["blocker"]
+    client = lab.client(second)
+    (blocker,) = client.call("plan")["blockers"]
+    assert blocker["code"] == "CAPACITY" and message in blocker["message"], blocker
+    lab.bridge("--limits", "4", str(needed))
+    plan = client.call("plan")
+    assert not plan["blockers"] and plan["additional_mib"] == 1912
     assert start(second) != first_url
-    assert lab.listed()[str(first)]["url"] == first_url
-    print("Cold 1912 MiB, cached 1400 MiB, 1858 MiB available. Both environments ready.")
+    row = lab.listed()[str(first)]
+    assert row["url"] == first_url and row["headroom_mib"] == needed - 2 * 1400
+    print("A 512 MiB build allowance blocked a start, fitted exactly, then was returned.")
     for path in (second, first):
         lab.bridge("--sleep", path)
     wait(lambda: not status()["engine_active"])
@@ -185,6 +212,9 @@ def run(binary, cache):
     try:
         (lab.state / "cache").mkdir(exist_ok=True)
         sp.run(["/bin/cp", "-c", cache, lab.state / "cache/lighter.tgz"], check=True)
+        builder = cache.with_name("docker-buildx")
+        if builder.is_file():
+            shutil.copy2(builder, lab.state / "cache/docker-buildx")
         exercise(lab)
     finally:
         for client in lab.clients:

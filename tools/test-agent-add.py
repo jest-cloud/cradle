@@ -27,22 +27,31 @@ def git(repo, *args):
     return sp.check_output(["/usr/bin/git", "-C", repo, *identity, *args], text=True)
 
 
-def lockfile(version):
-    package = {
-        "version": version,
-        "resolved": "https://registry.npmjs.org/next/-/next.tgz",
-        "integrity": "sha512-test",
-    }
-    return json.dumps({"packages": {"node_modules/next": package}})
+SITE = """services:
+  web:
+    image: python:3.13-alpine
+    working_dir: /srv
+    command: python -m http.server 8000
+    volumes: ["./src:/srv"]
+    ports: ["8000:8000"]
+"""
+# Every worktree gets its own database in one server.
+SHARED = """    environment: {DATABASE: "${CRADLE_NAME:-dev}"}
+    depends_on: [db]
+  db:
+    image: postgres:17-alpine
+    x-cradle:
+      share: project
+      setup: createdb "$CRADLE_NAME"
+      remove: dropdb "$CRADLE_NAME"
+"""
 
 
-def repository(path, *apps):
-    for name in apps:
-        app = path / name
-        (app / "src/deep").mkdir(parents=True)
-        (app / "src/deep/page.tsx").write_text("export default () => null")
-        (app / "package.json").write_text('{"dependencies":{"next":"1.0.0"}}')
-        (app / "package-lock.json").write_text(lockfile("1.0.0"))
+def repository(path, compose=SITE):
+    (path / "src/deep").mkdir(parents=True)
+    (path / "src/deep/index.html").write_text("Site")
+    if compose:
+        (path / "compose.yaml").write_text(compose)
     git(path, "init", "-q", "-b", "main")
     git(path, "add", ".")
     git(path, "commit", "-qm", "Base")
@@ -112,7 +121,7 @@ def worktree(repo, name, path=None):
 def adding(lab):
     # From an unknown checkout to a plan with nothing but tool calls.
     shop = lab.root / "shop"
-    repository(shop, "apps/site")
+    repository(shop, compose=None)
     c = lab.client(shop)
     error = c.call("inspect", denied="UNREGISTERED")
     assert (
@@ -120,28 +129,31 @@ def adding(lab):
     ), error
     assert not lab.listed()
     error = c.call("add", denied="INVALID_POLICY")
-    assert "app" in error["next_action"] and not lab.listed(), error
-    first = c.call("add", app="apps/site")
+    assert "compose.yaml at the Git root" in error["next_action"], error
+    assert not lab.listed()
+    (shop / "compose.yaml").write_text(SITE)
+    git(shop, "add", ".")
+    git(shop, "commit", "-qm", "Describe how the site runs")
+    first = c.call("add")
     assert first["added"] and first["worktree"] == str(shop)
-    assert first["app"] == "apps/site" and first["checks"]
+    assert first["checks"] == ["shop.smoke"]
     assert c.call("inspect")["environment_id"] == first["environment_id"]
     plan = c.call("plan")
     assert plan["plan_id"] and plan["placements"], plan
     assert "Claude added" in lab.listed()[str(shop)]["latest_event"]
     print("An unknown checkout reaches a plan using only tool calls")
 
-    # Other worktrees need no app. Any folder in the checkout works.
+    # Any folder in another worktree works.
     returns = worktree(shop, "returns")
-    deep = lab.client(returns / "apps/site/src/deep", "codex")
+    deep = lab.client(returns / "src/deep", "codex")
     deep.call("inspect", denied="UNREGISTERED")
     added = deep.call("add")
     assert added["added"] and added["worktree"] == str(returns), added
-    assert added["app"] == "apps/site"
     assert "Codex added" in lab.listed()[str(returns)]["latest_event"]
     assert lab.client(returns).call("plan")["plan_id"]
     direct = worktree(shop, "direct")
-    assert lab.client(direct / "apps/site").call("add")["worktree"] == str(direct)
-    print("Another worktree reuses the repository's app")
+    assert lab.client(direct / "src").call("add")["worktree"] == str(direct)
+    print("A folder inside another worktree adds that worktree")
 
     # Repeating a call changes nothing, including from two agents at once.
     events = lab.listed()[str(shop)]["events"]
@@ -155,12 +167,12 @@ def adding(lab):
     assert len({r["environment_id"] for r in replies}) == 1
     print("Repeated and simultaneous calls add one checkout")
 
-    # A new branch or dependency stops the plan until the agent updates it.
+    # A new branch or Compose file stops the plan until the agent updates it.
     r = lab.client(returns)
-    lock = returns / "apps/site/package-lock.json"
+    file = returns / "compose.yaml"
     for change in [
         lambda: git(returns, "checkout", "-q", "-b", "renamed"),
-        lambda: lock.write_text(lockfile("2.0.0")),
+        lambda: file.write_text(SITE.replace("3.13", "3.14")),
     ]:
         change()
         assert r.call("inspect")["policy"] == "changed"
@@ -175,7 +187,7 @@ def adding(lab):
         assert r.call("plan")["plan_id"]
     row = lab.listed()[str(returns)]
     assert row["branch"] == "renamed" and "updated" in row["latest_event"], row
-    print("Branch and dependency changes update an idle checkout only")
+    print("Branch and Compose changes update an idle checkout only")
 
     # Retiring forgets a checkout. Adding it again is a new decision.
     lab.bridge("--retire", replies[0]["environment_id"], "--confirmed-in-desktop")
@@ -188,19 +200,25 @@ def adding(lab):
 
 
 def refusals(lab):
-    # An unclear app, another repository and a folder outside Git.
+    # An unclear service to open, another repository and a folder outside Git.
     many = lab.root / "many"
-    repository(many, "apps/one", "apps/two")
-    for app in ["one", "two"]:
-        path = worktree(many, app)
-        assert lab.client(path).call("add", app=f"apps/{app}")["app"] == f"apps/{app}"
-    before = lab.listed()
+    service = SITE.split("\n", 1)[1]
+    repository(many, SITE + service.replace("web:", "admin:"))
     error = lab.client(many).call("add", denied="INVALID_POLICY")
-    assert "apps/one, apps/two" in error["message"], error
+    assert "admin, web" in error["message"] and "open" in error["message"], error
+    assert not lab.listed()
+    for name in ["admin", "web"]:
+        path = worktree(many, name)
+        file = path / "compose.yaml"
+        choice = f"  {name}:\n    x-cradle: {{open: true}}\n"
+        file.write_text(file.read_text().replace(f"  {name}:\n", choice))
+        assert lab.client(path).call("add")["added"]
+        assert lab.listed()[str(path)]["service"] == f"many.{name}"
+    before = lab.listed()
     shop = lab.root / "shop"
-    repository(shop, "apps/site")
-    (many / "apps/escape").symlink_to(shop / "apps/site")
-    lab.client(many).call("add", app="apps/escape", denied="AMBIGUOUS_ROOT")
+    repository(shop)
+    (many / "escape").symlink_to(shop / "src")
+    lab.client(many).call("add", worktree=f"{many}/escape", denied="AMBIGUOUS_ROOT")
     lab.client(lab.root).call("add", denied="AMBIGUOUS_ROOT")
     lab.client(many).call(
         "add", worktree=str(lab.root / "missing"), denied="AMBIGUOUS_ROOT"
@@ -229,7 +247,7 @@ def refusals(lab):
     lab.client(same).call("add", denied="APPROVAL_REQUIRED")
     (letters / "cradle.toml").unlink()
     private = lab.client(letters).call("add")
-    assert private["added"] and private["app"] == "."
+    assert private["added"]
     print("Machine-wide sharing needs one review per setup")
 
     # A linked service is never dropped or approved by an agent.
@@ -251,55 +269,41 @@ def refusals(lab):
     print("Linked services stay a desktop decision")
 
 
-def workspace(lab):
-    shop = lab.root / "shop"
-    app = shop / "apps/web"
-    shutil.copytree(
-        base / "fixtures/npm-workspace",
-        shop,
-        ignore=shutil.ignore_patterns("node_modules", ".env*", ".next", ".git"),
-    )
-    git(shop, "init", "-q", "-b", "main")
-    git(shop, "add", ".")
-    git(shop, "commit", "-qm", "Base")
+def shared_data(lab):
+    # The desktop approves one description of shared data for a repository.
+    # Neither another repository nor an edit silently broadens that decision.
+    shop, other = lab.root / "shop", lab.root / "other"
+    for path in [shop, other]:
+        repository(path, SITE + SHARED)
     client = lab.client(shop, "codex")
-    client.call("inspect", denied="UNREGISTERED")
-    added = client.call("add", app="apps/web")
-    assert added["added"] and added["worktree"] == str(shop)
-    before = client.call("inspect")
-    assert before["services"][0]["source_paths"] == ["apps/web", "packages/contracts"]
-    assert "are off" in str(before["warnings"])
-    assert not client.call("plan")["blockers"]
-
-    # The desktop enables settings for this approval alone. Neither a second
-    # registration nor a new worktree should silently broaden that decision.
-    env = app / ".env.cradle"
-    env.touch(mode=0o600)
-    env.write_text(
-        "NEXT_PUBLIC_SUPABASE_URL=https://db.example.test\n"
-        "SUPABASE_SERVICE_ROLE_KEY=sb_secret_testonly\n"
-    )
-    lab.bridge("--settings-on", shop)
-    other = lab.client(worktree(shop, "feature"))
-    assert other.call("add")["app"] == "apps/web"
-    assert "are off" in str(other.call("inspect")["warnings"])
-    assert lab.listed()[str(shop)]["settings_on"]
+    error = client.call("add", denied="APPROVAL_REQUIRED")
+    assert "shares a service" in error["message"], error
+    assert not lab.listed()
+    row = next(s for s in lab.approve(shop)["compose"] if s["service"] == "db")
+    assert row["scope"] == "project" and row["separate"] == "setup", row
+    assert row["sharing"]["setup"][-1] == 'createdb "$CRADLE_NAME"', row
     assert not client.call("add")["added"]
-    assert lab.listed()[str(shop)]["settings_on"]
-    manifest = shop / "packages/contracts/package.json"
-    manifest.write_text(manifest.read_text() + "\n")
-    client.call("plan", denied="APPROVAL_REQUIRED")
-    assert not client.call("add")["added"]
-    assert not lab.listed()[str(shop)]["settings_on"]
-    assert "are off" in str(client.call("inspect")["warnings"])
-    print("Agent-selected workspace scope and per-checkout settings passed")
+    feature = worktree(shop, "feature")
+    f = lab.client(feature)
+    assert f.call("add")["added"]
+    scopes = {s["service"]: s["scope"] for s in f.call("inspect")["services"]}
+    assert scopes == {"shop.web": "worktree", "shop.db": "project"}, scopes
+    assert not f.call("plan")["blockers"]
+    lab.client(other).call("add", denied="APPROVAL_REQUIRED")
+    file = feature / "compose.yaml"
+    file.write_text(file.read_text().replace("createdb", "createdb --echo"))
+    f.call("plan", denied="APPROVAL_REQUIRED")
+    f.call("add", denied="APPROVAL_REQUIRED")
+    assert f.call("inspect")["policy"] == "changed"
+    assert client.call("plan")["plan_id"]
+    print("Shared data needs one desktop review per repository and setup")
 
 
 def desktop_setting(lab):
     shop = lab.root / "shop"
-    repository(shop, "apps/site")
+    repository(shop)
     c = lab.client(shop)
-    assert c.call("add", app="apps/site")["added"]
+    assert c.call("add")["added"]
 
     # Without trusted HTTPS the agent names the setup step.
     untrusted = worktree(shop, "untrusted")
@@ -344,7 +348,7 @@ def desktop_setting(lab):
     assert str(last) not in lab.listed()
     assert c.call("plan")["plan_id"]
     assert "Claude added" in str(lab.listed()[str(shop)]["events"])
-    assert lab.approve(last / "apps/site")["id"] == z.call("inspect")["environment_id"]
+    assert lab.approve(last / "src")["id"] == z.call("inspect")["environment_id"]
     git(last, "checkout", "-q", "-b", "moved")
     error = z.call("plan", denied="APPROVAL_REQUIRED")
     assert "stack_add" not in error["next_action"], error
@@ -373,7 +377,7 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [
             pool.submit(run, scenario, binary)
-            for scenario in [adding, refusals, desktop_setting, workspace]
+            for scenario in [adding, refusals, shared_data, desktop_setting]
         ]
     for job in jobs:
         job.result()

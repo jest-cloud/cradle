@@ -261,6 +261,10 @@ def run(
             "command": ["node", "-e", "setInterval(()=>{},10000)"],
         }
         services["web"]["depends_on"].append(name)
+    # Files outlive sleep, so every boot has to begin unready.
+    services["stage1"]["command"][2] = (
+        "require('fs').rmSync('/tmp/ready',{force:true});setInterval(()=>{},10000)"
+    )
     services["stage1"]["healthcheck"] = {
         "test": ["CMD", "node", "-e", "require('fs').accessSync('/tmp/ready')"],
         "interval": "1s",
@@ -319,6 +323,23 @@ def run(
 
     def inventory():
         return set(docker("ps", "-aq", "--no-trunc").splitlines())
+
+    def asleep():
+        # A sleeping environment keeps its stopped private containers.
+        return set(
+            docker(
+                "ps",
+                "-aq",
+                "--no-trunc",
+                "--filter",
+                "status=exited",
+                "--filter",
+                "label=cradle.kept",
+            ).splitlines()
+        )
+
+    def awake():
+        return inventory() - asleep()
 
     def endpoints(network):
         return set(json.loads(docker("network", "inspect", network))[0]["Containers"])
@@ -394,7 +415,7 @@ def run(
                 for field in ("url", "holders", "leases", "pinned", "review_until"):
                     assert row[field] == before[live][field], field
                 if not joined:
-                    assert inventory() == original
+                    assert awake() == original
                     assert (
                         not current[joining]["held"] and not current[joining]["leases"]
                     )
@@ -436,7 +457,7 @@ def run(
                 body.startswith("letters/")
                 and body.split("/")[1] != response[0].split("/")[1]
             )
-            assert len(inventory()) == 4
+            assert len(awake()) == 4
             check_live(joined=True)
             print(
                 "Same plan admitted after restoring headroom. Both HTTPS environments ready."
@@ -507,8 +528,8 @@ def run(
             bridge("--end-review", live)
             started = time.monotonic()
             bridge("--sleep", live)
-            retained = inventory() & original
-            assert len(retained) == 1 and len(inventory()) == 3
+            retained = awake() & original
+            assert len(retained) == 1 and len(awake()) == 3
             print(
                 "Waiting five real minutes for the shared provider while private peer stays live"
             )
@@ -516,7 +537,7 @@ def run(
                 assert compose["probe"](peer) == expected
                 elapsed = time.monotonic() - started
                 if not retained & inventory():
-                    assert elapsed >= 299 and len(inventory()) == 2, elapsed
+                    assert elapsed >= 299 and len(awake()) == 2, elapsed
                     print(
                         f"Shared provider released after {elapsed:.1f}s. Private peer intact."
                     )
@@ -607,7 +628,9 @@ def run(
             )
             reject(retry)
             bridge("--sleep", joining)
-            assert inventory() == original and compose["probe"](url) == response
+            assert awake() == original and compose["probe"](url) == response
+            kept = asleep()
+            assert len(kept) == 4
             print(
                 "Stale, joined and completed starts refused cancellation. Fresh start succeeded."
             )
@@ -640,7 +663,9 @@ def run(
             assert socket.is_socket(), "Interrupted VM was lost before verification"
             launch()
             after = rows()
-            assert inventory() == original and compose["probe"](url) == response
+            # The rollback puts back the containers that had slept.
+            assert awake() == original and asleep() == kept
+            assert compose["probe"](url) == response
             for field in ("url", "holders", "pinned", "review_until"):
                 assert after[live][field] == before[live][field]
             assert "Rolled back" in after[joining]["latest_event"]
@@ -744,7 +769,8 @@ def run(
         )
         assert rows()[joining]["leases"] == 0 and not rows()[joining]["held"]
         bridge("--sleep", joining)
-        assert inventory() == original and compose["probe"](url) == response
+        assert awake() == original and compose["probe"](url) == response
+        assert len(asleep()) == 4
         print(
             "Final lease released during creation. Committed job finished and only its private services slept."
         )
@@ -753,7 +779,7 @@ def run(
         bridge("--end-review", live)
         bridge("--sleep", live)
         # The final shared provider has no checkout aliases during grace.
-        retained = inventory()
+        retained = awake()
         assert len(retained) == 1 and retained < original
         provider = next(iter(retained))
         assert not json.loads(
@@ -769,7 +795,7 @@ def run(
         assert compose["probe"](url) == response and provider in inventory()
         a.call("release", lease_id=resumed["lease_id"], request_id=fresh())
         bridge("--sleep", live)
-        assert inventory() == retained
+        assert awake() == retained
         print("Sole retained provider, crash recovery and reuse at the same URL passed")
 
         # Explicit shutdown drains idle grace providers. Start a new manager
@@ -783,7 +809,7 @@ def run(
         cold = b.call("start", plan_id=b.call("plan")["plan_id"], request_id=fresh())
         wait_for_service(network + "-stage1")
         crash()
-        assert len(inventory()) >= 2
+        assert len(awake()) >= 2
         launch()
         status = b.call("status", job_id=cold["job_id"])
         assert status["state"] == "sleeping" and status["job"]["state"] == "failed"

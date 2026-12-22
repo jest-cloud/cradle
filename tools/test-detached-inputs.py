@@ -10,31 +10,6 @@ helpers = runpy.run_path(str(Path(__file__).with_name("test-agent-add.py")))
 git = helpers["git"]
 
 
-def repository(root, kind):
-    manifest = {"dependencies": {"next": "1.0.0"}}
-    if kind == "tanstack":
-        manifest = {
-            "dependencies": {"@tanstack/react-start": "1.0.0"},
-            "devDependencies": {"vite": "8.0.0"},
-        }
-        (root / "vite.config.mts").write_text("export default {}")
-    packages = {}
-    for dependencies in manifest.values():
-        for name, version in dependencies.items():
-            packages["node_modules/" + name] = {
-                "version": version,
-                "resolved": f"https://registry.npmjs.org/{name}/-/{version}.tgz",
-                "integrity": "sha512-test",
-            }
-    (root / "src").mkdir()
-    (root / "src/page.tsx").write_text("export default () => null")
-    (root / "package.json").write_text(json.dumps(manifest))
-    (root / "package-lock.json").write_text(json.dumps({"packages": packages}))
-    git(root, "init", "-q", "-b", "main")
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "Test app")
-
-
 def verify_compose(lab):
     catalog = runpy.run_path(str(Path(__file__).with_name("test-catalog.py")))
     main = catalog["fixture"](lab.root)[0]
@@ -74,17 +49,10 @@ def verify_compose(lab):
     )
 
 
-def exercise(lab):
-    verify_compose(lab)
-    for kind in ("next", "tanstack"):
-        verify_app(lab, kind)
-
-
-def verify_app(lab, kind):
-    main = lab.root / kind
-    main.mkdir()
-    repository(main, kind)
-    detached = lab.root / (kind + "-detached")
+def verify_mounted(lab):
+    main = lab.root / "site"
+    helpers["repository"](main)
+    detached = lab.root / "site-detached"
     git(main, "worktree", "add", "-q", "--detach", detached)
     c = lab.client(detached, "codex")
     assert c.call("add")["worktree"] == str(detached)
@@ -104,32 +72,36 @@ def verify_app(lab, kind):
         view = status()
         assert sorted(view["changed_inputs"]) == sorted(changes), view
         assert not view.get("held") and not view.get("job")
-        logs = c.call("logs", service=kind + "-detached.web")
-        assert "page.tsx" not in json.dumps(logs)
+        logs = c.call("logs", service="site.web")
+        assert "index.html" not in json.dumps(logs)
 
     plan = c.call("plan")
-    tracked = detached / "src/page.tsx"
-    fresh = detached / "src/new.tsx"
-    tracked.write_text("export default () => 'dirty'")
-    fresh.write_text("export default () => 'new'")
-    verify(plan, "STALE_PLAN", "Changed · src/page.tsx", "Added · src/new.tsx")
+    tracked = detached / "src/deep/index.html"
+    fresh = detached / "src/new.html"
+    tracked.write_text("Dirty")
+    fresh.write_text("New")
+    verify(plan, "STALE_PLAN", "Changed · src/deep/index.html", "Added · src/new.html")
     plan = c.call("plan")
     assert not status()["changed_inputs"]
     fresh.unlink()
-    verify(plan, "STALE_PLAN", "Removed · src/new.tsx")
+    verify(plan, "STALE_PLAN", "Removed · src/new.html")
     plan = c.call("plan")
-    lock = detached / "package-lock.json"
-    lock.write_text(lock.read_text() + "\n")
-    verify(plan, "APPROVAL_REQUIRED", "Changed · package-lock.json")
+    compose = detached / "compose.yaml"
+    compose.write_text(compose.read_text() + "\n")
+    verify(plan, "APPROVAL_REQUIRED", "Changed · compose.yaml")
     assert c.call("inspect")["policy"] == "changed"
     c.call("add")
     assert c.call("plan")["plan_id"]
     assert not status()["changed_inputs"]
     assert git(main, "status", "--porcelain") == ""
     print(
-        kind,
-        "detached checkout, dirty, added, removed, stale and reapproved input checks passed",
+        "Detached checkout with a mounted folder passed dirty, added, removed, stale and reapproved input checks"
     )
+
+
+def exercise(lab):
+    verify_compose(lab)
+    verify_mounted(lab)
 
 
 if __name__ == "__main__":

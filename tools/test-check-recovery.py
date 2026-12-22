@@ -1,5 +1,6 @@
-"""Crash a disposable manager during npm test. Requires tools/requirements.txt,
-npm, the normal Lighter prerequisites and already trusted local HTTPS.
+"""Crash a disposable manager during a reviewed check. Requires
+tools/requirements.txt, the normal Lighter prerequisites and already trusted
+local HTTPS.
 Run from this checkout after building devstack-mcp. No client configuration,
 project approvals, Docker contexts or trust settings from the host are changed.
 """
@@ -20,56 +21,51 @@ Client, fresh = client_lib["Client"], client_lib["fresh"]
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def fixture(path, lock=None):
-    sp.run(["/usr/bin/git", "init", "-q", "-b", "main", path], check=True)
-    (path / "pages").mkdir()
-    (path / "pages/index.js").write_text(
-        "export default function Page(){return <main>check</main>}"
-    )
-    (path / "tests").mkdir()
-    (path / "tests/run.js").write_text("""
-const fs = require("node:fs");
-process.on("SIGTERM", () => {}); // timeout must handle a reluctant descendant
-fs.appendFileSync("/tmp/starts", process.pid + "\\n");
-const timer = setInterval(() => {
-    if (fs.existsSync("/tmp/release")) {
-        clearInterval(timer);
-        fs.appendFileSync("/tmp/exits", process.pid + "\\n");
-    }
-}, 100);
+COMPOSE = """services:
+  web:
+    image: python:3.13-alpine
+    working_dir: /srv
+    volumes: [".:/srv"]
+    command: python -m http.server 8000
+    ports: ["8000:8000"]
+"""
+CHECK = """#!/usr/local/bin/python
+import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)  # timeout must handle a reluctant process
+pid = os.getpid()
+print(pid, file=open("/tmp/starts", "a"))
+while not os.path.exists("/tmp/release"):
+    time.sleep(0.1)
+print(pid, file=open("/tmp/exits", "a"))
+"""
+
+
+def fixture(path):
+    """One service with a mounted page and two reviewed checks."""
+    (path / "checks").mkdir(parents=True)
+    (path / "index.html").write_text("<main>check</main>")
+    (path / "compose.yaml").write_text(COMPOSE)
+    for name, text in {
+        "smoke": "#!/bin/sh\nexec wget -qO /dev/null http://127.0.0.1:8000\n",
+        "test": CHECK,
+    }.items():
+        (path / "checks" / name).write_text(text)
+        (path / "checks" / name).chmod(0o755)
+    (path / "cradle.toml").write_text(f"""version = 1
+project = "{path.name}"
+compose = ["compose.yaml"]
+entrypoints = ["web"]
+[checks.smoke]
+service = "web"
+argv = ["./checks/smoke"]
+timeout_seconds = 30
+[checks.test]
+service = "web"
+argv = ["./checks/test"]
+timeout_seconds = 110
 """)
-    (path / "package.json").write_text(
-        json.dumps(
-            {
-                "name": "check-fixture",
-                "private": True,
-                "scripts": {"test": "node tests/run.js"},
-                "dependencies": {
-                    "next": "15.5.9",
-                    "react": "19.2.3",
-                    "react-dom": "19.2.3",
-                },
-            }
-        )
-    )
-    if lock:
-        shutil.copyfile(lock, path / "package-lock.json")
-    else:
-        sp.run(
-            [
-                "npm",
-                "install",
-                "--package-lock-only",
-                "--ignore-scripts",
-                "--no-fund",
-                "--no-audit",
-                "--registry=https://registry.npmjs.org",
-                "--cache",
-                path.parent / "npm",
-            ],
-            cwd=path,
-            check=True,
-        )
+    sp.run(["/usr/bin/git", "init", "-q", "-b", "main", path], check=True)
+    sp.run(["/usr/bin/git", "-C", path, "add", "-A"], check=True)
 
 
 def wait_for(predicate, seconds=30):
@@ -88,7 +84,7 @@ def run(binary, cache, timeout):
         for path in ("/opt/homebrew/bin/docker", "/usr/local/bin/docker")
         if Path(path).is_file()
     )
-    root = Path(tempfile.mkdtemp(prefix="check-", dir=ROOT / "target"))
+    root = Path(tempfile.mkdtemp(prefix="cr-check-", dir="/private/tmp"))
     print("Disposable checkout and manager directory", root, flush=True)
     exe = root / "devstack-mcp"
     shutil.copyfile(binary, exe)
@@ -104,7 +100,7 @@ def run(binary, cache, timeout):
         (state / (client + ".grant")).write_text("grant_" + secrets.token_hex(24))
     a, b = root / "first", root / "second"
     fixture(a)
-    fixture(b, a / "package-lock.json")
+    fixture(b)
     daemon = None
     clients, leases = {}, {}
     cid = None
@@ -180,7 +176,7 @@ def run(binary, cache, timeout):
             "-q",
             "--no-trunc",
             "--filter",
-            "label=cradle.environment=" + before[a]["id"],
+            f"name=^{before[a]['id']}-web$",
         )
         assert len(inventory) == 2 and len(cid) == 64 and cid in inventory
         args = {"lease_id": leases[a], "request_id": fresh(), "check": "first.test"}
@@ -242,7 +238,8 @@ def run(binary, cache, timeout):
         assert datetime.fromisoformat(row["idle_at"]).timestamp() >= released + 900
         bridge("--check", a, "first.test")
         wait_for(finished)
-        assert "npm test passed" in rows()[a]["latest_event"]
+        event = rows()[a]["latest_event"]
+        assert "first.test (exit 0). Approved Compose check" in event, event
         assert len(starts().splitlines()) == 2
         assert first.call("status", job_id=check["job_id"]) == status
         # On the pinned checkout, let a desktop worker finish entirely while
@@ -266,7 +263,8 @@ def run(binary, cache, timeout):
         assert recovered["held"] and recovered["job"] is None
         for field in ("url", "holders", "pinned", "review_until"):
             assert recovered[field] == before[b][field], field
-        code = 124 if timeout else 0
+        # The guest's timeout sends SIGKILL.
+        code = 137 if timeout else 0
         assert any(
             "interrupt" in event and f"exit {code}" in event
             for event in recovered["events"]
