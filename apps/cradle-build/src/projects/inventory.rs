@@ -6,7 +6,11 @@ use cradle_engine::usage::{
 };
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::timeout;
 
 fn rows(
@@ -123,7 +127,9 @@ async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
 pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
     let mut data = Map::new();
     let mut projects = vec![];
-    let list = timeout(Duration::from_secs(7), super::call_at(bridge, &["--list"])).await;
+    // The manager verifies every ready checkout and its HTTPS endpoint.
+    // A cold scan of a monorepo can take longer than seven seconds.
+    let list = timeout(Duration::from_secs(20), super::call_at(bridge, &["--list"])).await;
     if let Ok(Ok(mut reply)) = list
         && let Some(rows) = reply["data"]["projects"].as_array_mut()
         && rows
@@ -156,22 +162,12 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
     } else {
         data.insert("unavailable".into(), json!(true));
     }
-    // Only native code resolves the bridge. The engine lives alongside it.
-    let engine = bridge
-        .parent()
-        .expect("absolute bridge path")
-        .join("state/engine");
-    let mut resources = if !engine.join("docker.sock").exists()
-        && projects
-            .iter()
-            .all(|p| matches!(p["state"].as_str(), Some("stopped" | "sleeping")))
-    {
-        json!({"services":[],"host_bytes":null})
-    } else {
-        measure(&engine, &projects)
-            .await
-            .unwrap_or_else(|_| json!({"services":[], "unavailable":true}))
-    };
+    // Resolve the same private engine as the selected manager. Installed
+    // helpers keep their data outside the app bundle.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut resources = inventory(bridge, home.as_deref(), &projects)
+        .await
+        .unwrap_or_else(|_| json!({"services":[], "unavailable":true}));
     let unavailable = resources["unavailable"] == true;
     if let Some(rows) = resources.get_mut("services").and_then(Value::as_array_mut) {
         let total = |key: &str| {
@@ -192,6 +188,18 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
     data.insert("projects".into(), Value::Array(projects));
     data.insert("resources".into(), resources);
     data
+}
+
+async fn inventory(bridge: &Path, home: Option<&Path>, projects: &[Value]) -> Result<Value> {
+    let engine = cradle_engine::state::state_dir(bridge, home)?.join("engine");
+    if !engine.join("docker.sock").exists()
+        && projects
+            .iter()
+            .all(|p| matches!(p["state"].as_str(), Some("stopped" | "sleeping")))
+    {
+        return Ok(json!({"services":[],"host_bytes":null}));
+    }
+    measure(&engine, projects).await
 }
 
 #[cfg(test)]
@@ -291,15 +299,52 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires an installed, running Cradle with a ready Compose checkout"]
+    async fn installed_dashboard_lists_the_active_environment_and_its_containers() {
+        let data = dashboard(Path::new(
+            "/Applications/Cradle.app/Contents/Helpers/devstack-mcp",
+        ))
+        .await;
+        assert!(!data.contains_key("unavailable"));
+        let project = data["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["state"] == "ready" && p["url"].is_string())
+            .expect("Open a running environment first");
+        let resources = &data["resources"];
+        assert_ne!(resources["unavailable"], true);
+        let running = resources["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| {
+                s["state"] == "running"
+                    && (s["owner"] == project["id"]
+                        || s["consumers"]
+                            .as_array()
+                            .is_some_and(|owners| owners.contains(&project["id"])))
+            })
+            .count();
+        println!("Running services attributed to the ready checkout: {running}");
+        assert!(running > 0);
+    }
+
+    #[tokio::test]
     async fn private_socket_recovers_zero_disk_and_rejects_unverified_metrics() {
         use std::{fs, os::unix::fs::PermissionsExt};
         use tokio::{
             io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
             net::UnixListener,
         };
-        let engine = tempfile::tempdir().unwrap();
-        fs::set_permissions(engine.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        let listener = UnixListener::bind(engine.path().join("docker.sock")).unwrap();
+        // Keep the simulated home short enough for a macOS Unix socket.
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let engine = home
+            .path()
+            .join("Library/Application Support/Cradle/engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = UnixListener::bind(engine.join("docker.sock")).unwrap();
         let server = tokio::spawn(async move {
             let web = "a".repeat(64);
             let other = "b".repeat(64);
@@ -343,7 +388,7 @@ mod tests {
                 conn.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        let data = measure(engine.path(), &[json!({"id":"app","state":"ready","instances":[{"key":"web","name":"Web","scope":"worktree"}]})])
+        let data = inventory(Path::new("/Applications/Cradle.app/Contents/Helpers/devstack-mcp"), Some(home.path()), &[json!({"id":"app","state":"ready","instances":[{"key":"web","name":"Web","scope":"worktree"}]})])
             .await
             .unwrap();
         timeout(Duration::from_secs(1), server)
