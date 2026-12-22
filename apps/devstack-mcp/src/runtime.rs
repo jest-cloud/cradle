@@ -300,23 +300,18 @@ async fn identities(
     p: &Project,
     private: &[String],
 ) -> Result<BTreeMap<String, String>> {
-    let names: Vec<_> = p
-        .compose
-        .plan(p, private)
-        .into_iter()
-        .map(|v| v.key)
-        .collect();
+    let rows = p.compose.plan(p, private);
     let mut args = vec!["container", "inspect", "-f", "{{.Id}} {{.State.Running}}"];
-    args.extend(names.iter().map(String::as_str));
+    args.extend(rows.iter().map(|row| row.key.as_str()));
     let results = vm.engine(&args).await?;
-    ensure!(results.lines().count() == names.len());
-    names
-        .into_iter()
+    ensure!(results.lines().count() == rows.len());
+    rows.into_iter()
         .zip(results.lines())
-        .map(|(k, line)| {
-            let id = line.strip_suffix(" true").with_context(|| {
-                let name = k.split_once('-').map_or(k.as_str(), |(_, name)| name);
-                format!("Could not start {name}. It ended by itself")
+        .map(|(row, line)| {
+            let k = row.key;
+            let id = line.strip_suffix(" true").ok_or_else(|| {
+                anyhow::anyhow!("It ended by itself")
+                    .context(diagnostics::ServiceFailure(row.service))
             })?;
             ensure!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
             Ok((k, id.to_owned()))

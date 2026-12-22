@@ -366,8 +366,8 @@ impl Recipe {
                         && h.test[0] == "CMD"
                         && !h.test[1].is_empty()
                         && h.test.iter().all(|v| !v.contains('\0'))
-                        && (1..=30).contains(&h.retries.unwrap_or(10)),
-                    "Use a CMD healthcheck with 1 to 30 attempts for {name}"
+                        && (1..=900).contains(&h.retries.unwrap_or(10)),
+                    "Use a CMD healthcheck with 1 to 900 attempts for {name}"
                 );
                 Health::seconds(&h.interval, 1)?;
                 Health::seconds(&h.timeout, 3)?;
