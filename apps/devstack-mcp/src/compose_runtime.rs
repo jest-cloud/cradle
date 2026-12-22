@@ -360,7 +360,7 @@ async fn create(
         );
         mounts.push(format!("type=volume,source={volume},target={target}"));
     }
-    let limit = format!("{}m", row.cost);
+    let limit = format!("{}m", recipe.memory_limit(&row.service));
     let label = format!("cradle.placement={}", row.key);
     let mut args = vec![
         "--label",

@@ -216,7 +216,7 @@ impl Route {
             .env_clear()
             .args([
                 "-q",
-                "-fsS",
+                "-sS",
                 "--noproxy",
                 "*",
                 "--max-time",
@@ -235,9 +235,17 @@ impl Route {
             .kill_on_drop(true)
             .output()
             .await?;
+        // Any answer from a Compose app will do. Its home page may redirect to
+        // a login or not exist. Cradle itself answers 502 or 503 without one.
+        let code: u16 = String::from_utf8_lossy(&res.stdout).parse().unwrap_or(0);
+        let answered = if self.p.compose.is_some() {
+            (200..500).contains(&code)
+        } else {
+            code == 200
+        };
         ensure!(
-            res.status.success() && res.stdout == b"200",
-            "The exact HTTPS URL did not return 200 with platform trust"
+            res.status.success() && answered,
+            "The exact HTTPS URL did not answer with platform trust"
         );
         Ok(())
     }

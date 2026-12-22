@@ -12,15 +12,13 @@ pub const NAME: &str = "\u{1}";
 
 /// These change nothing about a local environment that Cradle starts, stops
 /// and connects by itself.
-const IGNORED: [&str; 16] = [
+const IGNORED: [&str; 14] = [
     "attach",
     "container_name",
-    "deploy",
     "hostname",
     "init",
     "labels",
     "logging",
-    "mem_limit",
     "mem_reservation",
     "networks",
     "pull_policy",
@@ -311,6 +309,32 @@ fn seconds(value: &Value) -> Result<u64> {
     Ok((total.ceil() as u64).clamp(1, 15))
 }
 
+/// Compose sizes such as 512m or 1.5gb, in MiB.
+fn memory(value: &Value) -> Result<u64> {
+    let text = scalar(value)
+        .context("Review the memory limit")?
+        .to_ascii_lowercase();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let amount: f64 = text[..split]
+        .parse()
+        .with_context(|| format!("Review the memory limit {text}"))?;
+    let mib = amount
+        * match text[split..].trim_end_matches('b').trim_end_matches('i') {
+            "" => 1.0 / 1_048_576.0,
+            "k" => 1.0 / 1024.0,
+            "m" => 1.0,
+            "g" => 1024.0,
+            _ => bail!("Review the memory limit {text}"),
+        };
+    ensure!(
+        (16.0..=16384.0).contains(&mib),
+        "Choose a memory limit from 16 MiB to 16 GiB, not {text}"
+    );
+    Ok(mib.ceil() as u64)
+}
+
 fn health(value: &Value) -> Result<Option<Value>> {
     let map = value.as_mapping().context("Review the health check")?;
     for key in map.keys() {
@@ -506,6 +530,21 @@ fn service(name: &str, value: Value, volumes: &mut Vec<String>) -> Result<(Value
                 None => continue,
             },
             "profiles" => continue,
+            // Only the memory limit applies to one copy on one Mac.
+            "mem_limit" | "deploy" => {
+                let limit = if key == "deploy" {
+                    value
+                        .get("resources")
+                        .and_then(|v| v.get("limits"))
+                        .and_then(|v| v.get("memory"))
+                } else {
+                    Some(value)
+                };
+                if let Some(limit) = limit {
+                    out.insert("memory_mib".into(), memory(limit)?.into());
+                }
+                continue;
+            }
             "expose" | "ports" => {
                 for item in value.as_sequence().context("Use a list of ports")? {
                     let port = port(item)?;
@@ -711,6 +750,27 @@ mod tests {
             assert!(interpolate(input).is_err(), "{input}");
         }
         assert!(refusal("command: echo $HOME").contains("HOME has no value"));
+    }
+
+    #[test]
+    fn memory_limits_come_from_either_field() {
+        for (fields, mib) in [
+            ("mem_limit: 512m", 512),
+            ("mem_limit: 1073741824", 1024),
+            (
+                "deploy: {replicas: 2, resources: {limits: {memory: 1.5GB}}}",
+                1536,
+            ),
+        ] {
+            assert_eq!(one(fields).unwrap()["memory_mib"], mib, "{fields}");
+        }
+        assert!(
+            one("deploy: {replicas: 2}")
+                .unwrap()
+                .get("memory_mib")
+                .is_none()
+        );
+        assert!(one("mem_limit: lots").is_err() && one("mem_limit: 1m").is_err());
     }
 
     #[test]

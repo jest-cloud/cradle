@@ -165,7 +165,7 @@ APP = (
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp").resolve())
-    parser.add_argument("--only", choices=[*STACKS, "shared"])
+    parser.add_argument("--only", choices=[*STACKS, "shared", "starting"])
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
     print("Private test directory", root, flush=True)
@@ -260,6 +260,41 @@ def main():
             # Cradle runs four environments at once.
             bridge("--sleep", path)
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
+        if args.only in (None, "starting"):
+            start = """services:
+  web:
+    image: python:3.13-alpine
+    command: %s
+    ports: ["8000:8000"]
+"""
+            answer = (
+                "import http.server as h;"
+                "H=type('H',(h.BaseHTTPRequestHandler,),{'do_GET':lambda s:(s.send_response(302),"
+                "s.send_header('Location','/login'),s.end_headers())});"
+                "h.HTTPServer(('0.0.0.0',8000),H).serve_forever()"
+            )
+            for name, command, state_after, says in (
+                ("slow-login", f'sh -c "sleep 35; python -c \\"{answer}\\""', "ready", "a few minutes"),
+                ("exits", 'sh -c "sleep 3; exit 1"', "failed", "stopped before it answered"),
+            ):
+                path = root / name
+                path.mkdir()
+                paths.append(path)
+                (path / "compose.yaml").write_text(start % command)
+                sp.run(["/usr/bin/git", "-C", path, "init", "-q", "-b", "main"], check=True)
+                bridge("--approve", path, bridge("--discover", path)["approval"])
+                bridge("--start", path)
+                for _ in range(200):
+                    now = row(path)
+                    if now["state"] in ("ready", "failed"):
+                        break
+                    time.sleep(0.5)
+                assert now["state"] == state_after, now["events"][:5]
+                assert any(says in event for event in now["events"]), now["events"][:5]
+                if state_after == "ready":
+                    assert probe(now["url"])[1] == "302"
+                    bridge("--sleep", path)
+            print("Waited for a slow app that redirects, and reported one that exits", flush=True)
         if args.only in (None, "shared"):
             main_tree, branch = root / "shop", root / "shop-branch"
             main_tree.mkdir()

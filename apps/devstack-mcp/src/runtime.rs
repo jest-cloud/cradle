@@ -659,6 +659,31 @@ impl Pool {
     fn root(&self) -> &Path {
         self.cache.parent().unwrap().parent().unwrap()
     }
+    /// Why the container that people open is no longer running, if it isn't.
+    pub async fn app_ended(&self, p: &Project) -> Option<&'static str> {
+        let guard = self.inner.lock().await;
+        let (Some(rt), env) = (guard.as_ref(), p.env()) else {
+            return Some("App exited");
+        };
+        let Some(id) = rt.active.get(&env) else {
+            return Some("App exited");
+        };
+        let state = rt
+            .vm
+            .engine(&[
+                "inspect",
+                "-f",
+                "{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}",
+                id,
+            ])
+            .await
+            .unwrap_or_default();
+        match state.split(' ').collect::<Vec<_>>()[..] {
+            ["true", ..] => None,
+            [_, "true", _] | [_, _, "137"] => Some("App ran out of memory"),
+            _ => Some("App exited"),
+        }
+    }
     pub async fn confirm(&self, p: &Project, binding: &Binding) -> Result<()> {
         let guard = self.inner.lock().await;
         let rt = guard.as_ref().context("Engine unavailable")?;

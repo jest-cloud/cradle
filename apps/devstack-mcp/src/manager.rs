@@ -506,15 +506,35 @@ impl Entry {
                 let private = self.state.lock().await.private.clone();
                 let worker = self.pool.start(p, &key, &private, self.as_ref()).await?;
                 self.attach(worker).await;
-                let mut ready = false;
-                for _ in 0..20 {
-                    if self.route.verify().await.is_ok() {
-                        ready = true;
-                        break;
+                // The first start of an ordinary project often installs its
+                // packages. Wait for as long as it keeps running.
+                let limit = Duration::from_secs(if p.compose.is_some() { 900 } else { 10 });
+                let began = tokio::time::Instant::now();
+                let mut told = false;
+                while self.route.verify().await.is_err() {
+                    let web = || crate::runtime::diagnostics::ServiceFailure(p.service.clone());
+                    if p.compose.is_some() {
+                        ensure!(!self.cancelled().await, "Start cancelled");
+                        if let Some(why) = self.pool.app_ended(p).await {
+                            return Err(anyhow::anyhow!(why).context(web()));
+                        }
+                        if !told && began.elapsed() > Duration::from_secs(20) {
+                            told = true;
+                            self.state.lock().await.event(
+                                "Waiting for the app to answer. A first start can take a few minutes while it installs packages.",
+                            );
+                        }
+                    }
+                    if began.elapsed() > limit {
+                        let slow = anyhow::anyhow!("HTTPS did not return an application page");
+                        return Err(if p.compose.is_some() {
+                            anyhow::anyhow!("App never answered").context(web())
+                        } else {
+                            slow
+                        });
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
-                ensure!(ready, "HTTPS did not return an application page");
                 anyhow::Ok(())
             }
             .await;
@@ -2011,6 +2031,12 @@ fn start_failure(reason: &str) -> &'static str {
         "Insufficient disk space for the private engine. Free space and retry with at least 10 GiB available."
     } else if reason.contains("Compose healthcheck failed") {
         "A Compose service failed its readiness check. Check its CMD test and dependency."
+    } else if reason.contains("App ran out of memory") {
+        "The app was stopped, most likely because it ran out of memory. Set a higher mem_limit for it in compose.yaml."
+    } else if reason.contains("App exited") {
+        "The app stopped before it answered. Check its command in compose.yaml and its output."
+    } else if reason.contains("App never answered") {
+        "The app is running but didn't answer. Check that it listens on 0.0.0.0, not 127.0.0.1, and on the port in compose.yaml."
     } else if reason.contains("The setup command") {
         "A setup command under x-cradle failed. Run it inside the shared service to see why, and check that it uses CRADLE_NAME."
     } else if reason.contains("Build context") || reason.contains("Compose build") {

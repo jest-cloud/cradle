@@ -113,6 +113,8 @@ struct Service {
     count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     volumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory_mib: Option<u64>,
     /// Paths in the checkout and in the container.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mounts: Vec<(String, String)>,
@@ -528,6 +530,14 @@ impl Recipe {
             }
         }
         out
+    }
+    /// The most a service may use. The estimate only decides what fits, and a
+    /// first start that installs packages can need several times as much.
+    pub fn memory_limit(&self, service: &str) -> u64 {
+        self.services[service]
+            .memory_mib
+            .or_else(|| self.cost.get(service).copied())
+            .unwrap_or(2048)
     }
     pub fn checkout_mounts(&self, service: &str) -> &[(String, String)] {
         &self.services[service].mounts
