@@ -2002,8 +2002,10 @@ fn start_failure(reason: &str) -> &'static str {
         "Insufficient disk space for the private engine. Free space and retry with at least 10 GiB available."
     } else if reason.contains("Compose healthcheck failed") {
         "A Compose service failed its readiness check. Check its CMD test and dependency."
+    } else if reason.contains("The setup command") {
+        "A setup command under x-cradle failed. Run it inside the shared service to see why, and check that it uses CRADLE_NAME."
     } else if reason.contains("Build context") || reason.contains("Compose build") {
-        "A local image build failed. Check tracked build inputs and the pinned base."
+        "A local image build failed. Run docker build on the same folder to see why. Cradle copies only files that are in Git, without ones that usually hold secrets."
     } else if reason.contains("volume") {
         "Review volume declarations and ownership before starting this service."
     } else if reason.contains("App settings target changed") {

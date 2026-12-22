@@ -250,8 +250,15 @@ async fn create(
     };
     let image = if let Some(stage) = stage {
         let folder = stage.path().to_str().context("Invalid staged directory")?;
+        // Installing packages needs the internet, which every running service
+        // has too. Like Docker Desktop, both can also reach servers on the Mac,
+        // including ones on its loopback address. They can't reach its files.
+        let options = recipe.build_options(&row.service, folder);
+        let mut build = vec!["build", "--quiet"];
+        build.extend(options.iter().map(String::as_str));
+        build.push(folder);
         built = vm
-            .engine_timeout(&["build", "--network=none", "--quiet", folder], 240)
+            .engine_timeout(&build, 900)
             .await
             .context("Compose build failed")?;
         ensure!(

@@ -1,6 +1,6 @@
 //! Build from an immutable, checked set of tracked files. The Docker CLI
 //! receives a fresh directory and never traverses the real worktree.
-use super::{Map, Recipe, live::LiveReload, pinned};
+use super::{Map, Recipe, live::LiveReload};
 use crate::project::{git, hash, read_file};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -33,11 +33,79 @@ pub(super) fn write_staged(dest: &Path, rel: &Path, content: &[u8], mode: u32) -
     Ok(())
 }
 
+/// Files that usually hold secrets, even when someone committed them.
+pub(super) fn private_name(part: &str) -> bool {
+    let n = part.to_ascii_lowercase();
+    n.starts_with(".env")
+        || matches!(
+            n.as_str(),
+            ".git"
+                | ".ssh"
+                | ".aws"
+                | ".gnupg"
+                | ".docker"
+                | ".kube"
+                | ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | "node_modules"
+                | "credentials"
+                | "secrets"
+                | "id_rsa"
+                | "id_ed25519"
+        )
+        || [".pem", ".key", ".p12", ".pfx", ".env", ".kubeconfig"]
+            .iter()
+            .any(|ext| n.ends_with(ext))
+}
+
+/// The build runs inside the private VM and gets only the copied files, so a
+/// Dockerfile can use anything except options the VM's builder doesn't have.
+fn check_dockerfile(text: &str) -> Result<()> {
+    let mut stages = 0;
+    let mut joined = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        if let Some(part) = line.strip_suffix('\\') {
+            joined.push_str(part);
+            joined.push(' ');
+            continue;
+        }
+        joined.push_str(line);
+        let instruction = std::mem::take(&mut joined);
+        let mut words = instruction.split_whitespace();
+        let op = words.next().unwrap_or_default().to_ascii_uppercase();
+        let options = words.take_while(|word| word.starts_with("--"));
+        for option in options {
+            let name = option.split('=').next().unwrap_or(option);
+            ensure!(
+                matches!(name, "--from" | "--chown" | "--platform") || op == "HEALTHCHECK",
+                "Cradle's builder doesn't support {op} {name} yet."
+            );
+            ensure!(
+                name != "--platform" || !option.contains("amd64"),
+                "Services run on Apple silicon. Remove {option}."
+            );
+        }
+        ensure!(
+            !matches!(op.as_str(), "RUN" | "COPY") || !instruction.contains("<<"),
+            "Cradle's builder doesn't support {op} with << yet."
+        );
+        stages += usize::from(op == "FROM");
+    }
+    ensure!(stages > 0, "Add a FROM line to the Dockerfile");
+    Ok(())
+}
+
 fn copy_context(
     root: &Path,
     context: &str,
     dest: Option<&Path>,
     reload: Option<&LiveReload>,
+    dockerfile: &str,
 ) -> Result<(Map<String>, Map<String>)> {
     ensure!(
         safe_relative(context),
@@ -57,23 +125,7 @@ fn copy_context(
     for entry in files.split(|v| *v == 0).filter(|v| !v.is_empty()) {
         let name = std::str::from_utf8(entry)?;
         ensure!(safe_relative(name), "Unsupported build input");
-        if name.split('/').any(|s| {
-            let n = s.to_ascii_lowercase();
-            n.starts_with('.') && n != ".dockerignore"
-                || matches!(
-                    n.as_str(),
-                    "node_modules"
-                        | "target"
-                        | "dist"
-                        | "credentials"
-                        | "secrets"
-                        | "id_rsa"
-                        | "id_ed25519"
-                )
-                || [".pem", ".key", ".p12", ".pfx", ".env", ".kubeconfig"]
-                    .iter()
-                    .any(|ext| n.ends_with(ext))
-        }) {
+        if name.split('/').any(private_name) {
             continue;
         }
         // Apply exclusions to the entire checkout-relative path before
@@ -89,53 +141,10 @@ fn copy_context(
             total <= 128 * 1024 * 1024 && snapshot.len() < 8192,
             "Reduce build context to 128 MiB and 8192 files"
         );
-        if name == "Dockerfile" {
-            let dockerfile = std::str::from_utf8(&content)?;
-            let mut seen = false;
-            for line in dockerfile.lines().map(str::trim).filter(|s| !s.is_empty()) {
-                let mut words = line.split_whitespace();
-                let op = words.next().unwrap().to_ascii_uppercase();
-                if op.starts_with('#') {
-                    ensure!(
-                        !line.contains('='),
-                        "Dockerfile parser directives are unsupported"
-                    );
-                    continue;
-                }
-                ensure!(
-                    !line.ends_with('\\'),
-                    "Use one instruction per Dockerfile line"
-                );
-                if op == "FROM" {
-                    let image = words.next().context("Missing build base image")?;
-                    ensure!(
-                        !seen && words.next().is_none() && pinned(image),
-                        "Use one digest-pinned build base"
-                    );
-                    seen = true;
-                } else {
-                    ensure!(
-                        seen && matches!(
-                            op.as_str(),
-                            "COPY"
-                                | "RUN"
-                                | "WORKDIR"
-                                | "USER"
-                                | "ENV"
-                                | "EXPOSE"
-                                | "CMD"
-                                | "ENTRYPOINT"
-                                | "LABEL"
-                                | "STOPSIGNAL"
-                        ) && !words.clone().any(|word| word.starts_with("--from")
-                            || word.starts_with("--mount")
-                            || word.starts_with("--network")
-                            || word.starts_with("--security")),
-                        "Unsupported build instruction or option in {op}"
-                    );
-                }
-            }
-            ensure!(seen, "Missing build base image");
+        if name == dockerfile {
+            check_dockerfile(
+                std::str::from_utf8(&content).context("Save the Dockerfile as UTF-8 text")?,
+            )?;
         }
         let meta = base.join(rel).symlink_metadata()?;
         let mode = if meta.mode() & 0o111 != 0 {
@@ -163,8 +172,8 @@ fn copy_context(
         }
     }
     ensure!(
-        snapshot.contains_key("Dockerfile"),
-        "Track Dockerfile in Git inside the build context"
+        snapshot.contains_key(dockerfile),
+        "Add {dockerfile} to Git. It must be inside the build folder."
     );
     ensure!(
         reload.is_none_or(|r| r.files.len() == live.len()),
@@ -210,9 +219,14 @@ impl Recipe {
         let mut sources = Map::new();
         for (name, service) in &mut self.services {
             if let Some(build) = &service.build {
-                let (snapshot, live) =
-                    copy_context(root, build.context(), None, self.live_reload.get(name))
-                        .with_context(|| format!("Review the build for {name}"))?;
+                let (snapshot, live) = copy_context(
+                    root,
+                    build.context(),
+                    None,
+                    self.live_reload.get(name),
+                    build.dockerfile(),
+                )
+                .with_context(|| format!("Review the build for {name}"))?;
                 for (path, digest) in live {
                     sources.insert(format!("{name}/{path}"), digest);
                 }
@@ -235,6 +249,7 @@ impl Recipe {
             build.context(),
             Some(stage.path()),
             self.live_reload.get(name),
+            build.dockerfile(),
         )?;
         ensure!(
             s.inputs.as_ref() == Some(&hash(serde_json::to_vec(&captured)?)),
@@ -253,7 +268,7 @@ mod tests {
         let root = temp.path().canonicalize()?;
         git(&root, &["init", "-q"])?;
         let dockerfile = format!("FROM fixture@sha256:{}\n", "a".repeat(64));
-        for folder in ["web", ".private", "secrets", "nested"] {
+        for folder in ["web", ".ssh", "secrets", "nested"] {
             let dir = root.join(folder);
             fs::create_dir(&dir)?;
             fs::write(dir.join("Dockerfile"), &dockerfile)?;
@@ -265,15 +280,15 @@ mod tests {
             }
         }
         let stage = tempfile::tempdir()?;
-        let (files, _) = copy_context(&root, "./web", Some(stage.path()), None)?;
+        let (files, _) = copy_context(&root, "./web", Some(stage.path()), None, "Dockerfile")?;
         assert_eq!(files.len(), 1);
         assert_eq!(
             fs::read_to_string(stage.path().join("Dockerfile"))?,
             dockerfile
         );
-        for context in [".private", "secrets", "nested"] {
+        for context in [".ssh", "secrets", "nested"] {
             assert!(
-                copy_context(&root, context, None, None).is_err(),
+                copy_context(&root, context, None, None, "Dockerfile").is_err(),
                 "{context}"
             );
         }
@@ -314,17 +329,22 @@ mod tests {
         let stage = r.stage_build(&root, "web")?.unwrap();
         assert_eq!(fs::read_dir(stage.path())?.count(), 2);
         assert_eq!(fs::read(stage.path().join("app.js"))?, b"reviewed");
-        assert!(copy_context(&root, "../", None, None).is_err());
+        assert!(copy_context(&root, "../", None, None, "Dockerfile").is_err());
         fs::write(root.join("app.js"), "changed")?;
         assert!(r.stage_build(&root, "web").is_err());
         for bad in [
-            "FROM fixture:latest",
-            "# syntax=elsewhere\nFROM scratch",
-            "FROM scratch\nADD https://example.invalid /",
+            "RUN echo no base",
+            "FROM --platform=linux/amd64 any",
+            "FROM any\nRUN --mount=type=secret,id=a cat /run/secrets/a",
+            "FROM any\nRUN --network=host \\\n  true",
+            "FROM any\nRUN <<EOF\ntrue\nEOF",
         ] {
             fs::write(root.join("Dockerfile"), bad)?;
             assert!(r.capture(&root).is_err());
         }
+        let ordinary = "# syntax=docker/dockerfile:1\nARG V=22\nFROM node:${V}-alpine AS build\nRUN npm ci \\\n  # why\n  && npm run build\nFROM nginx:alpine\nCOPY --from=build --chown=1 /a /b\nHEALTHCHECK --interval=5s CMD true\n";
+        fs::write(root.join("Dockerfile"), ordinary)?;
+        r.capture(&root)?;
         fs::write(root.join("Dockerfile"), dockerfile)?;
         fs::remove_file(root.join("app.js"))?;
         symlink(root.join(".env"), root.join("app.js"))?;

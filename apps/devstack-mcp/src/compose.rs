@@ -39,6 +39,15 @@ impl Build {
             Self::Short(c) | Self::Long { context: c, .. } => c,
         }
     }
+    fn dockerfile(&self) -> &str {
+        match self {
+            Self::Long {
+                dockerfile: Some(name),
+                ..
+            } => name.trim_start_matches("./"),
+            _ => "Dockerfile",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -494,6 +503,22 @@ impl Recipe {
     }
     pub fn health_dependencies(&self, name: &str) -> &[String] {
         &self.services[name].healthy
+    }
+    /// Options for the image build, relative to the staged folder.
+    pub fn build_options(&self, service: &str, folder: &str) -> Vec<String> {
+        let Some(build) = &self.services[service].build else {
+            return Vec::new();
+        };
+        let mut out = vec!["--file".into(), format!("{folder}/{}", build.dockerfile())];
+        if let Build::Long { target, args, .. } = build {
+            if let Some(target) = target {
+                out.push(format!("--target={target}"));
+            }
+            for (key, value) in args {
+                out.push(format!("--build-arg={key}={value}"));
+            }
+        }
+        out
     }
     pub fn image(&self, service: &str) -> &str {
         &self.services[service].image

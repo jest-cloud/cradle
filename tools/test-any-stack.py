@@ -60,6 +60,51 @@ services:
     command: valkey-server --appendonly yes --appendfsync always
 """,
 }
+STACKS["go-build"] = """
+services:
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+      target: run
+      args: {GREETING: visits}
+    ports: ["9000:9000"]
+"""
+FILES = {
+    "go-build": {
+        "docker/Dockerfile.dev": """# syntax=docker/dockerfile:1
+ARG GO=1.25
+FROM golang:${GO}-alpine AS build
+WORKDIR /src
+COPY go.mod main.go ./
+RUN apk add --no-cache git \\
+  && go build -o /out/app .
+FROM alpine:3 AS run
+ARG GREETING
+ENV GREETING=$GREETING
+COPY --from=build /out/app /app
+CMD ["/app"]
+""",
+        "go.mod": "module example.test/visits\n\ngo 1.25\n",
+        "main.go": """package main
+
+import ("fmt"; "net/http"; "os"; "strconv"; "strings"; "sync")
+
+func main() {
+    var lock sync.Mutex
+    http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+        lock.Lock()
+        defer lock.Unlock()
+        old, _ := os.ReadFile("/count")
+        n, _ := strconv.Atoi(strings.TrimSpace(string(old)))
+        os.WriteFile("/count", []byte(strconv.Itoa(n+1)), 0o644)
+        fmt.Fprintf(w, "%s %d", os.Getenv("GREETING"), n+1)
+    })
+    http.ListenAndServe(":9000", nil)
+}
+""",
+    }
+}
 # One server for the project, with a database for each worktree.
 SHARED = (
     STACKS["python-postgres"]
@@ -139,6 +184,9 @@ def main():
             paths.append(path)
             text = text.replace("$$APP", APP)
             (path / "compose.yaml").write_text(text)
+            for file, content in FILES.get(name, {}).items():
+                (path / file).parent.mkdir(parents=True, exist_ok=True)
+                (path / file).write_text(content)
             for step in (["init", "-q", "-b", "main"], ["add", "-A"]):
                 sp.run(["/usr/bin/git", "-C", path, *step], check=True)
             bridge("--approve", path, bridge("--discover", path)["approval"])
