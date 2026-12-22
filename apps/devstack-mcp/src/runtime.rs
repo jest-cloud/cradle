@@ -115,6 +115,13 @@ impl Pool {
         }
         result
     }
+    /// Set the clock of a running engine after the Mac slept.
+    pub async fn set_clock(&self) -> Result<()> {
+        match self.inner.lock().await.as_ref() {
+            Some(running) => running.vm.set_clock().await,
+            None => Ok(()),
+        }
+    }
     pub async fn stop(&self, p: &Project) -> Result<()> {
         let mut rt = self.inner.lock().await;
         if let Some(active) = rt.as_mut() {

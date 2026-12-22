@@ -624,6 +624,10 @@ impl Runtime {
                 images.insert(row.service.clone(), image);
             }
         }
+        // The Mac may have slept during a long build.
+        if let Err(error) = self.vm.set_clock().await {
+            eprintln!("Could not set the engine's clock: {error:#}");
+        }
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
             .await?;
