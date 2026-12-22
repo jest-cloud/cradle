@@ -24,7 +24,7 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 wry.workspace = true
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true

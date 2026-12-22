@@ -21,15 +21,15 @@ tokio-rustls.workspace = true
 time = { workspace = true, features = ["formatting"] }
 tempfile.workspace = true
 getrandom = "0.4"
-sha2 = "0.10"
+sha2 = "0.11"
 toml_edit = "0.25"
 libc.workspace = true
 socket2 = { version="0.6", features=["all"] }
-rusqlite = "0.37"
+rusqlite = "0.44"
 
 toml.workspace = true
 serde_yaml_ng = "0.10"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-rusqlite = { version = "0.37", features = ["hooks"] }
+rusqlite = { version = "0.44", features = ["hooks"] }

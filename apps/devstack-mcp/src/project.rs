@@ -18,7 +18,13 @@ use std::{
 pub mod retire;
 
 pub fn hash(data: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(data))
+    use std::fmt::Write;
+    Sha256::digest(data)
+        .iter()
+        .fold(String::new(), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
 }
 pub fn id(prefix: &str) -> String {
     let mut data = [0; 24];
@@ -740,6 +746,13 @@ pub(crate) mod tests {
         let (root, app, _) = unfinished_landing(dir)?;
         fs::write(app.join("vite.config.mts"), "vite")?;
         Project::discover(&root)
+    }
+    #[test]
+    fn hashes_keep_the_form_saved_by_earlier_versions() {
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
     fn unfinished_landing(dir: &Path) -> Result<(PathBuf, PathBuf, Value)> {
         let root = dir.canonicalize()?.join("cradle-mono");
