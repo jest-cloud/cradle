@@ -28,6 +28,15 @@ pub(crate) mod retention;
 mod retirement;
 
 type Map<T> = BTreeMap<String, T>;
+// Reading a large repository runs Git and stats thousands of files. Leave
+// the async workers available to forward HTTPS and serve manager requests.
+async fn verify_checkout(project: &Project) -> bool {
+    let project = project.clone();
+    tokio::task::spawn_blocking(move || project.verify())
+        .await
+        .is_ok_and(|result| result.is_ok())
+}
+
 fn ok(d: Value) -> Value {
     json!({"ok":true,"data":d})
 }
@@ -351,7 +360,11 @@ impl Entry {
                 // editing it. Otherwise the slower check below is enough.
                 _=edits.tick(), if mounted && now()-self.route.activity.load(SeqCst)<120=>{
                     let busy={let s=self.state.lock().await;s.state!="ready"||s.current.is_some()||s.sync_error};
-                    if !busy && !self.route.closed.load(SeqCst) {let _=self.sync().await;}
+                    if !busy && !self.route.closed.load(SeqCst) {
+                        let _=self.sync().await;
+                        // A slow scan must not queue another one immediately.
+                        edits.reset();
+                    }
                 }
                 _=renewal.tick()=>{
                     if self.route.closed.load(SeqCst) {return}
@@ -374,7 +387,9 @@ impl Entry {
                         drop(s);let _=self.sleep().await;
                     }else{
                         drop(s);
-                        if self.sync().await.is_err() {
+                        let result = self.sync().await;
+                        edits.reset();
+                        if result.is_err() {
                             let mut s = self.state.lock().await;
                             if self.route.closed.load(SeqCst) {
                                 return;
@@ -417,7 +432,8 @@ impl Entry {
         let Some(w) = worker.as_mut() else {
             return Ok(());
         };
-        let snap = p.sources()?;
+        let project = p.clone();
+        let snap = tokio::task::spawn_blocking(move || project.sources()).await??;
         let now_running = snap.clone().with_images_of(&w.files);
         let outdated = (now_running != snap).then(|| snap.key());
         let changed = w.files != now_running;
@@ -640,7 +656,7 @@ impl Entry {
                 "This project's worktrees read and write the same data. Don't reset, migrate or delete it unless the user asked for that."
             }
         }];
-        let valid = p.verify().is_ok();
+        let valid = verify_checkout(p).await;
         if tool == "stack_inspect" {
             return ok(
                 json!({"environment_id":env,"members":p.members(),"policy":if valid{"approved"}else{"changed"},"services":p.services(),"checks":p.checks(),"warnings":warnings}),
@@ -1318,6 +1334,12 @@ impl Hub {
                 let mut private = Vec::new();
                 let entry = self.entries.lock().await.get(&p.env()).cloned();
                 if let Some(e) = entry {
+                    // Never hold the environment lock during the filesystem scan.
+                    let ready = {
+                        let s = e.state.lock().await;
+                        s.state == "ready" && !s.sync_error
+                    };
+                    let verified = ready && present && verify_checkout(&p).await;
                     let mut s = e.state.lock().await;
                     s.prune();
                     private = s.private.clone();
@@ -1361,7 +1383,8 @@ impl Hub {
                     }
                     if s.state == "ready"
                         && !s.sync_error
-                        && p.verify().is_ok()
+                        && verified
+                        && !e.route.closed.load(SeqCst)
                         && e.route.verify().await.is_ok()
                     {
                         item["url"] = json!(p.url());

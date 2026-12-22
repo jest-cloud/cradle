@@ -180,18 +180,24 @@ impl Project {
 
 impl Recipe {
     pub(super) fn capture_mounts(&mut self, root: &Path, sources: &mut Map<String>) -> Result<()> {
+        // Several dev servers can mount the same package tree. List it once
+        // per capture, but keep each service's destination and digest separate.
+        let mut folders = Map::new();
         for (name, service) in &mut self.services {
             let shared = self.sharing.contains_key(name);
             let mut contents = Vec::new();
             for (index, (source, _)) in service.mounts.iter().enumerate() {
                 let base = root.join(source).canonicalize();
-                for (file, digest) in list(root, source)? {
+                if !folders.contains_key(source) {
+                    folders.insert(source.clone(), list(root, source)?);
+                }
+                for (file, digest) in &folders[source] {
                     if shared {
                         let base = base.as_ref().ok().context("Missing mounted folder")?;
                         let path = if file.is_empty() {
                             base.clone()
                         } else {
-                            base.join(&file)
+                            base.join(file)
                         };
                         let meta = path.symlink_metadata()?;
                         let content = if meta.is_symlink() {
@@ -201,7 +207,7 @@ impl Recipe {
                         };
                         contents.push((index, file.clone(), meta.mode() & 0o111 != 0, content));
                     }
-                    sources.insert(key(name, index, &file), digest);
+                    sources.insert(key(name, index, file), digest.clone());
                 }
             }
             if shared && !service.mounts.is_empty() {
@@ -293,6 +299,37 @@ mod tests {
             "app",
             "repo",
         )
+    }
+
+    #[test]
+    fn repeated_mounts_follow_edits_and_deletions_in_each_service() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        git(&root, &["init", "-q"])?;
+        fs::create_dir(root.join("lib"))?;
+        let file = root.join("lib/main.js");
+        fs::write(&file, "one")?;
+        let mut r = Recipe::parse(
+            "services:\n  web:\n    image: any\n    ports: ['80']\n    volumes: ['./lib:/web/lib']\n  api:\n    image: any\n    volumes: ['./lib:/api/lib']\n",
+            None,
+            "app",
+            "repo",
+        )?;
+        let mut read = || -> Result<Snapshot> {
+            let mut files = Map::new();
+            r.capture_mounts(&root, &mut files)?;
+            Ok(Snapshot(files))
+        };
+        let first = read()?;
+        fs::write(&file, "two updated")?;
+        let next = read()?;
+        for service in ["web", "api"] {
+            let id = key(service, 0, "main.js");
+            assert_ne!(first.0[&id], next.0[&id]);
+        }
+        fs::remove_file(file)?;
+        assert!(read()?.0.is_empty());
+        Ok(())
     }
 
     #[test]
