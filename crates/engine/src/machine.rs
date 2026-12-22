@@ -222,6 +222,16 @@ impl Machine {
         }
         Ok(out)
     }
+    /// Set the VM's clock from the Mac's. It stands still while the Mac sleeps,
+    /// which breaks live reload, sign-in tokens and certificates.
+    pub async fn set_clock(&self) -> Result<()> {
+        let mut cmd = tokio::process::Command::from(self.command(&self.base().join(LIGHTER)));
+        let run = cmd.kill_on_drop(true).arg("resync").output();
+        let out = timeout(Duration::from_secs(10), run)
+            .await
+            .context("Setting the clock timed out")??;
+        checked(out, "Lighter").map(|_| ())
+    }
     /// Let this VM's Docker CLI find the program that talks to BuildKit.
     pub fn add_builder(&self, buildx: &Path) -> Result<()> {
         let folder = self.base().join("docker/cli-plugins");

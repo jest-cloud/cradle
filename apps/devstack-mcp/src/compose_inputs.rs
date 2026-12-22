@@ -454,16 +454,22 @@ impl Recipe {
     pub fn capture(&mut self, root: &Path) -> Result<Map<String>> {
         self.detect_variants(root)?;
         let mut sources = Map::new();
+        // Services often build from the same files with other arguments. This
+        // runs every few seconds, so read those files once.
+        let mut read = std::collections::BTreeMap::new();
         for (name, service) in &mut self.services {
             if let Some(build) = &service.build {
-                let (snapshot, live) = copy_context(
-                    root,
-                    build.context(),
-                    None,
-                    self.live_reload.get(name),
-                    build.dockerfile(),
-                )
-                .with_context(|| format!("Review the build for {name}"))?;
+                let reload = self.live_reload.get(name);
+                let files = (build.context().to_owned(), build.dockerfile().to_owned());
+                let (snapshot, live) = match read.get(&files).filter(|_| reload.is_none()) {
+                    Some(seen) => Clone::clone(seen),
+                    None => copy_context(root, build.context(), None, reload, build.dockerfile())
+                        .with_context(|| format!("Review the build for {name}"))?,
+                };
+                if reload.is_none() {
+                    read.entry(files)
+                        .or_insert_with(|| (snapshot.clone(), live.clone()));
+                }
                 for (path, digest) in live {
                     sources.insert(format!("{name}/{path}"), digest);
                 }
