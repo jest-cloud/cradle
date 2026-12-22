@@ -25,13 +25,20 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         let selected = Path::new(arg(1)?).canonicalize()?;
         ensure!(
             selected == project::checkout_root(&selected)?
-                && crate::compose::file(&selected).is_ok(),
+                && (crate::profile::Profile::load(state, &selected)?.is_some()
+                    || crate::compose::file(&selected).is_ok()),
             "Choose the Git root that holds the Compose file"
         );
         (selected, "cradle.toml")
     };
-    let path = base.join(file);
-    let meta = base.symlink_metadata()?;
+    let local = if machine {
+        None
+    } else {
+        crate::profile::Profile::load(state, &base)?
+    };
+    let output = local.as_ref().map_or(&base, |p| &p.folder);
+    let path = output.join(file);
+    let meta = output.symlink_metadata()?;
     ensure!(meta.is_dir());
     let key = if machine {
         "machine".into()
@@ -51,7 +58,7 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
                 m.is_file() && m.len() <= 65536,
                 "Select a regular TOML file under 64 KiB"
             );
-            Some(String::from_utf8(read_file(&base, Path::new(file))?)?)
+            Some(String::from_utf8(read_file(output, Path::new(file))?)?)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
@@ -93,7 +100,10 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         catalog::validate(next)?;
         String::new()
     } else {
-        let model = String::from_utf8(read_file(&base, Path::new(crate::compose::file(&base)?))?)?;
+        let model = match &local {
+            Some(p) => p.yaml.clone(),
+            None => String::from_utf8(read_file(&base, Path::new(crate::compose::file(&base)?))?)?,
+        };
         let primary = String::from_utf8(project::git(
             &base,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -110,7 +120,10 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
             &key,
             &crate::compose::settings::Settings::load(&base)?,
         )?;
-        let live = recipe.capture(&base)?;
+        if let Some(p) = &local {
+            p.bind(&mut recipe);
+        }
+        let live = recipe.capture_using(&base, local.as_ref())?;
         hash(serde_json::to_vec(&(&model, &recipe, live))?)
     };
     let approval = hash(serde_json::to_vec(&(&revision, next, snapshot))?);
@@ -124,13 +137,13 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         ensure!(original.as_deref() != Some(next), "No changes to save");
         if let Some(previous) = original {
             ensure!(
-                String::from_utf8(read_file(&base, Path::new(file))?)? == previous,
+                String::from_utf8(read_file(output, Path::new(file))?)? == previous,
                 "File changed. Review again."
             );
             project::atomic(&path, next.as_bytes())?;
         } else {
             use std::io::Write;
-            let mut tmp = tempfile::NamedTempFile::new_in(&base)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(output)?;
             tmp.write_all(next.as_bytes())?;
             tmp.as_file().sync_all()?;
             tmp.persist_noclobber(&path)?;

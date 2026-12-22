@@ -243,7 +243,12 @@ impl Project {
     fn discover_with_sources(folder: &Path, live: &mut BTreeMap<String, String>) -> Result<Self> {
         let root = gitdir(&folder.canonicalize()?, "--show-toplevel")?;
         let ident = identity(&root)?;
-        let file = crate::compose::file(&root)?;
+        let local = crate::profile::Profile::load(&crate::state()?, &root)?;
+        let file = if local.is_some() {
+            "compose.yaml"
+        } else {
+            crate::compose::file(&root)?
+        };
         let slug = |s: &str| {
             s.to_ascii_lowercase()
                 .chars()
@@ -267,8 +272,13 @@ impl Project {
             if label.is_empty() { "branch" } else { &label },
             &ident[..4]
         );
-        let yaml = String::from_utf8(read_file(&root, Path::new(file))?)?;
-        let policy = if root.join("cradle.toml").try_exists()? {
+        let yaml = match &local {
+            Some(profile) => profile.yaml.clone(),
+            None => String::from_utf8(read_file(&root, Path::new(file))?)?,
+        };
+        let policy = if let Some(profile) = &local {
+            profile.policy.clone()
+        } else if root.join("cradle.toml").try_exists()? {
             Some(String::from_utf8(read_file(
                 &root,
                 Path::new("cradle.toml"),
@@ -281,7 +291,10 @@ impl Project {
         let mut recipe =
             crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo, &settings)?;
         recipe.file = file.to_owned();
-        *live = recipe.capture(&root)?;
+        if let Some(profile) = &local {
+            profile.bind(&mut recipe);
+        }
+        *live = recipe.capture_using(&root, local.as_ref())?;
         let manifest = hash(serde_json::to_vec(&(yaml, policy))?);
         Ok(Self {
             root,

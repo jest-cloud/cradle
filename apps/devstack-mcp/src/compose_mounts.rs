@@ -5,6 +5,7 @@ use super::{
     Map, Recipe,
     inputs::{content_hash, left_out},
 };
+use crate::profile::Profile;
 use crate::project::{Project, Snapshot, git, hash, read_file};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -150,18 +151,25 @@ pub fn place(stage: &Path, target: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn write(root: &Path, base: &Path, file: &str, to: &Path) -> Result<()> {
+fn write(root: &Path, base: &Path, file: &str, to: &Path, local: Option<&Profile>) -> Result<()> {
     let from = if file.is_empty() {
         base.to_owned()
     } else {
         base.join(file)
     };
+    let rel = from.strip_prefix(root)?;
+    let edit = local.filter(|p| p.edits(rel));
     if from.symlink_metadata()?.is_symlink() {
+        ensure!(edit.is_none(), "A locally edited source became a link");
         let target = link(base, Path::new(file))?.context("Link changed during copying")?;
         std::os::unix::fs::symlink(target, to)?;
         return Ok(());
     }
-    let data = read_file(root, from.strip_prefix(root)?)?;
+    let data = read_file(root, rel)?;
+    let data = match edit {
+        Some(p) => p.transform(rel, data)?,
+        None => data,
+    };
     let run = from.symlink_metadata()?.mode() & 0o111 != 0;
     fs::write(to, data)?;
     // The image decides which user runs, and that user may need to write here.
@@ -179,7 +187,16 @@ impl Project {
 }
 
 impl Recipe {
+    #[cfg(test)]
     pub(super) fn capture_mounts(&mut self, root: &Path, sources: &mut Map<String>) -> Result<()> {
+        self.capture_mounts_using(root, sources, None)
+    }
+    pub(super) fn capture_mounts_using(
+        &mut self,
+        root: &Path,
+        sources: &mut Map<String>,
+        local: Option<&Profile>,
+    ) -> Result<()> {
         // Several dev servers can mount the same package tree. List it once
         // per capture, but keep each service's destination and digest separate.
         let mut folders = Map::new();
@@ -203,7 +220,11 @@ impl Recipe {
                         let content = if meta.is_symlink() {
                             digest.clone()
                         } else {
-                            content_hash(root, path.strip_prefix(root)?, &meta)?
+                            let rel = path.strip_prefix(root)?;
+                            match local.filter(|p| p.edits(rel)) {
+                                Some(p) => hash(p.transform(rel, read_file(root, rel)?)?),
+                                None => content_hash(root, rel, &meta)?,
+                            }
                         };
                         contents.push((index, file.clone(), meta.mode() & 0o111 != 0, content));
                     }
@@ -229,6 +250,7 @@ impl Recipe {
         if mounts.is_empty() {
             return Ok(None);
         }
+        let profile = Profile::checked(root, self)?;
         let mut upload = Upload {
             stage: None,
             paths: BTreeSet::new(),
@@ -274,7 +296,7 @@ impl Recipe {
                     };
                     fs::set_permissions(dir, fs::Permissions::from_mode(mode))?;
                 }
-                match write(root, &base, file, &to) {
+                match write(root, &base, file, &to, profile.as_ref()) {
                     // An editor can replace a file while it's being copied.
                     // The next check sees the difference and sends it again.
                     Err(_) if !base.join(file).exists() => {}

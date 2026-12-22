@@ -9,6 +9,7 @@ mod installation;
 mod journal;
 mod manager;
 mod preview;
+mod profile;
 mod project;
 mod resources;
 mod rpc;
@@ -49,7 +50,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 12;
+const DESKTOP_REVISION: u64 = 13;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -418,6 +419,11 @@ async fn main() -> Result<()> {
             rpc::serve(&state, &grant(&state, client)?).await
         }
         "--daemon" => daemon(state).await,
+        "--profile-path" => {
+            let root = project::checkout_root(Path::new(arg(1)?))?;
+            println!("{}", profile::location(&state, &root)?.display());
+            Ok(())
+        }
         "--configuration" => {
             println!("{}", configuration::edit(&state, &args[1..])?);
             Ok(())

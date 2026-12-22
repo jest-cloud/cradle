@@ -17,7 +17,7 @@ pub struct Link {
     pub approval: String,
 }
 
-fn peer_approval(peer: &Project) -> Result<String> {
+pub(super) fn peer_approval(peer: &Project) -> Result<String> {
     // A fresh discovery has no assigned listener port. Bind the link to the
     // approved branch and setup without hashing that port.
     Ok(crate::project::hash(serde_json::to_vec(&(

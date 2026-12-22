@@ -1,6 +1,7 @@
 //! Build from an immutable, checked set of tracked files. The Docker CLI
 //! receives a fresh directory and never traverses the real worktree.
 use super::{Map, Recipe, live::LiveReload};
+use crate::profile::{PREFIX, Profile};
 use crate::project::{git, hash, read_file};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -9,7 +10,7 @@ use std::{
     path::{Component, Path},
 };
 
-pub(super) fn safe_relative(s: &str) -> bool {
+pub(crate) fn safe_relative(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 512
         && !s.starts_with('~')
@@ -35,7 +36,7 @@ pub(super) fn write_staged(dest: &Path, rel: &Path, content: &[u8], mode: u32) -
 }
 
 /// Files that usually hold secrets, even when someone committed them.
-pub(super) fn private_name(part: &str) -> bool {
+pub(crate) fn private_name(part: &str) -> bool {
     let n = part.to_ascii_lowercase();
     n.starts_with(".env")
         || matches!(
@@ -275,12 +276,24 @@ fn covers(rule: &[u8], path: &[u8]) -> bool {
     }
 }
 
+#[cfg(test)]
 fn copy_context(
     root: &Path,
     context: &str,
     dest: Option<&Path>,
     reload: Option<&LiveReload>,
     dockerfile: &str,
+) -> Result<(Map<String>, Map<String>)> {
+    context_files(root, context, dest, reload, dockerfile, None)
+}
+
+fn context_files(
+    root: &Path,
+    context: &str,
+    dest: Option<&Path>,
+    reload: Option<&LiveReload>,
+    dockerfile: &str,
+    local: Option<&Profile>,
 ) -> Result<(Map<String>, Map<String>)> {
     ensure!(
         safe_relative(context),
@@ -296,10 +309,37 @@ fn copy_context(
     let files = git(root, &["ls-files", "--cached", "-z", "--", context])?;
     let own = format!("{dockerfile}.dockerignore");
     let rules = [dockerfile, &own, ".dockerignore"];
-    let ignored = Ignored::read(&base, &files, root, &own)?;
+    let managed = local.filter(|_| dockerfile.starts_with(PREFIX));
+    let ignored = match managed.and_then(|p| p.files.get(&own)) {
+        Some(text) => Ignored::parse(text),
+        None => Ignored::read(&base, &files, root, &own)?,
+    };
     let mut snapshot = Map::new();
     let mut live = Map::new();
     let mut total = 0;
+    if let Some(p) = managed {
+        ensure!(
+            p.files.contains_key(dockerfile),
+            "Missing {dockerfile} in the local profile’s build folder."
+        );
+        ensure!(
+            !base.join(PREFIX).try_exists()?,
+            "The local profile reserves the cradle-local folder. Choose a different build context."
+        );
+        for (name, body) in &p.files {
+            if !rules.contains(&name.as_str()) && ignored.contains(name) {
+                continue;
+            }
+            if name == dockerfile {
+                check_dockerfile(body)?;
+            }
+            total += body.len() as u64;
+            snapshot.insert(name.clone(), format!("{}:{}", 0o644, hash(body)));
+            if let Some(dest) = dest {
+                write_staged(dest, Path::new(name), body.as_bytes(), 0o644)?;
+            }
+        }
+    }
     for entry in files.split(|v| *v == 0).filter(|v| !v.is_empty()) {
         let name = std::str::from_utf8(entry)?;
         // Docker always sends the files that say how to build.
@@ -329,8 +369,23 @@ fn copy_context(
             super::mounts::FILES
         );
         let dynamic = reload.is_some_and(|r| r.includes(name));
-        let content = if dynamic || dest.is_some() || name == dockerfile {
-            Some(read_file(&base, rel).with_context(|| format!("Review build input {name}"))?)
+        let source = full.strip_prefix(root)?;
+        let edit = local.filter(|p| p.edits(source));
+        ensure!(
+            !dynamic || edit.is_none(),
+            "Use mounted files for local edits to live sources."
+        );
+        ensure!(
+            edit.is_none() || !rules.contains(&name),
+            "Use the local profile build folder for build rules."
+        );
+        let content = if dynamic || dest.is_some() || name == dockerfile || edit.is_some() {
+            let data =
+                read_file(&base, rel).with_context(|| format!("Review build input {name}"))?;
+            Some(match edit {
+                Some(p) => p.transform(source, data)?,
+                None => data,
+            })
         } else {
             None
         };
@@ -451,7 +506,14 @@ impl Recipe {
                         .is_some_and(|prefix| name.starts_with(prefix))
             })
     }
+    #[cfg(test)]
     pub fn capture(&mut self, root: &Path) -> Result<Map<String>> {
+        self.capture_using(root, None)
+    }
+    pub fn capture_using(&mut self, root: &Path, local: Option<&Profile>) -> Result<Map<String>> {
+        if let Some(p) = local {
+            p.validate(root)?;
+        }
         self.detect_variants(root)?;
         let mut sources = Map::new();
         // Services often build from the same files with other arguments. This
@@ -463,8 +525,15 @@ impl Recipe {
                 let files = (build.context().to_owned(), build.dockerfile().to_owned());
                 let (snapshot, live) = match read.get(&files).filter(|_| reload.is_none()) {
                     Some(seen) => Clone::clone(seen),
-                    None => copy_context(root, build.context(), None, reload, build.dockerfile())
-                        .with_context(|| format!("Review the build for {name}"))?,
+                    None => context_files(
+                        root,
+                        build.context(),
+                        None,
+                        reload,
+                        build.dockerfile(),
+                        local,
+                    )
+                    .with_context(|| format!("Review the build for {name}"))?,
                 };
                 if reload.is_none() {
                     read.entry(files)
@@ -480,7 +549,7 @@ impl Recipe {
                 }
             }
         }
-        self.capture_mounts(root, &mut sources)?;
+        self.capture_mounts_using(root, &mut sources, local)?;
         self.identify_shared()?;
         Ok(sources)
     }
@@ -494,8 +563,14 @@ impl Recipe {
         let service = &self.services[name];
         if let Some(build) = &service.build {
             let from = self.linked_root(root, name);
-            let (snapshot, _) =
-                copy_context(from, build.context(), None, None, build.dockerfile())?;
+            let (snapshot, _) = context_files(
+                from,
+                build.context(),
+                None,
+                None,
+                build.dockerfile(),
+                self.service_profile(root, name)?.as_ref(),
+            )?;
             sources.insert(format!("{BUILD}{name}"), image_files(service, &snapshot)?);
         }
         Ok(())
@@ -527,18 +602,32 @@ impl Recipe {
             .collect()
     }
 
+    fn service_profile(&self, root: &Path, name: &str) -> Result<Option<Profile>> {
+        if let Some(peer) = self.link.as_ref().filter(|link| link.slot == name) {
+            let source = crate::project::Project::discover(&peer.root)?;
+            ensure!(
+                source.identity == peer.identity
+                    && source.manifest == peer.manifest
+                    && super::links::peer_approval(&source)? == peer.approval,
+                "Review the linked checkout again"
+            );
+            return Profile::checked(&peer.root, &source.compose);
+        }
+        Profile::checked(root, self)
+    }
     pub fn stage_build(&self, root: &Path, name: &str) -> Result<Option<tempfile::TempDir>> {
         let s = &self.services[name];
         let Some(build) = &s.build else {
             return Ok(None);
         };
         let stage = tempfile::tempdir()?;
-        let (captured, _) = copy_context(
+        let (captured, _) = context_files(
             self.linked_root(root, name),
             build.context(),
             Some(stage.path()),
             self.live_reload.get(name),
             build.dockerfile(),
+            self.service_profile(root, name)?.as_ref(),
         )?;
         ensure!(
             s.inputs.as_ref()

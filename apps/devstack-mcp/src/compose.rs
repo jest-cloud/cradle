@@ -199,6 +199,8 @@ fn usual_file() -> String {
 pub struct Recipe {
     #[serde(default = "usual_file")]
     pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub live_reload: Map<live::LiveReload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,6 +472,7 @@ impl Recipe {
         }
         let mut recipe = Self {
             file: usual_file(),
+            profile: None,
             live_reload: Map::new(),
             link: None,
             web,
