@@ -83,6 +83,8 @@ jobs:
       - name: Test the interface
         run: |
           "dist/Cradle Build.app/Contents/MacOS/cradle-build" --ui-test
+      - name: Read Docker's public example projects
+        run: python tools/test-public-projects.py
       - name: Package the app
         run: tools/package-mac.sh
       - name: Test the packaged app as an installed copy

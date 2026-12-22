@@ -388,6 +388,7 @@ def main():
                     (path / "Dockerfile").write_text("FROM alpine\nRUN echo because-of-this && exit 3\n")
                 (path / "compose.yaml").write_text(text)
                 sp.run(["/usr/bin/git", "-C", path, "init", "-q", "-b", "main"], check=True)
+                sp.run(["/usr/bin/git", "-C", path, "add", "-A", "-f"], check=True)
                 bridge("--approve", path, bridge("--discover", path)["approval"])
                 bridge("--start", path)
                 for _ in range(200):
