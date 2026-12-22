@@ -370,6 +370,11 @@ impl Pool {
             _ => Some("App exited"),
         }
     }
+    /// Hold the engine as a long start does.
+    #[cfg(test)]
+    pub async fn busy(&self) -> impl Drop + '_ {
+        self.inner.lock().await
+    }
     pub async fn confirm(&self, p: &Project, binding: &Binding) -> Result<()> {
         let guard = self.inner.lock().await;
         let rt = guard.as_ref().context("Engine unavailable")?;

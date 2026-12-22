@@ -50,9 +50,16 @@ fn link(base: &Path, file: &Path) -> Result<Option<PathBuf>> {
 /// Names and metadata only. An empty name stands for a single mounted file.
 fn list(root: &Path, source: &str) -> Result<Map<String>> {
     let base = root.join(source);
-    let meta = base
-        .symlink_metadata()
-        .with_context(|| format!("Add {source} to the checkout. compose.yaml mounts it."))?;
+    let Ok(meta) = base.symlink_metadata() else {
+        // Docker creates a missing folder, which often holds data that Git
+        // ignores. A name with a dot was probably meant to be a file.
+        let name = Path::new(source).file_name().unwrap_or_default();
+        ensure!(
+            !name.to_string_lossy().contains('.'),
+            "Add {source} to the checkout. The Compose file mounts it."
+        );
+        return Ok(Map::new());
+    };
     ensure!(
         base.canonicalize()? == root.join(source.trim_start_matches("./")).canonicalize()?
             && !meta.is_symlink()
@@ -110,6 +117,10 @@ fn list(root: &Path, source: &str) -> Result<Map<String>> {
             "{source} has over {FILES} files or 512 MiB. Mount a smaller folder, or add what the app doesn't need to .gitignore."
         );
     }
+    ensure!(
+        !meta.is_file() || !files.is_empty(),
+        "Cradle doesn't copy {source}, because Git ignores it or its name suggests a secret. List it under secrets or configs instead of volumes."
+    );
     Ok(files)
 }
 
@@ -218,6 +229,9 @@ impl Recipe {
         };
         for (index, (source, target)) in mounts.iter().enumerate() {
             let prefix = key(name, index, "");
+            if !root.join(source).exists() {
+                continue;
+            }
             let base = root.join(source).canonicalize()?;
             ensure!(
                 base.starts_with(root),
@@ -354,6 +368,16 @@ mod tests {
         let mut bad = recipe("['./escape:/app']")?;
         assert!(bad.capture_mounts(&root, &mut Map::new()).is_err());
         assert!(recipe("['../other:/app']").is_err());
+        let try_one = |source: &str| {
+            let mut r = recipe(&format!("['./{source}:/x']")).unwrap();
+            r.capture_mounts(&root, &mut Map::new())
+        };
+        try_one("data/not-yet")?;
+        assert!(try_one("gone.conf").is_err());
+        for hidden in ["ignored", "key.pem"] {
+            let error = try_one(hidden).unwrap_err().to_string();
+            assert!(error.contains("under secrets or configs"), "{error}");
+        }
         Ok(())
     }
 

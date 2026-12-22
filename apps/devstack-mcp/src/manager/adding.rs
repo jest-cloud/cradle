@@ -66,7 +66,7 @@ pub(super) fn changed(root: &Path, p: &Project) -> Value {
 }
 
 fn unsupported(err: &anyhow::Error) -> Refusal {
-    let reason = if err.is::<std::io::Error>() {
+    let reason = if err.is::<std::io::Error>() && err.chain().count() == 1 {
         "Cradle couldn't read its Compose file.".to_owned()
     } else {
         format!("{err:#}").chars().take(300).collect()

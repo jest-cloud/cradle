@@ -49,9 +49,11 @@ impl Entry {
     }
 
     pub(super) async fn finish_cancellation(&self, stopped: bool) {
+        if stopped {
+            self.pool.release(&self.route.p).await;
+        }
         let mut s = self.state.lock().await;
         let message = if stopped {
-            self.pool.release(&self.route.p).await;
             s.pending = None;
             s.state = "stopped".into();
             s.first_failure = None;
@@ -104,6 +106,34 @@ mod tests {
         let job = s.job("desktop", "start");
         let request = json!({"environment_id":p.env(),"job_id":job,"confirmed":true});
         (Entry::new(p, hub, s), request)
+    }
+
+    #[tokio::test]
+    async fn a_long_start_elsewhere_does_not_hide_a_project() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let hub = Hub::new(root.path().into()).await?;
+        let (e, _) = starting(&hub);
+        // Someone else's start has the engine, then takes it again right after
+        // this project has stopped.
+        let first = hub.pool.busy().await;
+        let sleeper = e.clone();
+        let sleep = tokio::spawn(async move { sleeper.sleep().await });
+        let settle = || tokio::time::sleep(Duration::from_millis(50));
+        settle().await;
+        assert!(e.state.try_lock().is_ok());
+        let pool = hub.pool.clone();
+        let next = tokio::spawn(async move {
+            let _engine = pool.busy().await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        });
+        settle().await;
+        drop(first);
+        settle().await;
+        assert!(!sleep.is_finished() && e.state.try_lock().is_ok());
+        next.await?;
+        sleep.await??;
+        assert_eq!(e.state.lock().await.state, "sleeping");
+        Ok(())
     }
 
     #[tokio::test]

@@ -417,7 +417,10 @@ impl Entry {
         let outdated = (now_running != snap).then(|| snap.key());
         let changed = w.files != now_running;
         if changed {
-            if let Some(binding) = self.state.lock().await.binding.clone() {
+            // A start elsewhere can hold the engine for a long build. Never wait
+            // for the engine while holding the state, which the app lists.
+            let binding = self.state.lock().await.binding.clone();
+            if let Some(binding) = binding {
                 self.pool.confirm(p, &binding).await?;
             }
             if p.live_reload() || p.mounts_code() {
@@ -471,16 +474,19 @@ impl Entry {
         self.route.port.store(0, SeqCst);
         let mut worker = self.worker.lock().await;
         let result = async {
-            if let Some(binding) = self.state.lock().await.binding.clone() {
+            let binding = self.state.lock().await.binding.clone();
+            if let Some(binding) = binding {
                 self.pool.confirm(&self.route.p, &binding).await?;
             }
             self.pool.stop(&self.route.p).await
         }
         .await;
-        let mut s = self.state.lock().await;
         if result.is_ok() {
             *worker = None;
             self.pool.release(&self.route.p).await;
+        }
+        let mut s = self.state.lock().await;
+        if result.is_ok() {
             s.binding = None;
             s.state = "sleeping".into();
             s.event("Private container stopped. No lease or review remains.");
@@ -572,12 +578,14 @@ impl Entry {
                 }
                 let msg = msg.as_str();
                 eprintln!("Start failed: {msg}");
+                if stopped {
+                    self.pool.release(p).await;
+                }
                 let mut s = self.state.lock().await;
                 s.state = "failed".into();
                 s.first_failure =
                     failed_service.or_else(|| msg.starts_with("HTTPS").then(|| p.service.clone()));
                 if stopped {
-                    self.pool.release(p).await;
                     s.binding = None;
                     s.pending = None;
                 } else {
@@ -737,7 +745,10 @@ impl Entry {
         if tool == "stack_logs" {
             let requested = a["service"].as_str().unwrap_or_default();
             let count = a["lines"].as_u64().unwrap_or(50).min(200) as usize;
-            if let Some(binding) = &s.binding
+            let binding = s.binding.clone();
+            let events = s.events.clone();
+            drop(s);
+            if let Some(binding) = &binding
                 && valid
                 && let Ok(lines) = self.pool.private_logs(p, binding, requested).await
                 && (!lines.is_empty() || requested != service)
@@ -752,7 +763,7 @@ impl Entry {
                 return fail("ACCESS_DENIED", "Only verified private services have logs.");
             }
             return ok(
-                json!({"service":service,"lines":s.events.iter().skip(s.events.len().saturating_sub(count)).collect::<Vec<_>>(),"truncated":s.events.len()>count}),
+                json!({"service":service,"lines":events.iter().skip(events.len().saturating_sub(count)).collect::<Vec<_>>(),"truncated":events.len()>count}),
             );
         }
         let previous = s.clone();

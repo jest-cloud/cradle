@@ -537,7 +537,7 @@ def main():
             git += ["-c", "user.email=test@example.test"]
             for step in (
                 ["init", "-q", "-b", "main"],
-                ["add", "-A"],
+                ["add", "-A", "-f"],
                 ["commit", "-qm", "Start"],
                 ["worktree", "add", "-q", "-b", "branch", branch],
             ):

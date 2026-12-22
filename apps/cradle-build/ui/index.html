@@ -210,6 +210,16 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #sample .scenarios button{transition:none}
 #sample button:disabled{opacity:.65}#sample .scenarios [aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
 @media(max-width:940px){.project>.pad{padding:12px 14px}.project h2{font-size:17px}.project .pad button{padding:6px 8px}}
+.review-head{display:flex;gap:8px 22px;flex-wrap:wrap;margin-top:10px;font-size:14px;color:var(--gray)}.review-head b{color:var(--ink);font-weight:600}
+.review-part{padding:18px 22px 20px}.review-part>h2{font-size:17px}
+.ask{padding:15px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:6px 26px}
+.review-part>h2+.ask{border:0;padding-top:12px}.ask:last-child{padding-bottom:0}.ask p{margin-top:3px}.ask.warn h3{color:var(--orange)}
+.ask code{display:block;color:var(--ink);background:#eef3ec;border-radius:7px;padding:7px 10px;overflow-wrap:anywhere}.ask code+code,.ask small+code{margin-top:5px}.ask small{display:block;margin-top:9px;text-transform:none;letter-spacing:0;font-family:inherit;font-size:12px}
+.ask small:first-child{margin-top:0}.runs{width:100%;border-collapse:collapse;margin:10px 0 0;font:14px/1.4 'Avenir Next',Avenir,sans-serif;table-layout:fixed}
+.runs :is(th,td){text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-top:1px solid var(--line);font-weight:400;overflow-wrap:anywhere;background:none}
+.runs thead th{border:0;padding-block:0 6px;font-size:12px;color:var(--gray)}.runs tbody th{font-weight:620;font-size:14px;color:var(--ink)}.runs :is(th,td):last-child{text-align:right;padding-right:0;width:92px}.runs td span{display:block;color:var(--gray);font-size:13px}
+.fold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.fold summary{cursor:pointer;font-size:14px;color:var(--green);font-weight:600}.fold h3{margin-top:14px}.fold p{margin-top:4px}.facts{display:grid;grid-template-columns:200px minmax(0,1fr);gap:5px 18px;margin:6px 0 0;font-size:14px;color:var(--gray)}.facts dd{margin:0;font:12px/1.7 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+@media(max-width:700px){.ask{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -1104,47 +1114,54 @@ function projects(m){
  },2500);
 }
 // What someone approves about one service, in the order it matters to them.
-function reviewService(v){
- const line=(text,kind)=>'<p'+(kind?' class="'+kind+'"':'')+'>'+text+'</p>';
- const list=x=>escapeText(x.join(', '));
- const place=v.scope==='worktree'?'Private to this worktree':v.scope==='project'?'Shared by this project\'s worktrees':'Shared by every project on this Mac';
- const command=words=>escapeText(words.length===3&&words[0]==='/bin/sh'&&words[1]==='-c'?words[2]:words.join(' '));
- let text=line(v.build?'Builds <span class="mono">'+escapeText(v.build)+'</span> with its '+escapeText(v.dockerfile||'Dockerfile')+'. The build gets the files that Git tracks there and can download packages. Later edits build without another review.':'<span class="mono">'+escapeText(v.image)+'</span>');
- if(v.sharing){
-  text+=line(v.separate==='setup'?'For each worktree, Cradle runs this command in the service once. The project uses it to give the worktree its own data.':
-   v.separate==='name'?'The project keeps worktrees apart by using each one\'s own name in the services that connect. Cradle doesn\'t check this.':
-   'Every worktree reads and writes the same data. One branch can change or delete what another needs.',v.separate==='none'?'notice':'');
-  if(v.sharing.setup?.length)text+=line(command(v.sharing.setup),'mono');
-  if(v.sharing.remove?.length)text+=line('If setup is interrupted, Cradle runs this before trying again.')+line(command(v.sharing.remove),'mono');
- }else if(v.scope!=='worktree')text+=line('It joins the network of each project that uses it. Check that it keeps no data.');
- if(v.reason)text+=line(escapeText(v.reason),'notice');
- if(v.linked)text+=line('Linked from '+escapeText(v.linked.root+' / '+v.linked.source),'mono');
- if(v.mounts?.length)text+=line(v.sharing?'Copies these files from the checkout. If one changes, this worktree gets a new copy of the service with new data, after another review.':'Copies these files from the checkout and keeps them up to date. New edits run without another review. Only files that Git lists are copied, without ones that usually hold secrets.')+v.mounts.map(([from,to])=>line(escapeText(from+' → '+to),'mono')).join('');
- if(v.supplies?.length)text+=line('Gets these files when it starts. Cradle never shows what they contain.')+v.supplies.map(([from,to])=>line(escapeText((from||'From a setting')+' → '+to),'mono')).join('');
- if(v.once)text+=line('Runs to the end at each start, before the services that wait for it.');
- if(v.flags?.length)text+=line(escapeText(v.flags.join(' ')),'mono');
- if(v.live_reload)text+=line('Allow live reload into <strong>'+escapeText(v.live_reload.target)+'</strong> on this private service. Future edits to these files can run without another review. Cradle copies them after the build, before startup and on save.','notice')+line(escapeText(v.live_reload.files.join(' · ')),'mono');
- if(v.volumes?.length)text+=line('Keeps data in '+list(v.volumes));
- if(v.healthy?.length)text+=line('Waits until healthy · '+list(v.healthy));
- if(v.dependencies.length)text+=line('Starts after '+list(v.dependencies));
- return '<div class="livebox"><strong>'+escapeText(v.service)+'</strong> <small>'+escapeText(place+' · '+v.estimate_mib+' MiB')+'</small>'+text+'</div>';
+// What someone has to decide about, and nothing else.
+function reviewAsks(p){
+ const project=p.service.split('.')[0],asks=[];
+ const ask=(title,text,side='',warn='')=>asks.push('<div class="ask '+warn+'"><div><h3>'+title+'</h3><p>'+text+'</p></div><div>'+side+'</div></div>');
+ const code=x=>'<code>'+escapeText(x)+'</code>';
+ const command=words=>code(words.length===3&&words[0]==='/bin/sh'&&words[1]==='-c'?words[2]:words.join(' '));
+ for(const v of p.compose){
+  const name=escapeText(v.service),all=name+' is shared by '+escapeText(project)+'’s worktrees';
+  if(v.sharing&&v.separate==='setup')ask(all,'Each worktree gets its own data in it. The project’s own command sets that up.','<small>Runs in '+name+' once for each worktree</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>Undoes a setup that was interrupted</small>'+command(v.sharing.remove):''));
+  else if(v.sharing&&v.separate==='name')ask(all,'The app has to use each worktree’s name to keep data apart. Cradle can’t check that it does.');
+  else if(v.sharing)ask(all,'Every worktree reads and writes the same data. One branch can change or delete what another needs.','','warn');
+  else if(v.scope!=='worktree')ask(name+' is shared by '+(v.scope==='project'?escapeText(project)+'’s worktrees':'every project on this Mac'),'It joins the network of each project that uses it. Check that it keeps no data.');
+  if(v.live_reload)ask(name+' takes live edits','Changes to these files run without another review.',code(v.live_reload.files.join(' · '))+'<small>Copied into '+escapeText(v.live_reload.target)+'</small>');
+  if(v.linked)ask(name+' comes from another checkout','This environment runs its own copy of it.',code(v.linked.root+' / '+v.linked.source));
+ }
+ const s=p.settings;
+ if(s?.names.length||s?.files.length)ask('It reads settings that can hold secrets','Cradle passes the values only to the services that ask, and never saves or shows them. Use development credentials.',(s.names.length?'<small>From .env</small>'+code(s.names.join(', ')):'')+(s.files.length?'<small>Whole files</small>'+code(s.files.join(', ')):''));
+ return asks.join('');
 }
-function reviewSettings(s){
- if(!s?.names.length&&!s?.files.length)return '';
- const from=[s.names.length?'<p>From .env · <span class="mono">'+escapeText(s.names.join(', '))+'</span></p>':'',s.files.length?'<p>Every setting in · <span class="mono">'+escapeText(s.files.join(', '))+'</span></p>':''].join('');
- return '<h3>Settings</h3><div class="livebox">'+from+'<p>Cradle reads these files from this checkout, or from the main one when this one has none. It gives the values only to the services that ask for them, and never saves or shows them. Those services can use the internet, so use development credentials.</p></div>';
+function reviewRow(v,web,project){
+ const folder=v.build==='.'||v.build==='./'?'this folder':v.build;
+ const notes=[v.service===web&&'Opens in your browser',v.once&&'Runs once at each start',v.reason&&escapeText(v.reason)].filter(Boolean);
+ const users=v.scope==='worktree'?'This worktree':v.scope==='project'?'All '+escapeText(project)+' worktrees':'Every project';
+ return '<tr><th scope="row">'+escapeText(v.service)+'</th><td>'+(v.build?'Built from '+escapeText(folder):escapeText(v.image))+notes.map(n=>'<span>'+n+'</span>').join('')+'</td><td>'+users+'</td><td>'+escapeText(v.estimate_mib??'—')+' MiB</td></tr>';
+}
+function reviewDetails(v){
+ const line=(label,items)=>items?.length?'<dt>'+label+'</dt><dd>'+items.map(escapeText).join('<br>')+'</dd>':'';
+ const text=(v.build?line('Dockerfile',[(v.build.replace(/\/$/,'')+'/'+(v.dockerfile||'Dockerfile')).replace(/^\.\//,'')]):'')+
+  line(v.sharing?'Files (a change makes a new shared service)':'Files kept up to date',v.mounts?.map(m=>m.join(' → ')))+
+  line('Files given at the start',v.supplies?.map(([from,to])=>(from||'A setting')+' → '+to))+line('Keeps data in',v.volumes)+line('Starts after',v.dependencies?.length?[v.dependencies.join(', ')]:[])+line('Container options',v.flags?.length?[v.flags.join(' ')]:[]);
+ return text?'<h3>'+escapeText(v.service)+'</h3><dl class="facts">'+text+'</dl>':'';
 }
 function reviewProject(p,manager){
  tabs('projects');
- el.innerHTML=heading('Local approval','Review checkout','Approve only projects whose application and test code you trust.','')+
- '<p class="mono tip">Manager · '+escapeText(manager||projectsData?.development||'Host')+'</p>'+
- '<section class="panel pad project"><h2>'+escapeText(p.service)+'</h2><p class="mono">'+escapeText(p.root)+'</p>'+
- '<h3>Services</h3><p>Only the app opens a port on this Mac. Services can use the internet and reach servers running on this Mac.</p>'+p.compose.map(reviewService).join('')+reviewSettings(p.settings)+(p.notes?.length?'<h3>Works differently here</h3><div class="livebox">'+p.notes.map(n=>'<p>'+escapeText(n)+'</p>').join('')+'</div>':'')+
- '<h3>'+(manager||projectsData?.development?'What this worktree can do':'What connected agents can do')+'</h3><p>Start the environment, read lifecycle events, run '+p.checks.map(escapeText).join(' and ')+', and keep the environment awake for 30 minutes after Cradle verifies HTTPS. App code runs with network access. Cradle uses your trusted local certificate authority for this hostname.</p>'+
- '<p class="address">'+escapeText(p.host)+'</p></section><div class="tools review">'+projectButton('list','Cancel')+projectButton('approve','Approve checkout','primary')+'</div>';
+ const [project,...rest]=p.service.split('.'),web=rest.join('.')||project,asks=reviewAsks(p);
+ const total=p.compose.reduce((n,v)=>n+(v.once?0:v.estimate_mib||0),0),host=manager||projectsData?.development;
+ const fold=(title,body)=>'<details class="fold"><summary>'+title+'</summary>'+body+'</details>';
+ el.innerHTML=heading('Local approval','Review '+escapeText(project),'Approve it only if you trust its code.','')+
+ '<div class="review-head"><span class="mono">'+escapeText(p.root)+'</span>'+(p.branch?'<span>Branch <b>'+escapeText(p.branch)+'</b></span>':'')+(host?'<span>Manager <b>'+escapeText(host)+'</b></span>':'')+'</div>'+
+ (asks?'<section class="panel review-part"><h2>Check before you approve</h2>'+asks+'</section>':'')+
+ '<section class="panel review-part"><h2>What runs</h2><table class="runs"><thead><tr><th>Service</th><th>From</th><th>Used by</th><th>Memory</th></tr></thead><tbody>'+
+ [...p.compose].sort((a,b)=>(b.service===web)-(a.service===web)).map(v=>reviewRow(v,web,project)).join('')+'</tbody></table>'+
+ fold('Files, data and start order',p.compose.map(reviewDetails).join(''))+
+ fold('How Cradle runs it','<p>'+(p.notes||[]).map(escapeText).concat('The app opens at '+escapeText(p.host)+' over local HTTPS.','Services can use the internet and reach servers on this Mac. They can’t see your files, except the ones copied in.','Cradle copies only files that Git lists, without ones that usually hold secrets. Later edits run without another review. A new Compose file or Dockerfile needs one.',
+  (host?'This worktree':'Connected agents')+' can start it, read its events, run '+(p.checks.map(escapeText).join(' and ')||'its checks')+' and keep it awake for 30 minutes.').join('</p><p>')+'</p>')+
+ '</section><div class="tools review"><p>'+p.compose.length+(p.compose.length===1?' service':' services')+', about '+total.toLocaleString('en-US')+' MiB</p>'+projectButton('list','Cancel')+projectButton('approve','Approve','primary')+'</div>';
  projectActions();
 }
-
 
 window.receive=message=>{
  if(message.kind==='quit-review'){reviewQuit(message);return}
@@ -1400,7 +1417,7 @@ function testProjectFilter(){
 function testSettingsAndLinks(){
  const check=(ok,desc)=>{if(!ok)throw Error('Settings and links · '+desc)};
  const scope='abc-345',prefix='project-scope-'+scope+':';
- const app={id:'env_1234567890abcdef',root:'/sample/store',state:'sleeping',can_retire:true,
+ const app={id:'env_1234567890abcdef',service:'store.web',host:'store.localhost',root:'/sample/store',state:'sleeping',can_retire:true,
   compose:[{service:'pdf',link_target:true}],instances:[{name:'pdf',scope:'project',key:'shared'},{name:'secret',scope:'worktree',key:'private'}]};
  const peer={id:'env_abcdef1234567890',root:'/sample/<img>',state:'stopped',can_retire:true,
   compose:[{service:'renderer',link_source:true}]};
@@ -1466,18 +1483,18 @@ function testSettingsAndLinks(){
  check($('policyText').value===draft.draft&&!$('project-config-save'),'editing cannot save without a review');
  reviewProject({...app,checks:[],compose:[{service:'web',scope:'worktree',build:'./web',files:3,dependencies:[],
    live_reload:{target:'/app',files:['src/title.ts','src/<img>.css']}}]});
- check($('project-approve')&&el.textContent.includes('Allow live reload into /app')&&el.textContent.includes('src/title.ts · src/<img>.css')&&!el.querySelector('img'),'review exact live files and destination');
+ check($('project-approve')&&el.textContent.includes('Copied into /app')&&el.textContent.includes('run without another review')&&el.textContent.includes('src/title.ts · src/<img>.css')&&!el.querySelector('img'),'review exact live files and destination');
  const db={service:'db',scope:'project',image:'any/server:1',estimate_mib:256,dependencies:[],sharing:{setup:['/bin/sh','-c','make "$CRADLE_NAME" <b>'],remove:['undo','now']},separate:'setup'};
  const shown=row=>{reviewProject({...app,checks:[],compose:[row]});return el.textContent};
  let words=shown(db);
- check(words.includes("Shared by this project's worktrees")&&words.includes('make "$CRADLE_NAME" <b>')&&words.includes('undo now')&&!el.querySelector('.livebox b'),'review shared data and its exact commands');
- check(shown({...db,sharing:{setup:[],remove:[]},separate:'none'}).includes('Every worktree reads and writes the same data')&&el.querySelector('.livebox .notice'),'warn when worktrees share the same data');
+ check(words.includes('db is shared by')&&words.includes('make "$CRADLE_NAME" <b>')&&words.includes('undo now')&&!el.querySelector('code b'),'review shared data and its exact commands');
+ check(shown({...db,sharing:{setup:[],remove:[]},separate:'none'}).includes('Every worktree reads and writes the same data')&&el.querySelector('.ask.warn'),'warn when worktrees share the same data');
  words=shown({...db,sharing:{setup:[],remove:[]},separate:'name'});
- check(words.includes("Cradle doesn't check this")&&!words.includes('the same data'),'data that the project separates by name');
- check(shown({service:'web',scope:'worktree',build:'./web',files:3,dependencies:['db'],mounts:[['./src','/app/<i>']]}).includes('./src → /app/<i>')&&!el.querySelector('.livebox i'),'review copied folders');
+ check(words.includes('Cradle can’t check that it does')&&!words.includes('the same data'),'data that the project separates by name');
+ check(shown({service:'web',scope:'worktree',build:'./web',files:3,dependencies:['db'],mounts:[['./src','/app/<i>']]}).includes('./src → /app/<i>')&&!el.querySelector('.fold i')&&!el.querySelector('.ask'),'review copied folders');
  reviewProject({...app,checks:[],compose:[{service:'migrate',scope:'worktree',image:'any',estimate_mib:256,dependencies:[],supplies:[['db/<i>.txt','/run/secrets/db']],once:true}],notes:['Cradle opens web. <u>'],settings:{names:['API_KEY','<b>'],files:['config/app.env']}});
- check(el.textContent.includes('Runs to the end')&&el.textContent.includes('db/<i>.txt → /run/secrets/db')&&el.textContent.includes('Cradle opens web. <u>'),'review one-time services, files and notes');
- check(el.textContent.includes('API_KEY, <b>')&&el.textContent.includes('config/app.env')&&el.textContent.includes('never saves or shows them')&&!el.querySelector('.livebox b'),'review the names of settings');
+ check(el.textContent.includes('Runs once at each start')&&el.textContent.includes('db/<i>.txt → /run/secrets/db')&&el.textContent.includes('Cradle opens web. <u>'),'review one-time services, files and notes');
+ check(el.textContent.includes('API_KEY, <b>')&&el.textContent.includes('config/app.env')&&el.textContent.includes('never saves or shows them')&&!el.querySelector('code b'),'review the names of settings');
  projects({...m,asOf:new Date()});
 
  el.querySelector('[data-view="environments"]').click();

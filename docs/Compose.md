@@ -46,6 +46,7 @@ services:
 Mount the source folder under `volumes`, as `web` does above. The private VM never sees your Mac's disk. Cradle copies the folder in and sends each edit within a few seconds.
 
 - Only files that Git tracks, or would offer to add, are copied. Cradle skips ignored files and names that usually hold secrets, such as `.env`, `*.pem` and `*.key`.
+- If the Compose file mounts one file that isn’t copied, Cradle asks you to list it under `secrets` or `configs` instead. A mounted folder that doesn’t exist yet starts empty.
 - Files that the container writes stay in the container. They never come back to your checkout.
 - A mounted folder can hold up to 20,000 files and 512 MiB.
 

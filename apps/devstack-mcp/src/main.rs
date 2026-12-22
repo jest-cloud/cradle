@@ -372,10 +372,12 @@ async fn desktop_start(state: &Path, root: &str) -> Result<Value> {
     if plan["ok"] != true {
         return Ok(plan);
     }
-    ensure!(
-        plan["data"]["blockers"] == json!([]),
-        "Resolve the plan blockers before starting."
-    );
+    if let Some(blocker) = plan["data"]["blockers"].get(0) {
+        anyhow::bail!(
+            "Can't start yet. {}",
+            blocker["message"].as_str().unwrap_or("Check the plan.")
+        );
+    }
     let started = request(state, &key, "stack_start",
         json!({"worktree":root,"plan_id":plan["data"]["plan_id"],"request_id":project::id("start")})).await?;
     if started["ok"] != true {
