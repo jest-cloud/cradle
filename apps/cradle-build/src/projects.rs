@@ -484,9 +484,19 @@ impl Projects {
                         target(scope).await? == manager,
                         "The selected manager changed."
                     );
-                    let project = call_at(&manager, &["--discover", &path]).await.context(
-                        "Choose a Git checkout with a Compose file that Cradle can read.",
-                    )?;
+                    let project = match call_at(&manager, &["--discover", &path]).await {
+                        Ok(project) => project,
+                        Err(error) => {
+                            // The folder picker adds a trailing slash. Match only
+                            // the exact root in the existing Git worktree list.
+                            let root = Path::new(&path).canonicalize().ok();
+                            let reason = error.to_string();
+                            return Ok(json!({
+                                "kind":"checkout-error", "scope":scope, "root":root,
+                                "error":reason.strip_prefix("Error: ").unwrap_or(&reason)
+                            }));
+                        }
+                    };
                     // Keep the picker result and manager together until approval.
                     let mut review = json!({"kind":"candidate","project":project});
                     if scope.is_some() {

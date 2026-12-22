@@ -1166,6 +1166,32 @@ function reviewProject(p,manager){
  projectActions();
 }
 
+// A selected checkout can have different Compose files from the other
+// branches of the same repository. Offer navigation, never a substitute
+// approval or an automatic start. Refresh before showing any controls.
+function checkoutError(message){
+ tabs('projects');
+ const group=projectsData?.repositories?.find(rows=>rows.some(row=>row.root===message.root));
+ const manager=message.scope==null?projectsData:projectsData?.labs?.find(l=>l.id===message.scope);
+ const available=group&&manager?.projects?.filter(p=>!p.missing&&group.some(row=>row.root===p.root));
+ const existing=available?.length;
+ el.innerHTML='<div class="panel status"><h2>Couldn’t add this checkout</h2><p id="checkoutRoot"></p><p id="failure"></p>'+
+  (existing?'<p id="knownBranches"></p>':'')+
+  '<div class="tools">'+projectButton('list','Back to projects')+
+  (existing?btn('viewExisting','Show environments','primary'):'')+'</div></div>';
+ $('checkoutRoot').textContent=message.root||'';
+ $('failure').textContent=message.error;
+ if(existing){
+  $('knownBranches').textContent='Already in Cradle for this repository · '+available.map(p=>p.branch||p.root).join(', ');
+  $('viewExisting').onclick=()=>{
+   selectedRepo=group[0].root;
+   projectView='environments';
+   send('project-list');
+  };
+ }
+ projectActions();
+}
+
 window.receive=message=>{
  if(message.kind==='quit-review'){reviewQuit(message);return}
  if(message.kind==='progress'){
@@ -1179,6 +1205,7 @@ window.receive=message=>{
  if(message.kind==='placement'||message.kind==='diagnosis')reviewControl(message);
  if(message.kind==='candidate')reviewProject(message.project,message.manager);
  if(message.kind==='project-note')projects({...projectsData,note:message.note});
+ if(message.kind==='checkout-error')checkoutError(message);
  if(message.kind==='project-error'){
    tabs('projects');
    el.innerHTML='<div class="panel status"><h2>Project action paused</h2><p id="failure"></p>'+projectButton('list','Back to projects','primary')+'</div>';
@@ -1385,6 +1412,13 @@ function testProjectFilter(){
  projectView='worktrees';
  projects(m);
  check(count('worktrees')==='5'&&count('environments')==='3'&&count('containers')==='4','all projects and distinct worktrees');
+ checkoutError({root:'/other/app',error:'Several services publish a port <img>'});
+ check($('viewExisting')&&$('knownBranches').textContent.includes('feat/shop')&&!el.querySelector('img,#project-approve'),'show enrolled sibling without granting access');
+ checkoutError({root:'/unrelated/app',error:'Missing Compose file'});
+ check(!$('viewExisting'),'do not match by folder name');
+ checkoutError({root:app.root,scope:linked.id,error:'Missing Compose file'});
+ check(!$('viewExisting'),'do not suggest a checkout from a different manager');
+ projects(m);
  check($('repoOption2').textContent==='/other/app','disambiguate repositories with the same name');
  $('projectFilter').click();
  key('ArrowDown');
