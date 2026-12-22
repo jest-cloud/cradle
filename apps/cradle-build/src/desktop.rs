@@ -239,7 +239,7 @@ fn make_view(
 pub fn launch(test: bool) -> Result<()> {
     if update::misplaced() && !test {
         std::process::Command::new("/usr/bin/osascript")
-            .args(["-e", r#"display dialog "Move Cradle to your Applications folder, then open it from there. Codex and Claude need it to stay in one place." with title "Cradle" buttons {"OK"} default button "OK""#])
+            .args(["-e", r#"display dialog "Drag Cradle to your Applications folder in Finder, then open it from there. Codex and Claude need it to stay in one place.\n\nIf it is already there, macOS is running a temporary copy. Drag Cradle to the desktop and back to Applications." with title "Cradle" buttons {"OK"} default button "OK""#])
             .status()?;
         return Ok(());
     }

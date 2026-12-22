@@ -51,7 +51,7 @@ fn state_dir(exe: &Path, home: Option<&Path>) -> Result<PathBuf> {
             && !exe
                 .components()
                 .any(|c| c.as_os_str() == "AppTranslocation"),
-        "Move Cradle to the Applications folder, then open it again."
+        "Drag Cradle to the Applications folder in Finder, then open it again. If it is already there, drag it out and back."
     );
     Ok(installed_state(home.context("missing home")?))
 }
