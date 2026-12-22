@@ -14,8 +14,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const FILES: usize = 20_000;
-const BYTES: u64 = 512 * 1024 * 1024;
+pub(super) const FILES: usize = 20_000;
+pub(super) const BYTES: u64 = 512 * 1024 * 1024;
 
 /// What to change in one container.
 pub struct Upload {
