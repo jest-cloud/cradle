@@ -25,7 +25,7 @@ Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your
 
 ## How do I check the UI?
 
-Ask each Codex session to start its environment, run the checks and share the app URL. Open the link in the reply or choose **Open site** under **Projects → Environments**. Both open the same local HTTPS address. See the [example workflow](docs/Example-catalog.md).
+Ask each Codex session to start its environment, run the checks and share the app URL. Open the link in the reply or choose **Open site** under **Projects → Environments**. Both open the same local HTTPS address. See the [example workflow](docs/Example-catalog.md). On macOS 15, use Chrome, Firefox or Edge, because Safari there can't open `.localhost` addresses. Safari on macOS 26 can.
 
 | Codex session | Example app URL | What to check |
 | --- | --- | --- |
