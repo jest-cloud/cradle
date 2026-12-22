@@ -140,6 +140,35 @@ def main():
             body, code = probe(url)
             assert code == "200" and int(body.split()[1]) > second, body
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
+        if len(paths) > 1:
+            # Kill the manager while one project sleeps and the other runs.
+            asleep, awake = paths[0], paths[1]
+            url, other = row(awake)["url"], row(asleep)["url"]
+            before = int(probe(url)[0].split()[1])
+            bridge("--sleep", asleep)
+            daemon.kill()
+            daemon.wait()
+            daemon = sp.Popen([exe, "--daemon"])
+            for _ in range(200):
+                if sp.run([exe, "--list"], capture_output=True).returncode == 0:
+                    break
+                time.sleep(0.1)
+            assert row(awake)["state"] == "ready", row(awake)
+            assert int(probe(url)[0].split()[1]) > before
+            bridge("--start", asleep)
+            ready(asleep)
+            kept = int(probe(other)[0].split()[1])
+            assert kept > 3, kept
+            print("Crash recovery kept the running and the sleeping project", flush=True)
+            # A changed setting makes a new container, as it does in Compose.
+            bridge("--sleep", awake)
+            file = awake / "compose.yaml"
+            file.write_text(file.read_text() + "    environment: {CHANGED: yes}\n")
+            bridge("--approve", awake, bridge("--discover", awake)["approval"])
+            bridge("--start", awake)
+            fresh = int(probe(ready(awake))[0].split()[1])
+            assert fresh < before, (fresh, before)
+            print("A changed service got a new container", flush=True)
         passed = True
     finally:
         for path in paths:
