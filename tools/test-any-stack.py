@@ -271,6 +271,8 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
     print("Private test directory", root, flush=True)
     exe, state = root / "devstack-mcp", root / "state"
+    # Leave port 443 to the Cradle that this Mac uses.
+    (root / ".cradle-worktree").touch()
     shutil.copy2(args.binary, exe)
     (state / "cache").mkdir(parents=True)
     cache = args.binary.parent / "state/cache/lighter.tgz"

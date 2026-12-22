@@ -76,6 +76,8 @@ def main():
 
     lab = runpy.run_path(str(Path(__file__).with_name("test-compose.py")))
     state = root / "state"
+    # Leave port 443 to the Cradle that this Mac uses.
+    (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
     for name in ("lighter.tgz", "docker-buildx"):
         cached = args.binary.parent / "state/cache" / name
