@@ -83,9 +83,10 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        Some("--ui-test") => desktop::launch(true),
-        None => desktop::launch(false),
-        Some(a) if a.starts_with("-psn_") => desktop::launch(false),
+        Some("--ui-test") => desktop::launch(true, false),
+        Some("--updated") => desktop::launch(false, true),
+        None => desktop::launch(false, false),
+        Some(a) if a.starts_with("-psn_") => desktop::launch(false, false),
         _ => anyhow::bail!("Unknown option"),
     }
 }

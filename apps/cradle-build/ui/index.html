@@ -382,6 +382,7 @@ function send(action){
  busy=true;
  if(action==='project-approve'){projectView='environments';selectedRepo=''}
  if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
+ if(action==='project-update'&&$('projectNote'))$('projectNote').textContent='Checking for a new version…';
  if(action==='study'){
   el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Measuring Lighter</h2><p id="sampleCount" style="margin:14px auto 20px">Preparing the temporary VM…</p>'+btn('interrupt','Cancel and clean up')+'</section>';
   $('interrupt').onclick=()=>{window.ipc.postMessage('cancel');$('interrupt').disabled=true;$('sampleCount').textContent='Stopping the temporary VM…'};
@@ -1015,17 +1016,18 @@ function agentsPanel(m){
 function appPanel(m){
  const app=m.app;
  if(!app?.installed)return '';
- const update=!app.updates?'':app.available?projectButton('update-install','Update to '+escapeText(app.available),'primary'):projectButton('update-check','Check for updates','tool');
+ const update=!app.updates?'':projectButton('update',app.available?'Update to '+escapeText(app.available):'Check for updates',app.available?'primary':'tool');
  return '<section class="panel pad"><div class="flex spread"><h3>Cradle '+escapeText(app.version)+'</h3><div class="tools">'+update+projectButton('uninstall','Uninstall','tool')+'</div></div>'+
-  (app.available?'<p>Cradle reopens after the update. Running environments stay up.</p>':'')+'</section>';
+  (app.updates?'<p>Cradle installs a new version and reopens. Running environments stay up.</p>':'')+'</section>';
 }
 function settingsPanel(m){
  const trust=m.trust==='conflict'?'<p class="tip">Local signing identity changed. Check Keychain Access before enabling new environments.</p>':
   '<div class="panel pad flex spread"><h3>Local HTTPS</h3>'+(m.trust==='existing'?'<p>Existing trusted authority</p>':m.trust==='owned'?projectButton('untrust','Remove Cradle trust'):projectButton('trust',m.trust==='repair'?'Repair trust':'Set up HTTPS','primary')+
   (m.trust==='repair'?projectButton('untrust','Remove Cradle trust'):'') )+'</div>';
  const client=(key,label)=>'<div class="tools"><i class="dot '+(m[key]?'':'idle')+'"></i><strong>'+label+'</strong>'+(m[key]?projectButton('disconnect-'+key,'Disconnect','tool'):projectButton(key,'Connect','tool'))+projectButton('skills-'+key,'Install skills','tool')+projectButton('remove-'+key,'Remove skills','tool')+'</div>';
- return runtimePanel(m)+trust+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
-  '<p class="tip">Paste a copied prompt into Codex or Claude Desktop’s Code tab in the approved checkout. Connected agents use the host manager.</p>'+appPanel(m);
+ const app=appPanel(m),first=m.app?.available;
+ return (first?app:'')+runtimePanel(m)+trust+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
+  '<p class="tip">Paste a copied prompt into Codex or Claude Desktop’s Code tab in the approved checkout. Connected agents use the host manager.</p>'+(first?'':app);
 }
 let projectView='';
 function showPage(view,jump){
@@ -1429,7 +1431,9 @@ function testSettingsAndLinks(){
  el.querySelector('[data-view="settings"]').click();
  const settings=el.querySelector('[data-page="settings"]');
  const packaged={version:'0.1.8',installed:true,updates:true,available:null};
- check(!appPanel({})&&!appPanel({app:{version:'0.1.0',installed:false}})&&appPanel({app:packaged}).includes('project-update-check')&&appPanel({app:{...packaged,available:'0.1.9'}}).includes('project-update-install'),'updates only in an installed app');
+ check(!appPanel({})&&!appPanel({app:{version:'0.1.0',installed:false}})&&appPanel({app:packaged}).includes('Check for updates')&&appPanel({app:{...packaged,available:'0.1.9'}}).includes('Update to 0.1.9'),'updates only in an installed app');
+ const page=available=>settingsPanel({...m,app:{...packaged,available}});
+ check(page('0.1.9').startsWith(appPanel({app:{...packaged,available:'0.1.9'}}))&&page(null).endsWith(appPanel({app:packaged}))&&page('0.1.9').split('id="project-update"').length===2,'an available update comes first');
  check(!settings.hidden&&$('project-untrust')&&$('saveLimits')&&settings.textContent.includes('pdf · project')&&!settings.textContent.includes('secret'),'host settings and shared services');
  check($('countLimit').valueAsNumber===3&&$('memoryLimit').valueAsNumber===2048,'saved limits');
  for(const [field,min,max] of [['countLimit',1,16],['memoryLimit',256,5120],['engineLimit',4096,16384]]){

@@ -106,9 +106,13 @@ async fn controller(
     let mut projects = crate::projects::Projects::default();
     let mut last = Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    if update::app().is_some() && !test {
+        // Commands wait for this, so none of them meets a manager that is restarting.
+        let _ = crate::projects::activate().await;
+    }
     if update::enabled() && !test {
         tokio::spawn(async {
-            // Offline Macs retry the next day. Installing is always the user's choice.
+            // Offline Macs retry the next day. This only looks, installing takes a click.
             let mut day = tokio::time::interval(Duration::from_secs(86400));
             loop {
                 day.tick().await;
@@ -236,7 +240,9 @@ fn make_view(
         .build(window)
 }
 
-pub fn launch(test: bool) -> Result<()> {
+/// `show` opens the window at once, as after an update. Otherwise Cradle starts
+/// in the menu bar.
+pub fn launch(test: bool, show: bool) -> Result<()> {
     if update::misplaced() && !test {
         std::process::Command::new("/usr/bin/osascript")
             .args(["-e", r#"display dialog "Drag Cradle to your Applications folder in Finder, then open it from there. Codex and Claude need it to stay in one place.\n\nIf it is already there, macOS is running a temporary copy. Drag Cradle to the desktop and back to Applications." with title "Cradle" buttons {"OK"} default button "OK""#])
@@ -302,6 +308,10 @@ pub fn launch(test: bool) -> Result<()> {
             let _ = timeout.send_event(Ui::Failure("UI test timeout".into()));
         });
     }
+    let reopen = events.create_proxy();
+    if show {
+        let _ = reopen.send_event(Ui::Menu("show".into()));
+    }
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -323,7 +333,7 @@ pub fn launch(test: bool) -> Result<()> {
                     // approval, switching tabs or interrupting an in-flight test.
                     if let Some(view) = &webview {
                         let _ = view.evaluate_script(if action == "update" {
-                            "projectView='settings';send('project-update-check')"
+                            "projectView='settings';send('project-update')"
                         } else {
                             "if (document.getElementById('projectNote')) send('project-list')"
                         });
@@ -364,6 +374,10 @@ pub fn launch(test: bool) -> Result<()> {
                         _ => (),
                     }
                 }
+            }
+            // Opening Cradle again in Finder or Spotlight brings its window back.
+            Event::Reopen { .. } => {
+                let _ = reopen.send_event(Ui::Menu("show".into()));
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

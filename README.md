@@ -19,7 +19,7 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 3. Connect Codex or Claude, install the skills, then reopen the client.
 4. Ask your agent to run the project in Cradle. If the project has no Compose file yet, the agent can draft one.
 
-Cradle checks for a new version when it opens and once a day. It sends no account or project details. **Settings → Check for updates** also works on demand, and you choose when to install. Environments keep running during an update.
+Cradle checks for a new version when it opens and once a day. It sends no account or project details. To update, choose **Check for Updates…** in the menu bar or in **Settings**. Cradle installs the new version and reopens. Environments keep running during an update.
 
 Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your environments to sleep and choose **Settings → Uninstall**. You can keep or delete the data.
 

@@ -163,8 +163,9 @@ async fn verify(current: &Path, new: &Path, release: &Release) -> Result<()> {
     Ok(())
 }
 
-/// Replace the bundle, then reopen it once this process exits. The manager and
-/// its environments keep running the old build until the user activates it.
+/// Replace the bundle, then reopen it once this process exits. An idle manager
+/// moves to the new build then. One with running environments stays until the
+/// user activates it.
 pub async fn install() -> Result<()> {
     let release = available().context("Check for updates first.")?;
     let app = app().context("Install Cradle in Applications first.")?;
@@ -222,7 +223,7 @@ fn reopen(app: &Path) -> Result<()> {
     std::process::Command::new("/bin/sh")
         .args([
             "-c",
-            r#"while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2""#,
+            r#"while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2" --args --updated"#,
             "cradle-update",
             &std::process::id().to_string(),
         ])

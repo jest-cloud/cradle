@@ -75,6 +75,12 @@ pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
 pub async fn summary() -> Result<Value> {
     Ok(call(&["--summary"]).await?["data"].take())
 }
+/// Move an idle manager to this build. It refuses while environments run, and
+/// the Environments page then offers the same step.
+pub async fn activate() -> Result<()> {
+    call(&["--activate"]).await?;
+    Ok(())
+}
 pub async fn shutdown() -> Result<()> {
     call(&["--quit"]).await?;
     Ok(())
@@ -382,15 +388,12 @@ impl Projects {
                     note = "HTTPS settings unchanged.";
                 }
             }
-            "update-check" if scope.is_none() => {
-                note = match update::check().await? {
-                    Some(_) => "An update is ready to install.",
-                    None => "Cradle is up to date.",
-                };
-            }
-            "update-install" if scope.is_none() => {
-                update::install().await?;
-                return Ok(json!({"kind":"exit"}));
+            "update" if scope.is_none() => {
+                if update::check().await?.is_some() {
+                    update::install().await?;
+                    return Ok(json!({"kind":"exit"}));
+                }
+                note = "Cradle is up to date.";
             }
             "uninstall" if scope.is_none() => {
                 return uninstall().await;
