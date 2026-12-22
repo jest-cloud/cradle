@@ -2,10 +2,7 @@
 //! paths, published Compose ports and project environment files are never used.
 use super::diagnostics::ServiceFailure;
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
-use crate::{
-    compose::{Health, Placement},
-    tenants::Access,
-};
+use crate::compose::{Health, Placement};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -117,7 +114,6 @@ fn private_volume(info: &serde_json::Value, owner: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct Graph {
-    grants: BTreeMap<(String, String), crate::tenants::Grant>,
     // Made by a start that has not finished. They hold nothing worth keeping.
     fresh: BTreeSet<String>,
     // Exact container ID, then the active environment IDs using it.
@@ -137,45 +133,25 @@ impl Graph {
         self.networks.get_mut(env).unwrap().1.push(key.into());
         Ok(())
     }
-    pub(super) fn restore(
-        &mut self,
-        p: &Project,
-        b: &super::Binding,
-        root: &std::path::Path,
-    ) -> Result<()> {
+    pub(super) fn restore(&mut self, p: &Project, b: &super::Binding) -> Result<()> {
         let env = p.env();
         self.networks
             .insert(env.clone(), (b.network.clone(), vec![]));
-        let rows = p.compose.as_ref().unwrap().plan(p, &b.private);
-        let access = Access::new(root, p, &rows)?;
+        let rows = p.compose.plan(p, &b.private);
         for row in rows {
-            if let Some(grant) = access
-                .account(&row.service)
-                .and_then(|account| account.grant())
-            {
-                self.grants.insert((env.clone(), row.key.clone()), grant);
-            }
             self.add(&env, &row.key, &b.containers[&row.key])?;
         }
         Ok(())
     }
 }
-// The engine has forgotten volatile adapter credentials. Reinstall every
-// consumer's scoped grant before bringing project processes back online.
 pub(super) async fn restart(
     vm: &Machine,
-    root: &std::path::Path,
     p: &Project,
     b: &super::Binding,
     started: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let r = p.compose.as_ref().unwrap();
-    let mut rows = r.plan(p, &b.private);
-    if !r.adapters.is_empty() {
-        ensure!(root.join("adapter.key").is_file());
-    }
-    let access = Access::new(root, p, &rows)?;
-    rows.sort_by_key(|r| access.account(&r.service).is_none());
+    let r = &p.compose;
+    let rows = r.plan(p, &b.private);
     let mut remaining = Duration::from_secs(120);
     let mut pending = BTreeMap::new();
     for row in rows {
@@ -198,9 +174,6 @@ pub(super) async fn restart(
             .context("Missing service binding")?
             .as_str();
         super::restart::start(vm, started, id).await?;
-        if let Some(account) = access.account(&row.service) {
-            account.provision(vm, id).await?;
-        }
         if let Some((port, path)) = r.probe(&row) {
             http_ready(
                 vm,
@@ -230,15 +203,30 @@ pub(super) async fn restart(
     }
     Ok(())
 }
+// Values go through a private file, so they never show in the process list.
+fn settings(env: &[(String, String)]) -> Result<Option<tempfile::NamedTempFile>> {
+    use std::io::Write;
+    if env.is_empty() {
+        return Ok(None);
+    }
+    let mut file = tempfile::NamedTempFile::new()?;
+    for (name, value) in env {
+        ensure!(
+            !value.contains(['\r', '\n', '\0']),
+            "The value of {name} has more than one line"
+        );
+        writeln!(file, "{name}={value}")?;
+    }
+    Ok(Some(file))
+}
 async fn create(
     vm: &Machine,
     p: &Project,
     row: &Placement,
     network: &str,
-    access: &Access,
     provision: &mut Provision<'_, impl StartJournal>,
 ) -> Result<(String, bool)> {
-    let recipe = p.compose.as_ref().unwrap();
+    let recipe = &p.compose;
     let source = recipe.image(&row.service);
     let launch = recipe.launch(p, &row.service);
     let built;
@@ -296,14 +284,10 @@ async fn create(
         ])
         .await?,
     )?;
-    let account = access.account(&row.service);
-    let mut covered: BTreeSet<_> = recipe
+    let covered: BTreeSet<_> = recipe
         .mounts(&row.service)
         .map(|(_, target)| target)
         .collect();
-    if let Some(tenant) = account {
-        covered.extend(tenant.volumes());
-    }
     // An image can declare folders that hold data. Compose gives those a new
     // volume each time. Keep one per worktree, so data survives sleep.
     let shares_data = recipe.sharing.contains_key(&row.service);
@@ -341,12 +325,6 @@ async fn create(
         let (volume, owner) = own(&format!("auto-{}", &name[..12]));
         storage.push((volume, target, owner));
     }
-    if let Some(tenant) = account {
-        for target in tenant.volumes() {
-            let owner = crate::project::hash(format!("adapter-{}-{target}", row.key));
-            storage.push((format!("cradle-data-{}", &owner[..32]), *target, owner));
-        }
-    }
     for (volume, target, identity) in storage {
         let owner = format!("cradle.owner={identity}");
         vm.engine(&["volume", "create", "--label", &owner, &volume])
@@ -373,17 +351,12 @@ async fn create(
         "no-new-privileges",
         "--cap-drop",
         "ALL",
+        "--init",
     ];
-    // The official Mongo entrypoint execs mongod after its private bootstrap.
-    // Keep that process as PID 1 so readiness cannot match the temporary daemon.
-    if account.is_none_or(|a| a.adapter != crate::tenants::Adapter::MongoDatabase) {
-        args.push("--init");
-    }
     // Files outside a volume survive sleep, as they do when Compose stops a
     // service. Live reload and shared services have their own rules.
-    let keep = (row.scope == "worktree" || shares_data)
-        && account.is_none()
-        && !recipe.live_reload.contains_key(&row.service);
+    let keep =
+        (row.scope == "worktree" || shares_data) && !recipe.live_reload.contains_key(&row.service);
     if row.scope == "worktree" && !keep {
         args.extend(["--network", network, "--network-alias", &row.service]);
     } else {
@@ -424,36 +397,30 @@ async fn create(
         kept = format!("{}={made_from}", cradle_engine::machine::KEPT);
         args.extend(["--label", &kept]);
     }
-    let env = access.env(recipe, &row.service, launch.env)?;
+    let env = settings(&launch.env)?;
     if let Some(env) = &env {
         args.extend([
             "--env-file",
             env.path().to_str().context("Invalid environment path")?,
         ]);
     }
-    if let Some(account) = account {
-        args.extend(account.options());
-        args.push(image);
-        args.extend(account.command());
-    } else {
-        // Official images often start as root, take ownership of their data
-        // folder and then drop to their own user. These are fewer than
-        // Docker's defaults, and nothing can gain more.
-        for capability in [
-            "CHOWN",
-            "DAC_OVERRIDE",
-            "FOWNER",
-            "KILL",
-            "NET_BIND_SERVICE",
-            "SETGID",
-            "SETUID",
-        ] {
-            args.extend(["--cap-add", capability]);
-        }
-        args.extend(launch.options.iter().map(String::as_str));
-        args.push(image);
-        args.extend(launch.arguments.iter().map(String::as_str));
+    // Official images often start as root, take ownership of their data
+    // folder and then drop to their own user. These are fewer than
+    // Docker's defaults, and nothing can gain more.
+    for capability in [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER",
+        "KILL",
+        "NET_BIND_SERVICE",
+        "SETGID",
+        "SETUID",
+    ] {
+        args.extend(["--cap-add", capability]);
     }
+    args.extend(launch.options.iter().map(String::as_str));
+    args.push(image);
+    args.extend(launch.arguments.iter().map(String::as_str));
     Ok((provision.container(vm, &row.key, &args).await?, true))
 }
 impl super::Pool {
@@ -463,7 +430,7 @@ impl super::Pool {
         worker: &Worker,
         new: &Snapshot,
     ) -> Result<()> {
-        let recipe = p.compose.as_ref().unwrap();
+        let recipe = &p.compose;
         let env = p.env();
         let mut uploads = Vec::new();
         // Live reload is only allowed on permanent worktree placements.
@@ -530,18 +497,13 @@ impl Runtime {
         root: &std::path::Path,
         provision: &mut Provision<'_, impl StartJournal>,
     ) -> Result<Worker> {
-        let r = p.compose.as_ref().unwrap();
+        let r = &p.compose;
         let env = p.env();
         ensure!(
             !self.compose.networks.contains_key(&env),
             "Environment already present"
         );
-        let mut rows = r.plan(p, private);
-        let access = Access::new(root, p, &rows)?;
-        // The fresh environment network has no clients during bootstrap.
-        // Adapters are leaves. Authenticate them before starting *any* project
-        // container, including unrelated services on this network.
-        rows.sort_by_key(|row| access.account(&row.service).is_none());
+        let rows = r.plan(p, private);
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
             .await?;
@@ -579,37 +541,20 @@ impl Runtime {
                             .await?
                             == "true"
                     );
-                    // A grant can outlive this network. Record its identity and the
-                    // exact borrowed container before making either change.
-                    let account = access.account(&row.service);
-                    let grant = account.and_then(|a| a.grant());
-                    provision.borrow(&row.key, &id, grant.clone()).await?;
+                    provision.borrow(&row.key, &id).await?;
                     self.vm
                         .engine(&["network", "connect", "--alias", &row.service, &network, &id])
                         .await?;
                     self.compose.add(&env, &row.key, &id)?;
-                    // Attachment alone does not grant access. No application has
-                    // started. Arm local cleanup even if provisioning later fails
-                    // after the server installed the user but before verification.
-                    if let Some(grant) = grant {
-                        self.compose
-                            .grants
-                            .insert((env.clone(), row.key.clone()), grant);
-                    }
-                    if let Some(account) = account {
-                        account.provision(&self.vm, &id).await?;
-                    }
                     id
                 } else {
-                    let (id, fresh) =
-                        create(&self.vm, p, &row, &network, &access, provision).await?;
+                    let (id, fresh) = create(&self.vm, p, &row, &network, provision).await?;
                     self.compose.add(&env, &row.key, &id)?;
                     if fresh {
                         self.compose.fresh.insert(id.clone());
                     }
-                    let bridged = row.scope != "worktree"
-                        || access.account(&row.service).is_none()
-                            && !r.live_reload.contains_key(&row.service);
+                    let bridged =
+                        row.scope != "worktree" || !r.live_reload.contains_key(&row.service);
                     if bridged {
                         self.vm
                             .engine(&["network", "connect", "--alias", &row.service, &network, &id])
@@ -657,14 +602,6 @@ impl Runtime {
                     self.vm.engine(&["start", &id]).await?;
                     if let Some(upload) = &upload {
                         self.clear_mounts(root, &row, &id, upload, &gone).await?;
-                    }
-                    if let Some(account) = access.account(&row.service) {
-                        account.provision(&self.vm, &id).await?;
-                        if let Some(grant) = account.grant() {
-                            self.compose
-                                .grants
-                                .insert((env.clone(), row.key.clone()), grant);
-                        }
                     }
                     id
                 };
@@ -867,13 +804,6 @@ impl Runtime {
                 .get_mut(key)
                 .context("Missing provider")?;
             ensure!(users.contains(&env));
-            // Consumer containers leave first. Revoke this identity before
-            // relinquishing a provider that might stay live for another user.
-            let member = (env.clone(), key.clone());
-            if let Some(grant) = self.compose.grants.get(&member) {
-                grant.revoke(&self.vm, id).await?;
-                self.compose.grants.remove(&member);
-            }
             if users.len() == 1 && !self.grace.providers.contains_key(key) {
                 self.vm.engine(&["stop", "-t", "8", id]).await?;
                 let kept = super::provision::keeps_files(&self.vm, id).await?;

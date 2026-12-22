@@ -134,9 +134,7 @@ fn write(root: &Path, base: &Path, file: &str, to: &Path) -> Result<()> {
 
 impl Project {
     pub fn mounts_code(&self) -> bool {
-        self.compose
-            .as_ref()
-            .is_some_and(|recipe| recipe.services.values().any(|s| !s.mounts.is_empty()))
+        self.compose.services.values().any(|s| !s.mounts.is_empty())
     }
 }
 

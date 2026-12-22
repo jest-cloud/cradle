@@ -9,7 +9,7 @@ use std::{
 
 const TURNED_OFF: &str = "Ask the user to choose Add checkout in Cradle → Projects, or to turn on Agents can add checkouts under Settings there.";
 const DESKTOP: &str = "Ask the user to choose Add checkout in Cradle → Projects and review it.";
-const PASS_APP: &str = "Call stack_add again with app set to the app's directory, relative to worktree. It needs its own package-lock.json, or one at the Git root of an npm workspace.";
+const COMPOSE: &str = "If the project has no Compose file, draft compose.yaml at the Git root from its own scripts and README, and show the user. Otherwise fix the field it names. Then call stack_add again.";
 
 /// A refusal whose text is safe to show to an agent.
 #[derive(Debug)]
@@ -60,77 +60,18 @@ pub(super) fn changed(root: &Path, p: &Project) -> Value {
     };
     failure(
         "APPROVAL_REQUIRED",
-        "This checkout's branch, app settings or dependencies changed since it was added.",
+        "This checkout's branch, Compose file or build files changed since it was added.",
         next,
     )
 }
 
-fn label(app: &Path) -> String {
-    if app.as_os_str().is_empty() {
-        ".".into()
-    } else {
-        app.display().to_string()
-    }
-}
-fn unsupported(folder: &str, err: &anyhow::Error) -> Refusal {
+fn unsupported(err: &anyhow::Error) -> Refusal {
     let reason = if err.is::<std::io::Error>() {
-        "Cradle found no supported app there.".to_owned()
+        "Cradle couldn't read its Compose file.".to_owned()
     } else {
-        err.to_string().chars().take(300).collect()
+        format!("{err:#}").chars().take(300).collect()
     };
-    Refusal::new(
-        "INVALID_POLICY",
-        format!("Couldn't add {folder}. {reason}"),
-        PASS_APP,
-    )
-}
-
-// An explicit choice comes first, then the app this checkout already uses,
-// then the Git root, then the app of another checkout of the repository.
-fn select(
-    path: &Path,
-    root: &Path,
-    app: Option<&str>,
-    existing: Option<&Project>,
-    siblings: &[Project],
-) -> Result<Project> {
-    if let Some(app) = app {
-        return Project::discover(&path.join(app)).map_err(|err| unsupported(app, &err).into());
-    }
-    if path != root
-        && let Ok(p) = Project::discover(path)
-    {
-        return Ok(p);
-    }
-    if let Some(old) = existing {
-        return Project::discover(&root.join(&old.app))
-            .map_err(|err| unsupported(&label(&old.app), &err).into());
-    }
-    let err = match Project::discover(root) {
-        Ok(p) => return Ok(p),
-        Err(err) => err,
-    };
-    let mut apps = siblings.iter().map(|p| &p.app).collect::<Vec<_>>();
-    apps.sort();
-    apps.dedup();
-    match apps[..] {
-        [] => Err(unsupported("the Git root", &err).into()),
-        [app] => {
-            Project::discover(&root.join(app)).map_err(|err| unsupported(&label(app), &err).into())
-        }
-        _ => Err(Refusal::new(
-            "INVALID_POLICY",
-            format!(
-                "Other checkouts of this repository use several apps: {}.",
-                apps.iter()
-                    .map(|app| label(app))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            PASS_APP,
-        )
-        .into()),
-    }
+    Refusal::new("INVALID_POLICY", reason, COMPOSE)
 }
 
 impl Hub {
@@ -157,7 +98,7 @@ impl Hub {
             );
         }
         let path = Path::new(a["worktree"].as_str().unwrap_or(""));
-        match self.add_checkout(who, path, a["app"].as_str()).await {
+        match self.add_checkout(who, path).await {
             Ok(view) => ok(view),
             Err(err) => {
                 if let Some(r) = err.downcast_ref::<Refusal>() {
@@ -180,7 +121,7 @@ impl Hub {
         }
     }
 
-    async fn add_checkout(&self, who: &str, path: &Path, app: Option<&str>) -> Result<Value> {
+    async fn add_checkout(&self, who: &str, path: &Path) -> Result<Value> {
         let not_git = |_| {
             Refusal::new(
                 "AMBIGUOUS_ROOT",
@@ -189,38 +130,16 @@ impl Hub {
             )
         };
         let root = checkout_root(path).map_err(not_git)?;
-        if let Some(app) = app {
-            let target = path.join(app);
-            ensure!(
-                target
-                    .canonicalize()
-                    .is_ok_and(|real| real == target && real.starts_with(&root)),
-                Refusal::new(
-                    "AMBIGUOUS_ROOT",
-                    "Select the app by its real directory inside this checkout.",
-                    PASS_APP
-                )
-            );
-        }
         let repo = repository(&root)?;
         let siblings = registered(&self.root)?
             .into_iter()
             .filter(|p| p.present() && p.repository().is_ok_and(|id| id == repo))
             .collect::<Vec<_>>();
         let existing = siblings.iter().find(|p| p.root == root);
-        let p = select(path, &root, app, existing, &siblings)?;
-        // A symlink or nested repository can lead to another checkout.
-        ensure!(
-            p.root == root,
-            Refusal::new(
-                "AMBIGUOUS_ROOT",
-                "That app belongs to a different Git checkout.",
-                "Call stack_add with the checkout that contains the app.",
-            )
-        );
+        let p = Project::discover(&root).map_err(|err| unsupported(&err))?;
         if let Some(old) = existing.filter(|old| !old.linkless()) {
             ensure!(
-                p.app == old.app && old.verify().is_ok(),
+                old.verify().is_ok(),
                 Refusal::new(
                     "APPROVAL_REQUIRED",
                     "This checkout uses a service linked from another checkout, and one of them changed.",
@@ -260,11 +179,6 @@ impl Hub {
             };
             let summary = match existing {
                 None => format!("{client} added this checkout."),
-                Some(old) if old.app != saved.app => format!(
-                    "{client} changed the app from {} to {}.",
-                    label(&old.app),
-                    label(&saved.app)
-                ),
                 Some(_) => format!("{client} updated this checkout after it changed."),
             };
             let entry = self.entry(&mut *self.entries.lock().await, &saved);
@@ -276,6 +190,6 @@ impl Hub {
     }
 
     fn added(p: &Project, added: bool) -> Value {
-        json!({"environment_id":p.env(),"worktree":p.root,"app":label(&p.app),"checks":p.checks(),"added":added})
+        json!({"environment_id":p.env(),"worktree":p.root,"checks":p.checks(),"added":added})
     }
 }

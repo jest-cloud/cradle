@@ -252,11 +252,7 @@ impl Pool {
         }
         let mut started = BTreeSet::new();
         for (p, b) in entries {
-            if p.compose.is_some() {
-                super::compose_runtime::restart(&vm, root, p, b, &mut started).await?;
-            } else {
-                start(&vm, &mut started, b.primary_id()?).await?;
-            }
+            super::compose_runtime::restart(&vm, p, b, &mut started).await?;
         }
         // Grace-only providers can have edges to other retained providers.
         while started.len() < ids.len() {

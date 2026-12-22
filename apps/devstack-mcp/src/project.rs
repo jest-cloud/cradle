@@ -1,6 +1,5 @@
 //! Enrollment comes from the desktop or stack_add. A client can only use a
 //! registered Git checkout. No manifest in that checkout grants permissions.
-use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::{Value, json};
@@ -119,44 +118,39 @@ pub fn checkout_root(folder: &Path) -> Result<PathBuf> {
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct Project {
     pub root: PathBuf,
-    pub app: PathBuf,
     pub identity: String,
     pub name: String,
     pub service: String,
     pub manifest: String,
-    pub tests: bool,
     pub host: String,
     pub port: u16,
     #[serde(default)]
     pub branch: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tanstack: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compose: Option<crate::compose::Recipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<Workspace>,
-    /// Names the app declares. Values never enter an approval.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings: Vec<String>,
+    pub compose: crate::compose::Recipe,
 }
 impl Serialize for Project {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         Self::serialize(self, s)
     }
 }
-/// Older records say whether they used a project type that no longer exists.
-/// Reject those instead of treating them as ordinary apps.
+/// Older versions also ran some apps without a Compose file, and set up two
+/// kinds of database themselves. Leave those records alone, unread.
 pub fn unsupported(saved: &Value) -> bool {
-    saved["full"] == true
+    let old = |field: &str| !saved["compose"][field].is_null();
+    saved["full"] == true || saved["compose"].is_null() || old("adapters") || old("bindings")
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let mut saved = Value::deserialize(d)?;
         if unsupported(&saved) {
-            return Err(D::Error::custom("This project type is no longer supported"));
+            return Err(D::Error::custom(
+                "Add this project again. It needs a Compose file, and older settings no longer apply.",
+            ));
         }
         if let Some(fields) = saved.as_object_mut() {
-            fields.remove("full");
+            for old in ["full", "app", "tests"] {
+                fields.remove(old);
+            }
         }
         Self::deserialize(saved).map_err(D::Error::custom)
     }
@@ -188,28 +182,23 @@ impl Project {
         repository(&self.root)
     }
     pub fn linkless(&self) -> bool {
-        self.compose.as_ref().is_none_or(|c| c.link.is_none())
+        self.compose.link.is_none()
     }
     // A machine-wide provider joins the networks of unrelated projects.
     pub fn shares_machine(&self) -> bool {
-        self.compose.as_ref().is_some_and(|c| c.shares_machine())
+        self.compose.shares_machine()
     }
     pub fn shares_data(&self) -> bool {
-        self.compose.as_ref().is_some_and(|c| c.shares_data())
+        self.compose.shares_data()
     }
     // Compare everything an approval covers apart from the checkout itself.
     // A linked service names another folder, so it is never carried over.
     pub fn same_policy(&self, approved: &Project) -> bool {
         self.linkless()
             && approved.linkless()
-            && self.app == approved.app
             && self.service == approved.service
             && self.manifest == approved.manifest
-            && self.tests == approved.tests
-            && self.tanstack == approved.tanstack
             && self.compose == approved.compose
-            && self.workspace == approved.workspace
-            && self.settings == approved.settings
     }
     /// Unique to this worktree and safe as a database, user or topic name.
     pub fn scoped_name(&self) -> String {
@@ -222,17 +211,6 @@ impl Project {
     pub fn env(&self) -> String {
         format!("env_{}", &self.identity[..16])
     }
-    // Only a second approved checkout of this same repository may use the
-    // main checkout's app settings. Never follow a path
-    // supplied by .env.
-    pub fn approved_main(&self, state: &Path) -> Result<Project> {
-        let common = gitdir(&self.root, "--git-common-dir")?;
-        let root = common.parent().context("No main checkout")?;
-        let main = resolve(state, root.to_str().context("Invalid checkout")?)?;
-        ensure!(main.app == self.app && main.root != self.root && main.root.join(".git") == common);
-        main.verify()?;
-        Ok(main)
-    }
     pub fn url(&self) -> String {
         if self.port == 443 {
             format!("https://{}", self.host)
@@ -240,46 +218,21 @@ impl Project {
             format!("https://{}:{}", self.host, self.port)
         }
     }
-    pub fn base(&self) -> PathBuf {
-        if self.workspace.is_some() {
-            self.root.clone()
-        } else {
-            self.root.join(&self.app)
-        }
-    }
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.name, self.service)
     }
     pub fn services(&self) -> Vec<Value> {
-        if let Some(recipe) = &self.compose {
-            return recipe.describe(self);
-        }
-        let mut paths = vec![if self.app.as_os_str().is_empty() {
-            ".".to_owned()
-        } else {
-            self.app.display().to_string()
-        }];
-        paths.extend(self.workspace.iter().flat_map(|w| w.linked.iter().cloned()));
-        vec![
-            json!({"service":self.qualified(),"scope":"worktree","depends_on":[],"private_available":true,"source_paths":paths}),
-        ]
+        self.compose.describe(self)
     }
     pub fn checks(&self) -> Vec<String> {
-        if let Some(recipe) = &self.compose
-            && !recipe.rules.checks.is_empty()
-        {
-            return recipe
-                .rules
-                .checks
-                .keys()
-                .map(|key| format!("{}.{key}", self.name))
-                .collect();
+        let checks = &self.compose.rules.checks;
+        if checks.is_empty() {
+            return vec![format!("{}.smoke", self.name)];
         }
-        let mut result = vec![format!("{}.smoke", self.name)];
-        if self.tests {
-            result.push(format!("{}.test", self.name))
-        }
-        result
+        checks
+            .keys()
+            .map(|key| format!("{}.{key}", self.name))
+            .collect()
     }
     pub fn config(&self, state: &Path) -> PathBuf {
         state.join(format!("{}.json", self.env()))
@@ -288,160 +241,20 @@ impl Project {
         Self::discover_with_sources(folder, &mut BTreeMap::new())
     }
     fn discover_with_sources(folder: &Path, live: &mut BTreeMap<String, String>) -> Result<Self> {
-        let folder = folder.canonicalize()?;
-        let root = gitdir(&folder, "--show-toplevel")?;
+        let root = gitdir(&folder.canonicalize()?, "--show-toplevel")?;
         let ident = identity(&root)?;
-        if folder == root
-            && root.join("compose.yaml").is_file()
-            && (root.join("cradle.toml").exists() || !root.join("package-lock.json").exists())
-        {
-            let slug = |s: &str| {
-                s.to_ascii_lowercase()
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-                    .take(20)
-                    .collect::<String>()
-                    .trim_matches('-')
-                    .to_owned()
-            };
-            let common = gitdir(&root, "--git-common-dir")?;
-            let primary = common.parent().context("Missing repository")?;
-            let name = compose_name(primary)?;
-            let mut branch = String::from_utf8(git(&root, &["branch", "--show-current"])?)?
-                .trim()
-                .to_owned();
-            if branch.is_empty() {
-                branch = "detached".into();
-            }
-            let label = slug(branch.rsplit('/').next().unwrap_or("branch"));
-            let host = format!(
-                "{name}-{}-{}.localhost",
-                if label.is_empty() { "branch" } else { &label },
-                &ident[..4]
-            );
-            let yaml = String::from_utf8(read_file(&root, Path::new("compose.yaml"))?)?;
-            let policy = if root.join("cradle.toml").try_exists()? {
-                Some(String::from_utf8(read_file(
-                    &root,
-                    Path::new("cradle.toml"),
-                )?)?)
-            } else {
-                None
-            };
-            let repo = hash(
-                gitdir(&root, "--git-common-dir")?
-                    .as_os_str()
-                    .as_encoded_bytes(),
-            );
-            let mut recipe =
-                crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo)?;
-            *live = recipe.capture(&root)?;
-            let manifest = hash(serde_json::to_vec(&(yaml, policy))?);
-            return Ok(Self {
-                root,
-                app: PathBuf::new(),
-                identity: ident,
-                name,
-                service: recipe.web.clone(),
-                manifest,
-                tests: false,
-                host,
-                port: 0,
-                tanstack: false,
-                branch,
-                compose: Some(recipe),
-                workspace: None,
-                settings: Vec::new(),
-            });
-        }
-        let mut selected = folder.clone();
-        if selected == root
-            && !root.join("package.json").exists()
-            && root.join("apps/landing/package-lock.json").is_file()
-        {
-            selected = root.join("apps/landing");
-        }
-        ensure!(
-            selected.canonicalize()? == selected && selected.starts_with(&root),
-            "Select a directory inside the checkout"
-        );
-        let app = selected.strip_prefix(&root)?.to_owned();
-        let pkg = read_file(&selected, Path::new("package.json"))?;
-        let workspace = crate::workspace::detect(&root, &app)?;
-        let lock_dir = if workspace.is_some() {
-            &root
-        } else {
-            &selected
-        };
-        let lock = read_file(lock_dir, Path::new("package-lock.json"))?;
-        let mut manifest = hash([hash(&pkg), hash(&lock)].concat());
-        let workspace = workspace.map(|(found, manifests)| {
-            manifest = hash([manifest.as_str(), &manifests].concat());
-            found
-        });
-        let package: Value = serde_json::from_slice(&pkg)?;
-        let deps: Value = serde_json::from_slice(&lock)?;
-        let next = workspace.is_some()
-            || package["dependencies"]["next"].is_string()
-                && deps["packages"]["node_modules/next"]["version"].is_string();
-        let locked = |name: &str| {
-            let row = &deps["packages"][format!("node_modules/{name}")];
-            (package["dependencies"][name].is_string()
-                || package["devDependencies"][name].is_string())
-                && row["version"].is_string()
-                && row["resolved"].is_string()
-                && row["integrity"].is_string()
-        };
-        let tanstack = !next && locked("@tanstack/react-start") && locked("vite");
-        ensure!(
-            next || tanstack,
-            "Select a Next.js or TanStack Start (Vite) app with a package-lock.json"
-        );
-        for row in deps["packages"]
-            .as_object()
-            .context("Lockfile v2 or v3 required")?
-            .values()
-            // A workspace has already checked every row, including its links.
-            .filter(|_| workspace.is_none())
-        {
-            if let Some(url) = row["resolved"].as_str() {
-                ensure!(
-                    url.starts_with("https://registry.npmjs.org/") && row["integrity"].is_string(),
-                    "Only integrity-pinned npm registry dependencies are permitted"
-                );
-            }
-            ensure!(
-                row["link"] != true,
-                "Workspace links require a different recipe"
-            );
-        }
-        let slug = |s: &str| -> String {
+        let file = crate::compose::file(&root)?;
+        let slug = |s: &str| {
             s.to_ascii_lowercase()
                 .chars()
-                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
                 .take(20)
                 .collect::<String>()
                 .trim_matches('-')
                 .to_owned()
         };
-        let name = slug(
-            root.file_name()
-                .unwrap()
-                .to_str()
-                .context("invalid name")?
-                .trim_end_matches("-mono"),
-        );
-        let service = if app.as_os_str().is_empty() {
-            "web".to_owned()
-        } else {
-            slug(
-                app.file_name()
-                    .unwrap()
-                    .to_str()
-                    .context("invalid service")?,
-            )
-        };
-        ensure!(!name.is_empty() && !service.is_empty());
+        let common = gitdir(&root, "--git-common-dir")?;
+        let name = compose_name(common.parent().context("Missing repository")?)?;
         let mut branch = String::from_utf8(git(&root, &["branch", "--show-current"])?)?
             .trim()
             .to_owned();
@@ -454,33 +267,37 @@ impl Project {
             if label.is_empty() { "branch" } else { &label },
             &ident[..4]
         );
-        let settings = crate::settings::declared(&selected)?;
-        ensure!(
-            settings.is_empty() || next,
-            "App settings need a Next.js app"
-        );
+        let yaml = String::from_utf8(read_file(&root, Path::new(file))?)?;
+        let policy = if root.join("cradle.toml").try_exists()? {
+            Some(String::from_utf8(read_file(
+                &root,
+                Path::new("cradle.toml"),
+            )?)?)
+        } else {
+            None
+        };
+        let repo = hash(common.as_os_str().as_encoded_bytes());
+        let mut recipe = crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo)?;
+        recipe.file = file.to_owned();
+        *live = recipe.capture(&root)?;
+        let manifest = hash(serde_json::to_vec(&(yaml, policy))?);
         Ok(Self {
             root,
-            app,
             identity: ident,
-            compose: None,
-            workspace,
-            settings,
             name,
-            service,
+            service: recipe.web.clone(),
             manifest,
             host,
             port: 0,
-            tanstack,
             branch,
-            tests: package["scripts"]["test"].is_string(),
+            compose: recipe,
         })
     }
     pub fn verify(&self) -> Result<()> {
         self.verify_with_sources(&mut BTreeMap::new())
     }
     fn verify_with_sources(&self, live: &mut BTreeMap<String, String>) -> Result<()> {
-        let mut current = Self::discover_with_sources(&self.root.join(&self.app), live)?;
+        let mut current = Self::discover_with_sources(&self.root, live)?;
         current.port = self.port;
         self.apply_link(&mut current)?;
         ensure!(
@@ -490,27 +307,25 @@ impl Project {
         Ok(())
     }
     pub fn describe(&self) -> Value {
-        json!({"members":self.members(),"compose":self.compose.as_ref().map(|c|c.review(self)),"tanstack":self.tanstack,"linked":self.workspace.as_ref().map(|w|&w.linked),"settings":self.settings,"branch":self.branch,"root":self.root,"app":self.app,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
+        json!({"members":self.members(),"compose":self.compose.review(self),"branch":self.branch,"root":self.root,"service":self.qualified(),"id":self.env(),"checks":self.checks(),"host":self.host,"port":self.port})
     }
     pub fn sources(&self) -> Result<Snapshot> {
         let mut live = BTreeMap::new();
         self.verify_with_sources(&mut live)?;
-        if self.compose.is_some() {
-            live.insert(
-                "compose.yaml".to_owned(),
-                hash(serde_json::to_vec(&(&self.manifest, &self.compose))?),
-            );
-            return Ok(Snapshot(live));
-        }
-        self.file_snapshot()
+        live.insert(
+            "compose.yaml".to_owned(),
+            hash(serde_json::to_vec(&(&self.manifest, &self.compose))?),
+        );
+        Ok(Snapshot(live))
     }
-    // Used for desktop change hints even if a lockfile edit invalidated approval.
-    // The result is metadata only. Launch still requires a verified sources().
+    // Used for desktop change hints even if an edit invalidated the approval.
+    // The result is metadata only. Launch still requires a verified sources(),
+    // and Recipe::capture verifies the build and policy inputs.
     pub(super) fn file_snapshot(&self) -> Result<Snapshot> {
-        let base = self.base();
-        ensure!(base.canonicalize()? == base && base.starts_with(&self.root));
+        let base = &self.root;
+        ensure!(base.canonicalize()? == *base);
         let listed = git(
-            &base,
+            base,
             &[
                 "ls-files",
                 "--cached",
@@ -525,13 +340,7 @@ impl Project {
         let mut total = 0;
         for raw in listed.split(|x| *x == 0).filter(|x| !x.is_empty()) {
             let name = std::str::from_utf8(raw)?;
-            if !(if let Some(recipe) = &self.compose {
-                recipe.review_path(name)
-            } else if let Some(w) = &self.workspace {
-                w.source(&self.app, name)
-            } else {
-                included(name) || (self.tanstack && vite_config(name))
-            }) {
+            if !self.compose.review_path(name) {
                 continue;
             }
             let path = Path::new(name);
@@ -560,88 +369,8 @@ impl Project {
                 ),
             );
         }
-        // The desktop uses this snapshot only for a Compose change list.
-        // Its Docker and policy inputs are verified by Recipe::capture.
-        if self.compose.is_some() {
-            return Ok(Snapshot(entries));
-        }
-        let manifests = match &self.workspace {
-            Some(w) => w.manifests().collect(),
-            None => ["package.json", "package-lock.json"]
-                .map(str::to_owned)
-                .to_vec(),
-        };
-        for key in manifests {
-            ensure!(entries.contains_key(&key), "Missing application manifest");
-        }
-        if self.tanstack {
-            ensure!(
-                entries
-                    .keys()
-                    .any(|path| path.starts_with("vite.config.") && vite_config(path)),
-                "Select the app with its Vite configuration"
-            );
-        }
         Ok(Snapshot(entries))
     }
-}
-pub(crate) fn vite_config(s: &str) -> bool {
-    matches!(
-        s.rsplit_once('.'),
-        Some((
-            "vite.config" | "vitest.config",
-            "ts" | "js" | "mts" | "mjs" | "cts" | "cjs"
-        ))
-    )
-}
-pub(crate) fn included(s: &str) -> bool {
-    if s.split('/').any(|part| {
-        part.is_empty()
-            || part.starts_with('.')
-            || part == "node_modules"
-            || part.contains(['\r', '\n'])
-    }) {
-        return false;
-    }
-    if [".pem", ".key", ".p12", ".pfx", ".sqlite", ".log"]
-        .iter()
-        .any(|suffix| s.to_ascii_lowercase().ends_with(suffix))
-    {
-        return false;
-    }
-    matches!(
-        s.split('/').next().unwrap(),
-        "app"
-            | "src"
-            | "pages"
-            | "components"
-            | "public"
-            | "content"
-            | "styles"
-            | "lib"
-            | "utils"
-            | "hooks"
-            | "types"
-            | "assets"
-            | "fonts"
-            | "tests"
-    ) || matches!(
-        s,
-        "package.json"
-            | "package-lock.json"
-            | "tsconfig.json"
-            | "jsconfig.json"
-            | "next-env.d.ts"
-            | "middleware.ts"
-            | "middleware.js"
-            | "next.config.js"
-            | "next.config.mjs"
-            | "next.config.ts"
-            | "postcss.config.js"
-            | "postcss.config.mjs"
-            | "tailwind.config.js"
-            | "tailwind.config.ts"
-    )
 }
 pub(crate) fn read_file(base: &Path, part: &Path) -> Result<Vec<u8>> {
     let path = base.join(part);
@@ -667,51 +396,6 @@ pub struct Snapshot(pub BTreeMap<String, String>);
 impl Snapshot {
     pub fn key(&self) -> String {
         hash(serde_json::to_vec(&self.0).unwrap())
-    }
-    pub fn stage(&self, p: &Project, old: Option<&Self>) -> Result<tempfile::TempDir> {
-        let stage = tempfile::tempdir()?;
-        let mut uploads = vec![];
-        for (name, meta) in &self.0 {
-            if old.and_then(|o| o.0.get(name)) == Some(meta) {
-                continue;
-            }
-            // The locked image already contains the two immutable npm manifests.
-            if p.tanstack && !matches!(name.as_str(), "package.json" | "package-lock.json") {
-                uploads.push(name);
-            }
-            let data = read_file(&p.base(), Path::new(name))?;
-            let path = stage.path().join(name);
-            fs::create_dir_all(path.parent().unwrap())?;
-            for dir in path
-                .ancestors()
-                .skip(1)
-                .take_while(|dir| *dir != stage.path())
-            {
-                fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
-            }
-            fs::write(&path, data)?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
-        }
-        let app = stage.path().join(&p.app);
-        if p.workspace.is_some() && app.is_dir() {
-            // Copied files belong to root. The guest user writes .next here, and
-            // Next.js rewrites these two files when it starts.
-            for name in ["next-env.d.ts", "tsconfig.json"] {
-                let file = app.join(name);
-                if file.is_file() {
-                    fs::set_permissions(file, fs::Permissions::from_mode(0o666))?;
-                }
-            }
-            fs::set_permissions(app, fs::Permissions::from_mode(0o777))?;
-        }
-        if p.tanstack {
-            // The unprivileged guest copies just the changed files into its writable Vite tree.
-            let list = stage.path().join(".cradle-files");
-            fs::write(&list, serde_json::to_vec(&uploads)?)?;
-            fs::set_permissions(list, fs::Permissions::from_mode(0o644))?;
-        }
-        ensure!(p.sources()? == *self, "Source changed during staging");
-        Ok(stage)
     }
 }
 pub fn registered(state: &Path) -> Result<Vec<Project>> {
@@ -752,12 +436,16 @@ pub fn resolve(state: &Path, worktree: &str) -> Result<Project> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    /// An approved TanStack checkout under `dir`.
-    pub(crate) fn landing(dir: &Path) -> Result<Project> {
-        let (root, app, _) = unfinished_landing(dir)?;
-        fs::write(app.join("vite.config.mts"), "vite")?;
+    /// A Git checkout with the smallest Compose project under `dir`.
+    pub(crate) fn shop(dir: &Path) -> Result<Project> {
+        let root = dir.canonicalize()?.join("shop");
+        fs::create_dir_all(root.join("public"))?;
+        fs::write(root.join("public/index.html"), "hello")?;
+        git(&root, &["init", "-q", "-b", "main"])?;
+        fs::write(root.join("compose.yaml"), COMPOSE)?;
         Project::discover(&root)
     }
+    const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.29\n    ports: ['8080:80']\n    volumes: ['./public:/srv']\n";
     #[test]
     fn hashes_keep_the_form_saved_by_earlier_versions() {
         assert_eq!(
@@ -765,76 +453,29 @@ pub(crate) mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
-    fn unfinished_landing(dir: &Path) -> Result<(PathBuf, PathBuf, Value)> {
-        let root = dir.canonicalize()?.join("cradle-mono");
-        let app = root.join("apps/landing");
-        fs::create_dir_all(app.join("src"))?;
-        git(&root, &["init", "-q", "-b", "main"])?;
-        let manifest = json!({
-            "dependencies": {"@tanstack/react-start": "1.0.0"},
-            "devDependencies": {"vite": "8.0.0"},
-            "scripts": {"test": "vitest run"}
-        });
-        let locked = |package: &str, version: &str| {
-            json!({
-                "version": version,
-                "resolved": format!("https://registry.npmjs.org/{package}/-/{version}.tgz"),
-                "integrity": "sha512-test"
-            })
-        };
-        let lock = json!({"packages": {
-            "node_modules/@tanstack/react-start": locked("@tanstack/react-start", "1.0.0"),
-            "node_modules/vite": locked("vite", "8.0.0")
-        }});
-        fs::write(app.join("package.json"), manifest.to_string())?;
-        fs::write(app.join("package-lock.json"), lock.to_string())?;
-        fs::write(app.join("src/router.tsx"), "router")?;
-        fs::write(app.join("vitest.config.ts"), "tests")?;
-        fs::write(app.join(".env"), "ignored")?;
-        fs::write(app.join("src/local.key"), "ignored")?;
-        fs::write(root.join("sibling.ts"), "ignored")?;
-        Ok((root, app, lock))
-    }
     #[test]
-    fn tanstack_selection_snapshot_and_policy_changes() -> Result<()> {
+    fn every_project_needs_a_compose_file_under_a_standard_name() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let (root, app, lock) = unfinished_landing(dir.path())?;
-        let p = Project::discover(&root)?;
-        assert!(p.tanstack && p.compose.is_none());
-        assert_eq!(p, Project::discover(&app)?);
-        assert_eq!(p.qualified(), "cradle.landing");
-        assert_eq!(p.checks(), ["cradle.smoke", "cradle.test"]);
-        assert!(p.sources().is_err(), "Vitest alone is not a Vite config");
-        fs::write(app.join("vite.config.mts"), "vite")?;
-        let snapshot = p.sources()?;
-        assert_eq!(snapshot.0.len(), 5);
-        let uploads = |snap: &Snapshot, old| -> Result<Vec<String>> {
-            let staged = snap.stage(&p, old)?;
-            Ok(serde_json::from_slice(&fs::read(
-                staged.path().join(".cradle-files"),
-            )?)?)
-        };
+        let p = shop(dir.path())?;
         assert_eq!(
-            uploads(&snapshot, None)?,
-            ["src/router.tsx", "vite.config.mts", "vitest.config.ts"]
+            (p.name.as_str(), p.qualified().as_str()),
+            ("shop", "shop.web")
         );
-        fs::write(app.join("src/router.tsx"), "edited")?;
-        assert_eq!(uploads(&p.sources()?, Some(&snapshot))?, ["src/router.tsx"]);
-
-        let mut changed = lock.clone();
-        changed["packages"]["node_modules/vite"]["version"] = json!("8.0.1");
-        fs::write(app.join("package-lock.json"), changed.to_string())?;
-        assert!(p.verify().is_err(), "approval must bind the lockfile");
-        for (field, value) in [
-            ("integrity", Value::Null),
-            ("resolved", json!("file:../local")),
-            ("link", json!(true)),
-            ("version", Value::Null),
-        ] {
-            let mut invalid = lock.clone();
-            invalid["packages"]["node_modules/vite"][field] = value;
-            fs::write(app.join("package-lock.json"), invalid.to_string())?;
-            assert!(Project::discover(&root).is_err(), "{field}");
+        assert_eq!(p.checks(), ["shop.smoke"]);
+        // A folder inside the checkout selects the same project.
+        assert_eq!(Project::discover(&p.root.join("public"))?, p);
+        let text = fs::read(p.root.join("compose.yaml"))?;
+        fs::remove_file(p.root.join("compose.yaml"))?;
+        // A package manifest alone says nothing about how to run the project.
+        fs::write(p.root.join("package.json"), "{}")?;
+        fs::write(p.root.join("package-lock.json"), "{}")?;
+        let error = Project::discover(&p.root).unwrap_err().to_string();
+        assert!(error.contains("compose.yaml"), "{error}");
+        assert!(p.verify().is_err());
+        for name in ["docker-compose.yaml", "docker-compose.yml", "compose.yml"] {
+            fs::write(p.root.join(name), &text)?;
+            let found = Project::discover(&p.root)?;
+            assert_eq!(found.compose.file, name, "Docker's own order");
         }
         Ok(())
     }
@@ -860,20 +501,10 @@ pub(crate) mod tests {
                 ],
             )
         };
-        let manifest = |version: &str| {
-            json!({"packages": {"node_modules/next": {
-                "version": version,
-                "resolved": "https://registry.npmjs.org/next/-/next.tgz",
-                "integrity": "sha512-test"
-            }}})
-            .to_string()
-        };
+        fs::create_dir(main.join("public"))?;
+        fs::write(main.join("public/index.html"), "hello")?;
         git(&main, &["init", "-q", "-b", "main"])?;
-        fs::write(
-            main.join("package.json"),
-            json!({"dependencies": {"next": "1.0.0"}}).to_string(),
-        )?;
-        fs::write(main.join("package-lock.json"), manifest("1.0.0"))?;
+        fs::write(main.join("compose.yaml"), COMPOSE)?;
         commit(&main, "Base")?;
         let child = base.join("shop-returns");
         let add = ["worktree", "add", "-q", "-b", "returns"];
@@ -889,10 +520,10 @@ pub(crate) mod tests {
         assert!(checkout_root(&child.join("../shop")).is_err());
         assert!(checkout_root(&base).is_err(), "outside Git");
 
-        // Source edits keep the policy. A dependency or check change does not.
-        fs::write(child.join("page.tsx"), "edited")?;
+        // Source edits keep the policy. A change to the Compose file does not.
+        fs::write(child.join("public/index.html"), "edited")?;
         assert!(Project::discover(&child)?.same_policy(&approved));
-        fs::write(child.join("package-lock.json"), manifest("1.0.1"))?;
+        fs::write(child.join("compose.yaml"), COMPOSE.replace("1.29", "1.30"))?;
         assert!(!Project::discover(&child)?.same_policy(&approved));
 
         // A separate clone is a different repository.
@@ -922,6 +553,8 @@ pub(crate) mod tests {
             let mut saved = serde_json::to_value(p)?;
             assert!(saved.get("full").is_none());
             saved["full"] = json!(full);
+            saved["app"] = json!("");
+            saved["tests"] = json!(false);
             fs::write(p.config(state.path()), saved.to_string())?;
             Ok(saved)
         };
@@ -932,34 +565,18 @@ pub(crate) mod tests {
         );
         let old = crate::preview::testing::project("old.localhost");
         let error = serde_json::from_value::<Project>(save(&old, true)?).unwrap_err();
-        assert!(error.to_string().contains("no longer supported"));
+        assert!(error.to_string().contains("Add this project again"));
+        let mut without = serde_json::to_value(&old)?;
+        without.as_object_mut().unwrap().remove("compose");
+        without["tanstack"] = json!(true);
+        assert!(serde_json::from_value::<Project>(without.clone()).is_err());
+        assert_eq!(registered(state.path())?, [kept.clone()]);
+        fs::write(old.config(state.path()), without.to_string())?;
+        let mut managed = serde_json::to_value(&old)?;
+        managed["compose"]["adapters"] = json!({"db":"mongo_database"});
+        assert!(unsupported(&managed));
         assert_eq!(registered(state.path())?, [kept]);
         assert!(old.config(state.path()).is_file());
         Ok(())
-    }
-    #[test]
-    fn source_policy() {
-        for bad in [
-            ".env",
-            "../x",
-            "app/.env.local",
-            "app/../secret",
-            "public/id.key",
-            "node_modules/a",
-            "public/test.pem",
-            "app/node_modules/x",
-            "token.json",
-            ".npmrc",
-        ] {
-            assert!(!included(bad), "{bad}");
-        }
-        for good in [
-            "app/page.tsx",
-            "public/a.png",
-            "package-lock.json",
-            "app/[id]/page.tsx",
-        ] {
-            assert!(included(good));
-        }
     }
 }

@@ -21,7 +21,7 @@ fn exercise(mode: &str) -> Value {
         .iter()
         .map(|s| s["count"].as_u64().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(counts, [6, 7, 10, 7, 10, 7, 3, 0]);
+    assert_eq!(counts, [6, 7, 10, 7, 10, 7, 2, 0]);
     assert_eq!(report["launches"], 13);
     assert_eq!(report["stopped"], 13);
     assert_ne!(report["shared"], report["private"]);

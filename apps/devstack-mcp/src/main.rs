@@ -4,7 +4,6 @@ mod admission;
 mod authority;
 mod compose;
 mod configuration;
-mod datasets;
 mod file_lock;
 mod installation;
 mod journal;
@@ -14,11 +13,8 @@ mod project;
 mod resources;
 mod rpc;
 mod runtime;
-mod settings;
 mod setup;
-mod tenants;
 mod uninstall;
-mod workspace;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -203,7 +199,6 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                     "desktop_enroll"
                         | "desktop_agents"
                         | "desktop_limits"
-                        | "desktop_dataset"
                         | "desktop_retire"
                         | "desktop_check"
                         | "desktop_review"
@@ -501,13 +496,6 @@ async fn main() -> Result<()> {
             println!("{}", json!({"client":client,"connected":enabled}));
             Ok(())
         }
-        "--settings-on" | "--settings-off" => {
-            let p = project::resolve(&state, arg(1)?)?;
-            p.verify()?;
-            settings::set_enabled(&state, &p, action == "--settings-on")?;
-            println!("{}", json!({"settings":settings::enabled(&state,&p)}));
-            Ok(())
-        }
         "--limits" => {
             ensure!(
                 matches!(args.len(), 3 | 4),
@@ -626,18 +614,6 @@ async fn main() -> Result<()> {
                 &grant(&state, "desktop")?,
                 "desktop_agents",
                 json!({"allowed":arg(1)? == "on","confirmed":true}),
-            )
-            .await?;
-            println!("{response}");
-            Ok(())
-        }
-        "--dataset" => {
-            ensure!(arg(2)? == "--confirmed-in-desktop");
-            let response = request(
-                &state,
-                &grant(&state, "desktop")?,
-                "desktop_dataset",
-                json!({"token":arg(1)?,"confirmed":true}),
             )
             .await?;
             println!("{response}");

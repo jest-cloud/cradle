@@ -13,7 +13,6 @@
         "data": {
           "environment_id": "env_ledger_7h2x",
           "worktree": "/work/ledger/invoices",
-          "app": ".",
           "checks": [
             "ledger.smoke"
           ],
@@ -23,7 +22,7 @@
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"worktree\":\"/work/ledger/invoices\",\"app\":\".\",\"checks\":[\"ledger.smoke\"],\"added\":true}}"
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"worktree\":\"/work/ledger/invoices\",\"checks\":[\"ledger.smoke\"],\"added\":true}}"
         }
       ]
     }
@@ -62,7 +61,7 @@
               "service": "ledger.api",
               "scope": "worktree",
               "depends_on": [
-                "ledger.mongo",
+                "ledger.db",
                 "ledger.cache",
                 "ledger.pdf"
               ],
@@ -88,17 +87,17 @@
               ]
             },
             {
-              "service": "ledger.mongo",
-              "scope": "machine",
+              "service": "ledger.db",
+              "scope": "project",
               "depends_on": [],
-              "private_available": false,
+              "private_available": true,
               "source_paths": []
             },
             {
               "service": "ledger.cache",
-              "scope": "machine",
+              "scope": "project",
               "depends_on": [],
-              "private_available": false,
+              "private_available": true,
               "source_paths": []
             }
           ],
@@ -111,7 +110,7 @@
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"members\":[\"/work/ledger/invoices\"],\"policy\":\"approved\",\"services\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.api\",\"ledger.assets\"],\"private_available\":true,\"source_paths\":[\"web/\"]},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.mongo\",\"ledger.cache\",\"ledger.pdf\"],\"private_available\":true,\"source_paths\":[\"api/\"]},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.pdf\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[\"pdf/\"]},{\"service\":\"ledger.mongo\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":false,\"source_paths\":[]},{\"service\":\"ledger.cache\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":false,\"source_paths\":[]}],\"checks\":[\"ledger.smoke\"],\"warnings\":[]}}"
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"members\":[\"/work/ledger/invoices\"],\"policy\":\"approved\",\"services\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.api\",\"ledger.assets\"],\"private_available\":true,\"source_paths\":[\"web/\"]},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.db\",\"ledger.cache\",\"ledger.pdf\"],\"private_available\":true,\"source_paths\":[\"api/\"]},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.pdf\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[\"pdf/\"]},{\"service\":\"ledger.db\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.cache\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]}],\"checks\":[\"ledger.smoke\"],\"warnings\":[]}}"
         }
       ]
     }
@@ -164,15 +163,15 @@
               "additional_mib": 128
             },
             {
-              "service": "ledger.mongo",
-              "scope": "machine",
+              "service": "ledger.db",
+              "scope": "project",
               "action": "reuse",
               "reason": "Approved compatible provider is running",
               "additional_mib": 0
             },
             {
               "service": "ledger.cache",
-              "scope": "machine",
+              "scope": "project",
               "action": "reuse",
               "reason": "Approved compatible provider is running",
               "additional_mib": 0
@@ -186,7 +185,7 @@
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"plan_id\":\"p_private\",\"expires_at\":\"2026-12-18T10:05:00Z\",\"placements\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":512},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":256},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.pdf\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Private build requested\",\"additional_mib\":128},{\"service\":\"ledger.mongo\",\"scope\":\"machine\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.cache\",\"scope\":\"machine\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0}],\"additional_mib\":896,\"blockers\":[],\"warnings\":[]}}"
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"plan_id\":\"p_private\",\"expires_at\":\"2026-12-18T10:05:00Z\",\"placements\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":512},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":256},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.pdf\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Private build requested\",\"additional_mib\":128},{\"service\":\"ledger.db\",\"scope\":\"project\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.cache\",\"scope\":\"project\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0}],\"additional_mib\":896,\"blockers\":[],\"warnings\":[]}}"
         }
       ]
     }

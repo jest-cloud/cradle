@@ -10,12 +10,6 @@ estimate_mib = 512
 [services.api]
 scope = "worktree"
 estimate_mib = 256
-[services.api.env]
-MONGO_URL = "{mongo.uri}"
-REDIS_URL = "{cache.uri}"
-REDIS_PREFIX = "{cache.prefix}"
-PDF_URL = "http://pdf:3000"
-
 [services.assets]
 scope = "project"
 state = "stateless"
@@ -31,12 +25,10 @@ private_ready = "GET /health"
 port = 3000
 estimate_mib = 128
 
-[services.mongo]
-scope = "machine"
-provider = "documents"
+[services.db]
+estimate_mib = 384
 [services.cache]
-scope = "machine"
-provider = "cache"
+estimate_mib = 96
 
 [checks.smoke]
 service = "api"

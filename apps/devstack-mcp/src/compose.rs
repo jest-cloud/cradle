@@ -1,7 +1,5 @@
 //! A reviewed subset of the Compose model. Never invoke Compose on a checkout
 //! to discover it: includes, env files and host interpolation must not run.
-#[path = "compose_bindings.rs"]
-mod bindings;
 #[path = "catalog.rs"]
 pub mod catalog;
 #[path = "compose_inputs.rs"]
@@ -165,11 +163,27 @@ struct PolicyRow {
     private_ready: Option<String>,
     #[serde(default)]
     private_on: Vec<String>,
-    #[serde(default)]
-    env: Map<String>,
+}
+/// The names that Docker Compose looks for, in its order.
+const FILES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+];
+pub fn file(root: &std::path::Path) -> Result<&'static str> {
+    FILES
+        .into_iter()
+        .find(|name| root.join(name).is_file())
+        .context("Add a compose.yaml to the Git root. Cradle runs the services it describes.")
+}
+fn usual_file() -> String {
+    FILES[0].into()
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Recipe {
+    #[serde(default = "usual_file")]
+    pub file: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub live_reload: Map<live::LiveReload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,10 +196,6 @@ pub struct Recipe {
     services: Map<Service>,
     provider: Map<(String, String)>,
     cost: Map<u64>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub adapters: Map<crate::tenants::Adapter>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub bindings: Map<Map<String>>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub sharing: Map<syntax::Sharing>,
 }
@@ -309,7 +319,8 @@ impl Recipe {
                 conf.version == 1
                     && conf.project == project
                     && valid(project)
-                    && conf.compose == ["compose.yaml"]
+                    && conf.compose.len() == 1
+                    && FILES.contains(&conf.compose[0].as_str())
                     && conf.entrypoints.len() == 1,
                 "Review project, entrypoint and compose.yaml in cradle.toml"
             );
@@ -358,6 +369,7 @@ impl Recipe {
             order.push(name.clone());
         }
         let mut recipe = Self {
+            file: usual_file(),
             live_reload: Map::new(),
             link: None,
             web,
@@ -367,14 +379,11 @@ impl Recipe {
             provider: Map::new(),
             cost: Map::new(),
             rules: Default::default(),
-            adapters: Map::new(),
-            bindings: Map::new(),
             sharing: doc.sharing,
         };
         if let Some(conf) = config {
             recipe.apply_policy(conf, repo, catalog)?;
         }
-        recipe.validate_bindings()?;
         recipe.share(repo)?;
         Ok(recipe)
     }
@@ -445,7 +454,7 @@ impl Recipe {
             let s=&self.services[&row.service];
             serde_json::json!({"service":format!("{}.{}",p.name,row.service),"scope":row.scope,
                 "depends_on":s.depends_on.iter().map(|dep|format!("{}.{dep}",p.name)).collect::<Vec<_>>(),
-                "private_available":!self.adapters.contains_key(&row.service),"source_paths":self.source_paths(&row.service)})
+                "private_available":true,"source_paths":self.source_paths(&row.service)})
         }).collect()
     }
     pub fn review(&self, p: &Project) -> Vec<serde_json::Value> {
@@ -457,12 +466,38 @@ impl Recipe {
             "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
             "files":svc.count,"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
             "live_reload":self.live_reload.get(&row.service),
-            "sharing":self.sharing.get(&row.service),"mounts":svc.mounts,
-            "adapter":self.adapters.get(&row.service),"link_target":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
-            "link_source":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
+            "sharing":self.sharing.get(&row.service),"separate":self.separate(&row.service),"mounts":svc.mounts,
+            "link_target":!self.live_reload.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
+            "link_source":!self.live_reload.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
             "dependencies":self.services[&row.service].depends_on})
             })
             .collect()
+    }
+    /// How the project keeps the worktrees' data apart in a shared service.
+    fn separate(&self, name: &str) -> Option<&'static str> {
+        let rules = self.sharing.get(name)?;
+        let named =
+            |s: &Service| serde_json::to_string(s).is_ok_and(|text| text.contains("\\u0001"));
+        Some(if !rules.setup.is_empty() {
+            "setup"
+        } else if self
+            .services
+            .values()
+            .any(|s| s.depends_on.iter().any(|dep| dep == name) && named(s))
+        {
+            "name"
+        } else {
+            "none"
+        })
+    }
+    /// Whether each worktree has its own data in every shared service. None
+    /// when the project shares none.
+    pub fn separation(&self) -> Option<bool> {
+        self.shares_data().then(|| {
+            self.sharing
+                .keys()
+                .all(|s| self.separate(s) != Some("none"))
+        })
     }
     pub fn overrides(&self, p: &Project, requested: &[serde_json::Value]) -> Result<Vec<String>> {
         let mut names = BTreeSet::new();
@@ -472,10 +507,6 @@ impl Recipe {
                 .and_then(|s| s.strip_prefix(&format!("{}.", p.name)))
                 .context("Unknown service")?;
             ensure!(self.services.contains_key(name));
-            ensure!(
-                !self.adapters.contains_key(name),
-                "Stateful provider {name} requires a separate data policy"
-            );
             if self.can_override(name) {
                 names.insert(name.to_owned());
             }
@@ -490,9 +521,7 @@ impl Recipe {
         self.provider.values().any(|(scope, _)| scope == "machine")
     }
     pub fn persistent(&self) -> bool {
-        self.shares_data()
-            || !self.adapters.is_empty()
-            || self.services.values().any(|s| !s.volumes.is_empty())
+        self.shares_data() || self.services.values().any(|s| !s.volumes.is_empty())
     }
     pub fn mounts(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
         self.services[name]
@@ -570,6 +599,16 @@ impl Recipe {
                 .map(|(key, value)| (key.clone(), fill(value)))
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+impl Recipe {
+    /// One service that Cradle builds from `folder`, with a fixed estimate.
+    pub(crate) fn sample(folder: &str) -> Self {
+        let yaml = format!("services:\n  web:\n    build: ./{folder}\n    ports: ['3000:3000']\n");
+        let policy = "version=1\nproject='demo'\ncompose=['compose.yaml']\nentrypoints=['web']\n[services.web]\nestimate_mib=1400\n";
+        Recipe::parse(&yaml, Some(policy), "demo", "repo").unwrap()
     }
 }
 

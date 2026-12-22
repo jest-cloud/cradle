@@ -139,67 +139,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_live_reload_sockets_allow_idle_reclamation_after_upgrade() -> Result<()> {
+    async fn an_open_socket_allows_sleep_until_someone_uses_it() -> Result<()> {
         let root = tempfile::tempdir()?;
         let hub = Hub::new(root.path().into()).await?;
-        for (service, line, protocol, reclaim) in [
-            ("landing", "GET /?token=abc", "vite-hmr", true),
-            ("landing", "GET /", "vite-ping", true),
-            ("web", "GET /_next/webpack-hmr", "", true),
-            ("web", "GET /_next/webpack-hmr?id=abc", "", true),
-            ("web", "GET /chat", "", false),
-            ("web", "GET /_next/webpack-hmr-extra", "", false),
-            ("web", "GET /", "vite-hmr", false),
-            ("landing", "GET /_next/webpack-hmr", "", false),
-            ("landing", "GET /app/?token=abc", "vite-hmr", false),
-            ("landing", "GET /", "chat", false),
-        ] {
-            let mut p = project("demo.localhost");
-            p.service = service.into();
-            p.tanstack = service == "landing";
-            let mut state = State::new();
-            state.state = "ready".into();
-            state.activity = now() - 1200;
-            let entry = Entry::new(p, &hub, state);
+        // A dev server's live reload, a chat and a page driven by the server.
+        for line in ["GET /?token=abc", "GET /_next/webpack-hmr", "GET /live"] {
+            let entry = add(&hub, "a", 1200).await;
             let route = &entry.route;
             route.missing.store(false, SeqCst);
             let mut s = entry.state.lock().await;
-            let mut headers = VITE_PING[..5].to_vec();
-            let mut reply = String::from(
-                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
-                 Upgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n",
-            );
-            let header = format!("Sec-WebSocket-Protocol: {protocol}");
-            if !protocol.is_empty() {
-                headers.push(&header);
-                reply += &format!("{header}\r\n");
-            }
-            let (mut client, mut backend) = pending(route, line, &headers).await;
+            let quiet = s.activity;
+            let (mut client, mut backend) = pending(route, line, &VITE_PING[..5]).await;
             assert!(!entry.claim_idle(&mut s), "handshake still in flight");
-            backend.write_all(format!("{reply}\r\n").as_bytes()).await?;
+            backend
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
+                      Upgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+                )
+                .await?;
             assert!(head(&mut client).await.starts_with("HTTP/1.1 101"));
-
-            // The clients send periodic JSON text frames even in idle tabs.
-            // Use a zero mask here so the client payload stays readable.
-            let ping: &[u8] = if protocol.starts_with("vite-") {
-                b"\x81\x8f\0\0\0\0{\"type\":\"ping\"}"
-            } else {
-                b"\x81\x90\0\0\0\0{\"event\":\"ping\"}"
+            let mut send = async |frame: &[u8]| -> Result<()> {
+                client.write_all(frame).await?;
+                let mut received = vec![0; frame.len()];
+                backend.read_exact(&mut received).await?;
+                assert_eq!(received, frame);
+                // The server's own messages never count.
+                backend.write_all(b"\x81\x02ok").await?;
+                let mut reply = [0; 4];
+                client.read_exact(&mut reply).await?;
+                assert_eq!(&reply, b"\x81\x02ok");
+                Ok(())
             };
-            client.write_all(ping).await?;
-            let mut received = vec![0; ping.len()];
-            backend.read_exact(&mut received).await?;
-            assert_eq!(received, ping);
-            backend.write_all(b"\x81\x02ok").await?;
-            let mut reply = [0; 4];
-            client.read_exact(&mut reply).await?;
-            assert_eq!(&reply, b"\x81\x02ok");
-            assert_eq!(route.activity.load(SeqCst), s.activity);
-            assert_eq!(
-                entry.claim_idle(&mut s),
-                reclaim,
-                "{service} {line} {protocol}"
-            );
+            // Idle tabs keep sending the same messages. A zero mask keeps the
+            // payload readable here.
+            let ping = b"\x81\x8f\0\0\0\0{\"type\":\"ping\"}";
+            send(ping).await?;
+            route.activity.store(quiet, SeqCst);
+            for _ in 0..3 {
+                send(ping).await?;
+            }
+            assert_eq!(route.activity.load(SeqCst), quiet, "{line}");
+            let mut idle = State::new();
+            idle.state = "ready".into();
+            idle.activity = quiet;
+            assert!(entry.eligible(&mut idle), "{line} only sent heartbeats");
+            send(b"\x81\x90\0\0\0\0{\"event\":\"save\"}").await?;
+            assert!(route.activity.load(SeqCst) > quiet, "{line}");
+            assert!(!entry.claim_idle(&mut s), "{line} was just used");
         }
         Ok(())
     }

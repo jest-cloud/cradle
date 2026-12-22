@@ -51,16 +51,6 @@ pub fn valid(name: &str, a: &Value) -> bool {
                         && s.bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))
                 }),
-                // A directory inside the worktree. Hidden folders never hold an app.
-                "app" => v.as_str().is_some_and(|s| {
-                    s.len() <= 512
-                        && !s.contains(char::is_control)
-                        && (s == "."
-                            || s.strip_suffix('/')
-                                .unwrap_or(s)
-                                .split('/')
-                                .all(|part| !part.is_empty() && !part.starts_with('.')))
-                }),
                 "lines" => v.as_u64().is_some_and(|n| (1..=200).contains(&n)),
                 "private_services" => v.as_array().is_some_and(|items| {
                     items.len() <= 128
@@ -266,15 +256,8 @@ mod tests {
             &json!({"worktree":"/tmp","plan_id":"id","request_id":"key","cmd":"echo 1"})
         ));
         assert!(!valid("stack_inspect", &json!({"worktree":"relative"})));
-        for app in [".", "apps/web", "apps/web/", "packages/a..b"] {
-            assert!(valid("stack_add", &json!({"worktree":"/app","app":app})));
-        }
         assert!(valid("stack_add", &json!({"worktree":"/app"})));
-        for app in [
-            "", "/", "/etc", "..", "../b", "a/../b", "a//b", "./a", ".git", "a\n",
-        ] {
-            assert!(!valid("stack_add", &json!({"worktree":"/app","app":app})));
-        }
+        assert!(!valid("stack_add", &json!({"worktree":"/app","app":"web"})));
         assert!(!valid(
             "stack_plan",
             &json!({"worktree":"/app","private_services":["a","a"]})

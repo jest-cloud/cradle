@@ -252,8 +252,8 @@ impl Session {
                 && !c.contains_key("provider/pdf-v8")
         );
         ensure!(
-            a["provider/documents"] == b["provider/documents"]
-                && a["provider/cache"] == c["provider/cache"]
+            a["project/ledger/db"] == c["project/ledger/db"]
+                && a["project/ledger/cache"] == c["project/ledger/cache"]
         );
         let mut stream = if owner.lock().await.native() {
             let mut ws = socket(tc, port, MAIN, MAIN).await?;
@@ -308,13 +308,13 @@ impl Session {
             "grace period not respected"
         );
         owner.lock().await.advance(300).await?;
-        self.record(&mut steps, "Letters only", 3).await?;
+        self.record(&mut steps, "Letters only", 2).await?;
         ensure!(
             ids(&self.check(LETTERS).await?)? == b,
             "surviving service changed"
         );
         owner.lock().await.advance(900).await?;
-        ensure!(owner.lock().await.count() == 2);
+        ensure!(owner.lock().await.count() == 1);
         owner.lock().await.advance(300).await?;
         self.record(&mut steps, "All asleep", 0).await?;
         let s = owner.lock().await;

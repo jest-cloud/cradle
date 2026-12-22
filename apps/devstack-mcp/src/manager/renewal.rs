@@ -129,7 +129,7 @@ async fn timed_renewal_keeps_the_connection_and_sleeping_url() -> Result<()> {
     let ca = authority::test_root(state)?;
     assert_eq!(authority::status(state), "existing");
     let repo = tempfile::tempdir()?;
-    let mut p = crate::project::tests::landing(repo.path())?;
+    let mut p = crate::project::tests::shop(repo.path())?;
     let tcp = TcpListener::bind(("127.0.0.1", 0)).await?;
     p.port = tcp.local_addr()?.port();
     let url = p.url();
@@ -220,7 +220,7 @@ async fn ready_preview(
         authority::status(root) == "existing",
         "Use an already trusted local authority"
     );
-    let mut p = crate::project::tests::landing(repo)?;
+    let mut p = crate::project::tests::shop(repo)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     p.port = listener.local_addr()?.port();
     drop(listener);

@@ -1,5 +1,5 @@
 # Provider definitions for the desktop's private catalog. Runtime limits come from Settings.
-# Cradle generates private adapter credentials. No account secrets belong in this file.
+# List stateless services here. A project shares its own databases in its Compose file.
 version = 1
 [engine]
 context = "lighter"
@@ -19,17 +19,3 @@ port = 3000
 ready = "GET /health"
 state = "stateless"
 estimate_mib = 128
-
-[providers.documents]
-image = "mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208"
-port = 27017
-ready = "adapter"
-state = "mongo_database"
-estimate_mib = 384
-
-[providers.cache]
-image = "redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
-port = 6379
-ready = "adapter"
-state = "redis_acl"
-estimate_mib = 96

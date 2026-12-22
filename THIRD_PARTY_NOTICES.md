@@ -24,7 +24,7 @@ reproduced at the end of this file.
 
 ## Rust crates
 
-The 166 crates linked into the app. Each link has the source.
+The 165 crates linked into the app. Each link has the source.
 
 | Crate | License |
 | --- | --- |
@@ -32,7 +32,6 @@ The 166 crates linked into the app. Each link has the source.
 | [anyhow 1.0.105](https://crates.io/crates/anyhow/1.0.105) | MIT OR Apache-2.0 |
 | [asn1-rs 0.7.2](https://crates.io/crates/asn1-rs/0.7.2) | MIT OR Apache-2.0 |
 | [atomic-waker 1.1.2](https://crates.io/crates/atomic-waker/1.1.2) | Apache-2.0 OR MIT |
-| [base64 0.23.1](https://crates.io/crates/base64/0.23.1) | MIT OR Apache-2.0 |
 | [bit-vec 0.9.1](https://crates.io/crates/bit-vec/0.9.1) | Apache-2.0 OR MIT |
 | [bitflags 2.13.2](https://crates.io/crates/bitflags/2.13.2) | MIT OR Apache-2.0 |
 | [block-buffer 0.12.2](https://crates.io/crates/block-buffer/0.12.2) | MIT OR Apache-2.0 |
@@ -629,7 +628,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### asn1-rs 0.7.2, atomic-waker 1.1.2, base64 0.23.1, bit-vec 0.9.1, bitflags 2.13.2, block-buffer 0.12.2, cfg-if 1.0.5, chacha20 0.10.2, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.2.2, der-parser 10.0.0, digest 0.11.3, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, log 0.4.35, minimal-lexical 0.2.1, muda 0.22.2, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.6, rustls 0.23.48, sha1 0.11.0, sha2 0.11.3, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, tempfile 3.27.0, tray-icon 0.28.0, tungstenite 0.30.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0, zeroize 1.9.2
+### asn1-rs 0.7.2, atomic-waker 1.1.2, bit-vec 0.9.1, bitflags 2.13.2, block-buffer 0.12.2, cfg-if 1.0.5, chacha20 0.10.2, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.2.2, der-parser 10.0.0, digest 0.11.3, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, log 0.4.35, minimal-lexical 0.2.1, muda 0.22.2, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.6, rustls 0.23.48, sha1 0.11.0, sha2 0.11.3, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, tempfile 3.27.0, tray-icon 0.28.0, tungstenite 0.30.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0, zeroize 1.9.2
 
 ```text
                               Apache License
@@ -913,32 +912,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-### base64 0.23.1
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2025 Alice Maz, Marshall Pierce
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### bit-vec 0.9.1

@@ -171,16 +171,11 @@ add(
 )
 add(
     "add",
-    "Add the local checkout you are working in, or update it after its branch or dependencies changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
+    "Add the local checkout you are working in, or update it after its branch, Compose file or build files changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
     dict(
         worktree={
             **root,
             "description": "Absolute path of the checkout you are working in. A folder inside it works too.",
-        },
-        app={
-            **string(512),
-            "pattern": r"^(?:[.]|[^/.][^/]*(?:/[^/.][^/]*)*/?)$",
-            "description": "App directory relative to worktree, such as apps/web. Omit it to use the Git root or the app this repository already uses in Cradle.",
         },
     ),
     obj(
@@ -190,7 +185,6 @@ add(
                 **root,
                 "description": "Git root. Pass this exact path to every other tool.",
             },
-            app=string(512),
             checks=arr(i),
             added=dict(
                 type="boolean",
@@ -198,7 +192,6 @@ add(
             ),
         )
     ),
-    ["app"],
     write=True,
 )
 add(
@@ -340,17 +333,17 @@ def step(tool, args, data, error=False):
 
 svcs = [
     ("web", "worktree", ["api", "assets"], ["web/"]),
-    ("api", "worktree", ["mongo", "cache", "pdf"], ["api/"]),
+    ("api", "worktree", ["db", "cache", "pdf"], ["api/"]),
     ("assets", "project", [], []),
     ("pdf", "machine", [], ["pdf/"]),
-    ("mongo", "machine", [], []),
-    ("cache", "machine", [], []),
+    ("db", "project", [], []),
+    ("cache", "project", [], []),
 ]
 eid = dict(environment_id="env_ledger_7h2x")
 step(
     "add",
     {},
-    dict(**eid, worktree=r, app=".", checks=["ledger.smoke"], added=True),
+    dict(**eid, worktree=r, checks=["ledger.smoke"], added=True),
 )
 step(
     "inspect",
@@ -364,7 +357,7 @@ step(
                 service="ledger." + k,
                 scope=sc,
                 depends_on=["ledger." + dep for dep in deps],
-                private_available=k in ["pdf", "assets", "web", "api"],
+                private_available=True,
                 source_paths=paths,
             )
             for k, sc, deps, paths in svcs
@@ -484,7 +477,7 @@ step(
 )
 step(
     "logs",
-    dict(service="ledger.mongo"),
+    dict(service="ledger.db"),
     dict(
         code="ACCESS_DENIED",
         message="Shared provider logs are restricted.",

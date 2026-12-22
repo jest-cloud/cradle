@@ -61,9 +61,7 @@ bad = [
     ("start", {"worktree": p, "plan_id": "p"}),
     ("logs", {"worktree": p, "service": "api", "lines": 201}),
     ("inspect", {"worktree": "../escape"}),
-    ("add", {"worktree": p, "app": "../other"}),
-    ("add", {"worktree": p, "app": "/etc"}),
-    ("add", {"worktree": p, "app": "apps/../../other"}),
+    ("add", {"worktree": p, "app": "web"}),
     ("add", {"worktree": p, "confirmed": True}),
     ("retire", {"worktree": p, "into": "--force", "request_id": "x"}),
     ("retire", {"worktree": p, "request_id": "x", "confirmed": True}),
@@ -122,10 +120,10 @@ for project in ["ledger", "letters"]:
     for name, svc in src["services"].items():
         if "provider" in svc:
             assert svc["provider"] in catalog["providers"]
-        for key, val in svc.get("env", {}).items():
-            for a in re.findall(r"[{]([a-z]+)[.]", val):
-                assert a in model[name]["depends_on"]
     allsvc[project] = src["services"]
+    for name, row in model.items():
+        share = row.get("x-cradle", {}).get("share")
+        allsvc[project][name].setdefault("scope", share or "worktree")
 
 
 def simulate(active):

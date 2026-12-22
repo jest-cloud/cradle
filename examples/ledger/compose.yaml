@@ -10,7 +10,11 @@ services:
       timeout: 8s
   api:
     build: ./api
-    depends_on: [pdf, mongo, cache]
+    depends_on: [pdf, db, cache]
+    environment:
+      PDF_URL: http://pdf:3000
+      DATABASE_URL: postgres://postgres:ledger@db/${CRADLE_NAME}
+      CACHE_PREFIX: "${CRADLE_NAME}:"
     healthcheck:
       test: ["CMD", "node", "/srv/bin/ready"]
       retries: 15
@@ -20,7 +24,21 @@ services:
     command: ["node", "-e", "require('http').createServer((q,r)=>r.end('Ledger')).listen(80)"]
   pdf:
     build: ./pdf
-  mongo:
-    image: mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+  # One database server for every worktree. Each gets its own database.
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ledger
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=postgres"]
+      interval: 1s
+      retries: 30
+    x-cradle:
+      share: project
+      setup: 'createdb --username=postgres "$CRADLE_NAME"'
+      remove: 'dropdb --username=postgres --if-exists "$CRADLE_NAME"'
+  # One cache for every worktree. The app puts CACHE_PREFIX before each key.
   cache:
-    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: valkey/valkey:8-alpine
+    x-cradle:
+      share: project

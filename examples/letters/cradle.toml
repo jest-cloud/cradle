@@ -7,17 +7,9 @@ scope = "worktree"
 route = "web"
 port = 3000
 estimate_mib = 320
-[services.web.env]
-PDF_URL = "http://pdf:3000"
-MONGO_URL = "{mongo.uri}"
-
 [services.pdf]
 scope = "machine"
 provider = "pdf-v8"
-[services.mongo]
-scope = "machine"
-provider = "documents"
-
 [checks.smoke]
 service = "web"
 argv = ["./bin/test-letter"]

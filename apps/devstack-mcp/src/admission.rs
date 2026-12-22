@@ -1,10 +1,7 @@
 //! Serialize reservations independently of slow VM launches. Names in the
 //! cost map identify placements, so pending shared services count only once.
-#[cfg(test)]
-mod cache_test;
 mod peaks;
 use crate::project::{Project, hash};
-use crate::runtime::dependencies::Build;
 use anyhow::Context;
 use cradle_engine::machine::{DEFAULT_MANAGED_MIB, MAX_MANAGED_MIB, MIN_MANAGED_MIB, Machine};
 use peaks::Peaks;
@@ -101,7 +98,7 @@ struct Claim {
 #[derive(Default)]
 struct Reservation {
     rows: Rows,
-    build: Build,
+    building: bool,
 }
 #[derive(Default)]
 struct Book {
@@ -154,32 +151,19 @@ fn limit(
     }
     (!blockers.is_empty()).then(|| blockers.join(" "))
 }
-fn demand(p: &Project, private: &[String]) -> Vec<(String, String, String, u64)> {
-    if let Some(c) = &p.compose {
-        return c
-            .plan(p, private)
-            .into_iter()
-            .map(|v| (v.key, format!("{}.{}", p.name, v.service), v.scope, v.cost))
-            .collect();
-    }
-    vec![(p.env(), p.qualified(), "worktree".into(), 1400)]
-}
 fn quote_rows(p: &Project, private: &[String]) -> Vec<(String, String, String, Claim, bool)> {
-    demand(p, private)
+    p.compose
+        .plan(p, private)
         .into_iter()
-        .map(|(key, service, scope, mb)| {
+        .map(|row| {
+            let (key, scope, mb) = (row.key, row.scope, row.cost);
+            let service = format!("{}.{}", p.name, row.service);
             let fingerprint = if scope == "worktree" {
-                match &p.compose {
-                    Some(c) => c.build_identity(service.split_once('.').unwrap().1),
-                    None => hash(format!("{}|{}|{}", p.manifest, service, mb)),
-                }
+                p.compose.build_identity(&row.service)
             } else {
                 hash(&key)
             };
-            let build = match &p.compose {
-                Some(c) => c.builds_locally(service.split_once('.').unwrap().1),
-                None => true,
-            };
+            let build = p.compose.builds_locally(&row.service);
             let is_private = scope == "worktree";
             (
                 key,
@@ -211,9 +195,7 @@ impl Book {
     }
 
     fn building(&self) -> bool {
-        self.environments
-            .values()
-            .any(|r| matches!(r.build, Build::Reserved))
+        self.environments.values().any(|r| r.building)
     }
 
     // Reconcile by exact container ID. An unrelated workload and a pending
@@ -291,11 +273,7 @@ impl Admission {
         let rows = quote_rows(p, private)
             .into_iter()
             .map(|(key, _, _, mut claim, _)| {
-                claim.container = if p.compose.is_none() {
-                    ids.values().next().cloned()
-                } else {
-                    ids.get(&key).cloned()
-                };
+                claim.container = ids.get(&key).cloned();
                 (key, claim)
             })
             .collect();
@@ -303,20 +281,10 @@ impl Admission {
             p.env(),
             Reservation {
                 rows,
-                build: Build::None,
+                building: false,
             },
         );
     }
-    pub async fn build(&self, p: &Project) -> Build {
-        self.book
-            .lock()
-            .await
-            .environments
-            .get(&p.env())
-            .map(|r| r.build.clone())
-            .unwrap_or_default()
-    }
-
     pub async fn created(&self, p: &Project, key: &str, id: &str) {
         if let Some(c) = self
             .book
@@ -406,20 +374,7 @@ impl Admission {
         reserve: bool,
         private: &[String],
     ) -> Quote {
-        self.evaluate(p, sleeping, reserve, private, &[], true)
-            .await
-    }
-    // Keep the cost and placement fields for a missing checkout, but never
-    // read dependency manifests from a replacement at the same path.
-    pub async fn dashboard(
-        &self,
-        p: &Project,
-        sleeping: bool,
-        private: &[String],
-        present: bool,
-    ) -> Quote {
-        self.evaluate(p, sleeping, false, private, &[], present)
-            .await
+        self.evaluate(p, sleeping, reserve, private, &[]).await
     }
     pub async fn project(
         &self,
@@ -428,7 +383,7 @@ impl Admission {
         private: &[String],
         idle: &[String],
     ) -> Quote {
-        self.evaluate(p, sleeping, false, private, idle, true).await
+        self.evaluate(p, sleeping, false, private, idle).await
     }
     async fn evaluate(
         &self,
@@ -437,7 +392,6 @@ impl Admission {
         reserve: bool,
         private: &[String],
         idle: &[String],
-        inspect_cache: bool,
     ) -> Quote {
         let mut book = self.book.lock().await;
         let mut used = book.used();
@@ -482,17 +436,9 @@ impl Admission {
             if !exists && estimate > claim.baseline {
                 reason.push_str(". Includes recent peak plus 25% margin");
             }
-            if build && !exists && matches!(reservation.build, Build::None) {
-                reservation.build = if inspect_cache {
-                    Build::required(p, &self.engine).await
-                } else {
-                    Build::Reserved
-                };
-                if matches!(reservation.build, Build::Cached { .. }) {
-                    reason.push_str(
-                        ". Verified cached npm dependencies. No temporary build allowance needed.",
-                    );
-                } else if !book.building() {
+            if build && !exists && !reservation.building {
+                reservation.building = true;
+                if !book.building() {
                     reason.push_str(". Includes 512 MiB temporary build allowance");
                     amount += BUILD_MIB;
                 }
@@ -723,8 +669,12 @@ mod measurement_tests {
         let root = tempfile::tempdir().unwrap();
         let a = Admission::new(root.path());
         let p = project("demo.localhost");
-        a.bind(&p, &[], &BTreeMap::from([("web".into(), "active".into())]))
-            .await;
+        a.bind(
+            &p,
+            &[],
+            &BTreeMap::from([(format!("{}-web", p.env()), "active".into())]),
+        )
+        .await;
         {
             let mut b = a.book.lock().await;
             let rows = b.used();
@@ -741,7 +691,7 @@ mod measurement_tests {
                 .contains("recent peak")
         );
         let mut changed = p.clone();
-        changed.manifest = "other".into();
+        changed.compose = crate::compose::Recipe::sample("other");
         assert_eq!(
             restarted.quote(&changed, false, false, &[]).await.cost,
             1400 + BUILD_MIB
@@ -803,8 +753,7 @@ entrypoints=["web"]
 scope="project"
 state="stateless"
 estimate_mib=128"#;
-        p.compose =
-            Some(crate::compose::Recipe::parse(&yaml, Some(policy), "demo", "repo").unwrap());
+        p.compose = crate::compose::Recipe::parse(&yaml, Some(policy), "demo", "repo").unwrap();
         let requested = vec!["pdf".to_owned()];
         a.restore(&p, &[]).await;
         let budget = |workload_mib| {
@@ -857,9 +806,8 @@ entrypoints=["web"]
 [services.pdf]
 scope="project"
 state="stateless""#;
-        p.compose =
-            Some(crate::compose::Recipe::parse(&yaml, Some(policy), "demo", "repo").unwrap());
-        let key = p.compose.as_ref().unwrap().plan(&p, &[])[0].key.clone();
+        p.compose = crate::compose::Recipe::parse(&yaml, Some(policy), "demo", "repo").unwrap();
+        let key = p.compose.plan(&p, &[])[0].key.clone();
         a.hold(&key, "provider", 256).await;
         assert_eq!(a.quote(&p, false, true, &[]).await.cost, 256);
         assert_eq!(a.remaining().await, Some(LIMIT - 512));

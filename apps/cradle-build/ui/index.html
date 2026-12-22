@@ -204,9 +204,6 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 .project .activity summary{cursor:pointer;color:var(--green)}.project .activity details p{margin-top:5px}
 .project .activity>div:first-child{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:4px 18px}
 .project .activity details[open]{width:100%}.project .activity .tools:empty{display:none}
-.project .preferences{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
-.project .preferences small{font:13px/1.4 'Avenir Next',Avenir,sans-serif;text-transform:none;letter-spacing:0}
-.project .preferences button{flex:none;font-size:12px;padding:5px 9px}
 .empty-projects{gap:24px}.empty-projects .tree{flex:none}.empty-projects .copy{flex:1}
 #sample{width:min(950px,96%);max-width:none;margin:max(3vh,50vh - 370px) auto auto;max-height:94vh;background:var(--sand);padding:21px}
 #sample .scenarios{margin-top:15px}#sample .project{margin-top:12px}#sample .project .eyebrow{color:var(--orange)}
@@ -859,7 +856,6 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  if(updated&&!pending&&!p.url)controls+=action('repair','Repair HTTPS');
  if(p.missing)controls='';
  if(p.can_retire&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire',p.missing?'Clean up':'Retire environment','tool');
- const settings=!p.missing&&p.settings?.length?'<div class="flex spread"><small>App settings '+(p.settings_on?'enabled':'off')+' · '+(pending||state==='ready'?'Sleep to change':'Reads '+escapeText(p.settings.join(', '))+' from '+escapeText((p.app?p.app+'/':'')+'.env.cradle'))+'</small>'+(!pending&&state!=='ready'?action(p.settings_on?'disablesettings':'enablesettings',p.settings_on?'Disable settings':'Enable settings'):'')+'</div>':'';
  const cost=p.blocker||(p.additional_mib!=null?'+'+p.additional_mib+' MiB estimated'+(p.headroom_mib!=null?' · '+p.headroom_mib+' MiB available':''):'');
  const checks=updated&&p.url&&!p.job&&!p.missing?(p.checks||[]).map((check,i)=>action('check'+i,'Run '+escapeText(check))).join(''):'';
  const info='<div class="flex spread activity"><div>'+(cost?'<p>'+escapeText(cost)+'</p>':'')+'<details><summary>'+escapeText(p.latest_event||'Placements and recent activity')+'</summary>'+
@@ -869,11 +865,10 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
  const detail=p.missing?'The folder is gone or has been replaced. Reconnect it, or clean up this environment. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Stopping private services and removing the environment…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
  const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
- const preferences=settings?'<div class="preferences">'+settings+'</div>':'';
  const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
  return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
- '<div class="flex spread"><div class="path"><h2>'+title+' <span class="mono">/ '+escapeText(p.compose?'Compose':p.app||'.')+'</span></h2><p class="mono">'+escapeText(p.root)+'</p></div><div class="tools">'+controls+'</div></div>'+
- address+changes+failure+protection(p,updated,action,asOf)+privateOptions(p,action,updated,pending)+info+preferences+'</div></section>';
+ '<div class="flex spread"><div class="path"><h2>'+title+'</h2><p class="mono">'+escapeText(p.root)+'</p></div><div class="tools">'+controls+'</div></div>'+
+ address+changes+failure+protection(p,updated,action,asOf)+privateOptions(p,action,updated,pending)+info+'</div></section>';
 }
 // Render the real card in a separate dialog. Samples have no checkout ID,
 // action handlers, refresh timer or entry in projectsData.
@@ -906,23 +901,10 @@ $('sampleRun').onclick=()=>{
 $('closeSample').onclick=()=>$('sample').close();
 $('sample').onclose=()=>$('sampleCard').replaceChildren();
 function emptyProjects(development){
- if(!development)return '<section class="panel pad"><h2>Add your first checkout</h2><p>Add a checkout to start its development environment. Choose a Compose project, or a Next.js or TanStack Start app with an npm lockfile. Review it before granting access. A connected agent can also add the checkout it works in.</p></section>';
+ if(!development)return '<section class="panel pad"><h2>Add your first checkout</h2><p>Add a checkout to start its development environment. Choose a project with a Compose file. Review it before granting access. A connected agent can also add the checkout it works in.</p></section>';
  return '<section class="panel pad flex empty-projects"><div class="tree center">'+tree+'</div>'+
   '<div class="copy"><h2>No checkouts approved in this build</h2><p>Use <b>Add checkout</b> to bring a project here. Your host projects stay separate. The sample is read-only.</p></div>'+
   btn('viewSample','View sample')+'</section>';
-}
-function datasetOptions(p,l){
- if(!Array.isArray(p.datasets)||!l.updated)return '';
- return p.datasets.map(d=>{
-  if(!/^[0-9a-f]{64}$/.test(d.token)||!Array.isArray(d.members)||d.members.length!==2||d.members[0]!==p.id)return '';
-  const rows=d.members.map(id=>l.projects.find(q=>q.id===id));
-  if(rows.some(q=>!q||(!d.active&&q.missing)))return '';
-  const idle=rows.every(q=>q.can_retire&&!q.job&&!q.requests&&!q.held&&['sleeping','stopped','failed'].includes(q.state));
-  const names=String(d.summary).split('\n').map(v=>'<p class="mono">'+escapeText(v)+'</p>').join('');
-  const action=idle?projectButton(scopePrefix(l.id)+'dataset-'+d.token,d.active?'End shared access…':'Review access…','tool'):'<p>Sleep both environments and release all holds before changing access.</p>';
-  if(d.active)return '<section class="livebox"><h3>Shared mutable data</h3><p class="notice">Both checkouts can change the same records. Automated checks are disabled.</p>'+names+action+'</section>';
-  return '<details class="livebox"><summary>Share data between checkouts</summary><p>By default the data is isolated. Both consumers would have read and write access to a new common dataset.</p>'+names+action+'</details>';
- }).join('');
 }
 function linkOptions(p,l){
  if(!Array.isArray(p.compose)||p.missing||!p.can_retire||!l.updated)return '';
@@ -956,7 +938,7 @@ function environmentGroup(l,m,scope){
  const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
  const waiting=l.projects.some(p=>p.held||!['stopped','sleeping'].includes(p.state));
  const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
- const card=p=>projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+datasetOptions(p,l);
+ const card=p=>projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l);
  const leftovers=visible.filter(p=>p.missing);
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
   return '<section class="panel pad"><h3>'+escapeText(r.branch||'Retired checkout')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
@@ -1119,18 +1101,35 @@ function projects(m){
   else send('project-list');
  },2500);
 }
+// What someone approves about one service, in the order it matters to them.
+function reviewService(v){
+ const line=(text,kind)=>'<p'+(kind?' class="'+kind+'"':'')+'>'+text+'</p>';
+ const list=x=>escapeText(x.join(', '));
+ const place=v.scope==='worktree'?'Private to this worktree':v.scope==='project'?'Shared by this project\'s worktrees':'Shared by every project on this Mac';
+ const command=words=>escapeText(words.length===3&&words[0]==='/bin/sh'&&words[1]==='-c'?words[2]:words.join(' '));
+ let text=line(v.build?'Builds <span class="mono">'+escapeText(v.build)+'</span> from '+Number(v.files)+' tracked files. The build can download packages.':'<span class="mono">'+escapeText(v.image)+'</span>');
+ if(v.sharing){
+  text+=line(v.separate==='setup'?'For each worktree, Cradle runs this command in the service once. The project uses it to give the worktree its own data.':
+   v.separate==='name'?'The project keeps worktrees apart by using each one\'s own name in the services that connect. Cradle doesn\'t check this.':
+   'Every worktree reads and writes the same data. One branch can change or delete what another needs.',v.separate==='none'?'notice':'');
+  if(v.sharing.setup?.length)text+=line(command(v.sharing.setup),'mono');
+  if(v.sharing.remove?.length)text+=line('If setup is interrupted, Cradle runs this before trying again.')+line(command(v.sharing.remove),'mono');
+ }else if(v.scope!=='worktree')text+=line('It joins the network of each project that uses it. Check that it keeps no data.');
+ if(v.reason)text+=line(escapeText(v.reason),'notice');
+ if(v.linked)text+=line('Linked from '+escapeText(v.linked.root+' / '+v.linked.source),'mono');
+ if(v.mounts?.length)text+=line('Copies these files from the checkout and keeps them up to date. New edits run without another review. Only files that Git lists are copied, without ones that usually hold secrets.')+v.mounts.map(([from,to])=>line(escapeText(from+' → '+to),'mono')).join('');
+ if(v.live_reload)text+=line('Allow live reload into <strong>'+escapeText(v.live_reload.target)+'</strong> on this private service. Future edits to these files can run without another review. Cradle copies them after the build, before startup and on save.','notice')+line(escapeText(v.live_reload.files.join(' · ')),'mono');
+ if(v.volumes?.length)text+=line('Keeps data in '+list(v.volumes));
+ if(v.healthy?.length)text+=line('Waits until healthy · '+list(v.healthy));
+ if(v.dependencies.length)text+=line('Starts after '+list(v.dependencies));
+ return '<div class="livebox"><strong>'+escapeText(v.service)+'</strong> <small>'+escapeText(place+' · '+v.estimate_mib+' MiB')+'</small>'+text+'</div>';
+}
 function reviewProject(p,manager){
  tabs('projects');
  el.innerHTML=heading('Local approval','Review checkout','Approve only projects whose application and test code you trust.','')+
  '<p class="mono tip">Manager · '+escapeText(manager||projectsData?.development||'Host')+'</p>'+
- '<section class="panel pad project"><h2>'+escapeText(p.service)+'</h2><p class="mono">'+escapeText(p.root)+' / '+escapeText(p.app||'.')+'</p>'+
- (p.compose?'<h3>Approve these placements</h3><p>Only the app exposes a port on this Mac. A shared service joins every approved consumer network. Verify that it is stateless and that you trust those projects together.</p>'+p.compose.map(v=>'<div class="livebox"><strong>'+escapeText(v.service+' · '+v.scope+' · '+v.estimate_mib+' MiB')+'</strong><p class="mono">'+escapeText(v.build?'Build '+v.build+' / Dockerfile · '+v.files+' tracked files · network disabled during build':v.image)+'</p>'+
- (v.reason?'<p class="notice">'+escapeText(v.reason)+'</p>':'')+(v.linked?'<p class="mono">Linked from '+escapeText(v.linked.root+' / '+v.linked.source)+'</p>':'')+
- (v.live_reload?'<p class="notice">Allow live reload into <strong>'+escapeText(v.live_reload.target)+'</strong> on this private service. Future edits to these files can run without another review. Cradle copies them after the build, before startup and on save.</p><p class="mono">'+escapeText(v.live_reload.files.join(' · '))+'</p>':'')+
- (v.volumes?.length?'<p>Persistent private volumes · '+escapeText(v.volumes.join(', '))+'</p>':'')+
- (v.healthy?.length?'<p>Wait for healthy services · '+escapeText(v.healthy.join(', '))+'</p>':'')+'<p>'+escapeText(v.dependencies.length?'Depends on '+v.dependencies.join(', '):'No dependencies')+'</p></div>').join(''):'<p class="tip">Cradle will copy '+Number(p.source_files)+' selected files for this '+(p.tanstack?'private TanStack Start environment with Vite':'environment')+'. Cradle syncs edits from this folder, including eligible new files. Local .env files, dependency folders and Git history stay on your Mac.</p>'+
- (p.linked?.length?'<p>Linked workspace folders · <span class="mono">'+escapeText(p.linked.join(', '))+'</span></p>':'')+
- (p.settings?.length?'<p>Settings this app asks for · <span class="mono">'+escapeText(p.settings.join(', '))+'</span>. They stay off until you choose Enable settings. App code can then read the values and send them anywhere, so use test credentials.</p>':''))+
+ '<section class="panel pad project"><h2>'+escapeText(p.service)+'</h2><p class="mono">'+escapeText(p.root)+'</p>'+
+ '<h3>Services</h3><p>Only the app opens a port on this Mac. Services can use the internet and reach servers running on this Mac.</p>'+p.compose.map(reviewService).join('')+
  '<h3>'+(manager||projectsData?.development?'What this worktree can do':'What connected agents can do')+'</h3><p>Start the environment, read lifecycle events, run '+p.checks.map(escapeText).join(' and ')+', and keep the environment awake for 30 minutes after Cradle verifies HTTPS. App code runs with network access. Cradle uses your trusted local certificate authority for this hostname.</p>'+
  '<p class="address">'+escapeText(p.host)+'</p></section><div class="tools review">'+projectButton('list','Cancel')+projectButton('approve','Approve checkout','primary')+'</div>';
  projectActions();
@@ -1225,15 +1224,9 @@ function testProjectCards(){
  check(el.textContent.includes('Leftovers')&&el.textContent.includes('/sample/removed')&&el.textContent.includes('volumes kept'),'retained data');
  check(!$('retireConfirm').open&&!busy,'cancel retirement');
  projects(populated);
- render({...clear,state:'sleeping',url:null,app:'apps/web',settings:['API_KEY','<b>']});
+ render({...clear,state:'sleeping',url:null});
  check(!has('copy')&&!card.querySelector('.address')&&!card.querySelector('.project>.livebox'),'idle card omits prompt and empty address');
- check(has('enablesettings')&&!has('disablesettings')&&says('API_KEY, <b> from apps/web/.env.cradle'),'settings off');
- render({...clear,state:'sleeping',url:null,settings:['API_KEY'],settings_on:true});
- check(has('disablesettings')&&says('App settings enabled'),'settings on');
- render({...clear,settings:['API_KEY'],settings_on:true});
- check(!has('disablesettings')&&says('Sleep to change'),'settings locked while running');
  render(clear);
- check(!says('App settings'),'no declared settings');
  check(has('sleep')&&has('pin')&&has('review')&&has('check0')&&has('copyurl')&&has('open')&&!has('copy')&&says(base.url),'ready controls');
  check(says('No active holds')&&says('if it stays idle'),'conditional idle time');
  render({...clear,idle_at:after(-1)});
@@ -1463,18 +1456,17 @@ function testSettingsAndLinks(){
  reviewProject({...app,checks:[],compose:[{service:'web',scope:'worktree',build:'./web',files:3,dependencies:[],
    live_reload:{target:'/app',files:['src/title.ts','src/<img>.css']}}]});
  check($('project-approve')&&el.textContent.includes('Allow live reload into /app')&&el.textContent.includes('src/title.ts · src/<img>.css')&&!el.querySelector('img'),'review exact live files and destination');
+ const db={service:'db',scope:'project',image:'any/server:1',estimate_mib:256,dependencies:[],sharing:{setup:['/bin/sh','-c','make "$CRADLE_NAME" <b>'],remove:['undo','now']},separate:'setup'};
+ const shown=row=>{reviewProject({...app,checks:[],compose:[row]});return el.textContent};
+ let words=shown(db);
+ check(words.includes("Shared by this project's worktrees")&&words.includes('make "$CRADLE_NAME" <b>')&&words.includes('undo now')&&!el.querySelector('.livebox b'),'review shared data and its exact commands');
+ check(shown({...db,sharing:{setup:[],remove:[]},separate:'none'}).includes('Every worktree reads and writes the same data')&&el.querySelector('.livebox .notice'),'warn when worktrees share the same data');
+ words=shown({...db,sharing:{setup:[],remove:[]},separate:'name'});
+ check(words.includes("Cradle doesn't check this")&&!words.includes('the same data'),'data that the project separates by name');
+ check(shown({service:'web',scope:'worktree',build:'./web',files:3,dependencies:['db'],mounts:[['./src','/app/<i>']]}).includes('./src → /app/<i>')&&!el.querySelector('.livebox i'),'review copied folders');
  projects({...m,asOf:new Date()});
 
  el.querySelector('[data-view="environments"]').click();
- const pair={token:'d'.repeat(64),members:[app.id,peer.id],summary:app.root+' · web → mongo\n'+peer.root+' · web → mongo'};
- const datasets=active=>[{...app,datasets:[{...pair,active}]},{...peer,datasets:[{...pair,active}]}];
- projects({...m,projects:datasets(false)});
- const dataAction='project-dataset-'+pair.token;
- check($(dataAction)&&$(dataAction).closest('details').textContent.includes(peer.root)&&!el.querySelector('img'),'show both data consumers safely');
- projects({...m,labs:[{...linked,projects:datasets(true)}]});
- check($(prefix+'dataset-'+pair.token)&&el.textContent.includes('Automated checks are disabled.'),'shared data and end access');
- projects({...m,projects:[datasets(false)[0],{...peer,held:true}]});
- check(!$(dataAction),'hold prevents dataset change');
  projects(m);
  const link='link-'+app.id+'~pdf~'+peer.id+'~renderer';
  check($(prefix+link)&&$('project-'+link)&&!el.querySelector('img'),'scoped link choices');

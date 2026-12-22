@@ -2,8 +2,7 @@
 //! provisioning through the durable binding, so an unbound provider cannot
 //! have been adopted by another start.
 use super::{Binding, Machine, Project, engine_id, lighter_pid};
-use crate::tenants::{Access, Grant};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use cradle_engine::machine::KEPT;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,9 +41,6 @@ pub struct Pending {
     network: Option<Claim>,
     containers: Vec<Claim>,
     borrowed: BTreeMap<String, String>,
-    // Only adapter type, database and account names. No passwords or URIs.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    grants: BTreeMap<String, Grant>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -87,7 +83,6 @@ impl<'a, T: StartJournal> Provision<'a, T> {
             network: None,
             containers: Vec::new(),
             borrowed: BTreeMap::new(),
-            grants: BTreeMap::new(),
         };
         journal.pending(&pending).await?;
         Ok(Self {
@@ -97,12 +92,9 @@ impl<'a, T: StartJournal> Provision<'a, T> {
         })
     }
 
-    pub(super) async fn borrow(&mut self, key: &str, id: &str, grant: Option<Grant>) -> Result<()> {
+    pub(super) async fn borrow(&mut self, key: &str, id: &str) -> Result<()> {
         ensure!(!self.cancelled().await, "Start cancelled");
         ensure!(full_id(id));
-        if let Some(grant) = grant {
-            ensure!(self.pending.grants.insert(key.into(), grant).is_none());
-        }
         ensure!(
             self.pending
                 .borrowed
@@ -264,7 +256,6 @@ impl Claim {
 
 #[derive(Default)]
 struct Rollback {
-    revoke: Vec<(String, Grant)>,
     containers: Vec<String>,
     asleep: BTreeSet<String>,
     disconnect: Vec<String>,
@@ -298,58 +289,6 @@ impl Pending {
             );
         }
         Ok(())
-    }
-
-    // A failed launch may have granted access before it was interrupted,
-    // even when a previous rollback disconnected or deleted its network.
-    // Recompute only the pending consumer's role from its approved recipe.
-    // expected contains verified surviving bindings and retained providers.
-    fn revocations(
-        &self,
-        root: &Path,
-        p: &Project,
-        containers: &[Container],
-        expected: &BTreeSet<String>,
-    ) -> Result<Vec<(String, Grant)>> {
-        if self.grants.is_empty() {
-            return Ok(Vec::new());
-        }
-        ensure!(
-            root.join("adapter.key").is_file(),
-            "Missing adapter key during recovery"
-        );
-        let rows = p
-            .compose
-            .as_ref()
-            .context("Missing adapter recipe")?
-            .plan(p, &[]);
-        let access = Access::new(root, p, &rows)?;
-        let mut pending = vec![];
-        for (key, grant) in &self.grants {
-            let id = self
-                .borrowed
-                .get(key)
-                .context("Missing borrowed provider")?;
-            ensure!(
-                full_id(id)
-                    && expected.contains(id)
-                    && containers
-                        .iter()
-                        .any(|c| c.id == *id && c.name == *key && c.status == "running"),
-                "Borrowed provider identity changed"
-            );
-            let known = rows
-                .iter()
-                .find(|row| row.key == *key && row.scope != "worktree")
-                .and_then(|row| access.account(&row.service))
-                .and_then(|account| account.grant());
-            ensure!(
-                known.as_ref() == Some(grant),
-                "Pending grant does not match its consumer"
-            );
-            pending.push((id.clone(), grant.clone()));
-        }
-        Ok(pending)
     }
 
     // Validate every endpoint before issuing even one stop or disconnect.
@@ -403,9 +342,8 @@ impl Pending {
                     let borrowed = self.borrowed.iter().any(|(key, provider)| {
                         provider == id
                             && (retained.get(key) == Some(id)
-                                || entries.iter().any(|(project, b)| {
-                                    project.compose.is_some()
-                                        && b.containers.get(key) == Some(id)
+                                || entries.iter().any(|(_, b)| {
+                                    b.containers.get(key) == Some(id)
                                         && networks.iter().any(|live| {
                                             live.id == b.network && live.containers.contains_key(id)
                                         })
@@ -495,12 +433,7 @@ impl super::Runtime {
                 }
             }
         }
-        let network = if p.compose.is_some() {
-            self.compose.networks.get(&env).map(|(id, _)| id)
-        } else {
-            owned.extend(self.active.get(&env).cloned());
-            self.web_networks.get(&env)
-        };
+        let network = self.compose.networks.get(&env).map(|(id, _)| id);
         let mut protected = providers.values().cloned().collect::<BTreeSet<_>>();
         protected.extend(
             self.active
@@ -544,7 +477,7 @@ pub(super) async fn rollback(
             attempt.pid == pid && attempt.engine == engine,
             "Engine identity changed"
         );
-        let mut plan = attempt.plan(
+        let plan = attempt.plan(
             &p.env(),
             entries,
             &containers,
@@ -552,7 +485,6 @@ pub(super) async fn rollback(
             &mut accounted,
             retained,
         )?;
-        plan.revoke = attempt.revocations(root, p, &containers, expected)?;
         plans.push(plan);
     }
     ensure!(
@@ -572,10 +504,6 @@ pub(super) async fn rollback(
             } else {
                 vm.engine(&["container", "rm", id]).await?;
             }
-        }
-        // Idempotent even if a prior recovery already removed the user.
-        for (id, grant) in &plan.revoke {
-            grant.revoke(vm, id).await?;
         }
         if let Some(network) = plan.network {
             for id in &plan.disconnect {
@@ -603,7 +531,6 @@ mod tests {
             }),
             containers: vec![],
             borrowed: BTreeMap::new(),
-            grants: BTreeMap::new(),
         }
     }
 
@@ -737,105 +664,6 @@ mod tests {
         assert!(remaining.containers.is_empty() && remaining.network.is_some());
         let empty = plan(&p, &[], &[])?;
         assert!(empty.containers.is_empty() && empty.network.is_none());
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod grant_tests {
-    use super::*;
-    use crate::{compose::Recipe, journal::Journal, preview::testing::project};
-
-    struct Save(Journal);
-    impl StartJournal for Save {
-        async fn pending(&self, p: &Pending) -> Result<()> {
-            self.0.put("interrupted", p)
-        }
-        async fn bind(&self, _: Binding) -> Result<()> {
-            anyhow::bail!("No live binding here")
-        }
-    }
-    #[tokio::test]
-    async fn interrupted_borrow_revokes_only_its_consumer_without_an_endpoint() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        let mut guest = project("guest.localhost");
-        guest.compose = Some(Recipe::isolated_recipe());
-        let mut live = guest.clone();
-        live.identity = "b".repeat(32);
-        let account = |p: &Project| Access::new(root, p, &p.compose.as_ref().unwrap().plan(p, &[]));
-        let guest_accounts = account(&guest)?;
-        let live_accounts = account(&live)?;
-        let journal = Save(Journal::open(root)?);
-        let mut start = Provision {
-            env: guest.env(),
-            journal: &journal,
-            pending: Pending {
-                pid: 12,
-                engine: "engine".into(),
-                network: Some(Claim {
-                    name: guest.env(),
-                    token: "pending-network".into(),
-                    id: Some("c".repeat(64)),
-                    kept: false,
-                }),
-                containers: vec![],
-                borrowed: BTreeMap::new(),
-                grants: BTreeMap::new(),
-            },
-        };
-        let mut active = vec![];
-        let mut expected = BTreeSet::new();
-        let mut containers = vec![];
-        for (name, suffix) in [("mongo", "d"), ("cache", "e")] {
-            let id = suffix.repeat(64);
-            let key = format!("test-{name}");
-            let next = guest_accounts.account(name).unwrap().grant().unwrap();
-            let peer = live_accounts.account(name).unwrap().grant().unwrap();
-            start.borrow(&key, &id, Some(next.clone())).await?;
-            active.extend([(id.clone(), next), (id.clone(), peer)]);
-            expected.insert(id.clone());
-            containers.push(Container {
-                id,
-                name: key,
-                status: "running".into(),
-                token: "owner".into(),
-                kept: String::new(),
-            });
-        }
-        // Lose the entire start object, without ever attaching an endpoint.
-        drop(start);
-        drop(journal);
-        let mut saved = Journal::open(root)?.read::<Pending>()?.pop().unwrap().1;
-        let json = serde_json::to_string(&saved)?;
-        ensure!(!json.contains("password") && !json.contains("://"));
-        let revoke = saved.revocations(root, &guest, &containers, &expected)?;
-        ensure!(revoke.len() == 2);
-        active.retain(|pair| !revoke.contains(pair));
-        ensure!(active.len() == 2);
-        for (name, (id, grant)) in ["mongo", "cache"].iter().zip(&active) {
-            ensure!(
-                expected.contains(id)
-                    && live_accounts.account(name).unwrap().grant().as_ref() == Some(grant)
-            );
-        }
-        // Never use a peer's account, an unverified provider, or a replacement.
-        ensure!(
-            saved
-                .revocations(root, &live, &containers, &expected)
-                .is_err()
-        );
-        ensure!(
-            saved
-                .revocations(root, &guest, &containers, &BTreeSet::new())
-                .is_err()
-        );
-        saved.borrowed.insert("test-cache".into(), "f".repeat(64));
-        ensure!(
-            saved
-                .revocations(root, &guest, &containers, &expected)
-                .is_err()
-        );
         Ok(())
     }
 }

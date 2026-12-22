@@ -1,7 +1,6 @@
 //! Only a native folder selection can initiate approval. All actions from the
 //! webview address enrolled checkouts by opaque ID.
 mod controls;
-mod datasets;
 mod inventory;
 use crate::{update, worktrees};
 use anyhow::{Context, Result, ensure};
@@ -88,7 +87,13 @@ async fn registered(client: &str) -> bool {
 }
 
 async fn select() -> Result<Option<String>> {
-    let out=Command::new("/usr/bin/osascript").args(["-e",r#"POSIX path of (choose folder with prompt "Select a Compose project, Next.js app or TanStack Start app")"#]).output().await?;
+    let out = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            r#"POSIX path of (choose folder with prompt "Select a project with a Compose file")"#,
+        ])
+        .output()
+        .await?;
     if String::from_utf8_lossy(&out.stderr).contains("(-128)") {
         return Ok(None);
     }
@@ -276,7 +281,6 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
             ensure!(
                 matches!(cmd, "choose" | "activate")
                     || link_selection(cmd).is_some()
-                    || datasets::selection(cmd).is_some()
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
                         valid_project_id(project)
                             && (controls::valid(verb)
@@ -296,8 +300,6 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
                                         | "repair"
                                         | "retire"
                                         | "end"
-                                        | "enablesettings"
-                                        | "disablesettings"
                                 )
                                 || verb
                                     .strip_prefix("check")
@@ -434,10 +436,6 @@ impl Projects {
                 call(&["--pair", action]).await?;
                 note = "Registered devstack. Reopen the client to load its tools.";
             }
-            cmd if datasets::selection(cmd).is_some() => {
-                let manager = target(scope).await?;
-                note = datasets::review(&manager, datasets::selection(cmd).unwrap()).await?;
-            }
             cmd if cmd.starts_with("link-") => {
                 self.candidate = None;
                 let (id, link) = link_selection(cmd).context("Invalid link selection")?;
@@ -484,7 +482,7 @@ impl Projects {
                         "The selected manager changed."
                     );
                     let project = call_at(&manager, &["--discover", &path]).await.context(
-                        "Review the selected Compose, Next.js or TanStack Start checkout.",
+                        "Choose a Git checkout with a Compose file that Cradle can read.",
                     )?;
                     // Keep the picker result and manager together until approval.
                     let mut review = json!({"kind":"candidate","project":project});
@@ -543,30 +541,6 @@ impl Projects {
                 let p = checkout(&list["data"], id, verb)?;
                 let root = p["root"].as_str().context("Unknown checkout")?;
                 match verb {
-                    "enablesettings" | "disablesettings" => {
-                        ensure!(
-                            p["settings"]
-                                .as_array()
-                                .is_some_and(|names| !names.is_empty())
-                                && matches!(
-                                    p["state"].as_str(),
-                                    Some("stopped" | "sleeping" | "failed")
-                                ),
-                            "Sleep the environment before changing its settings."
-                        );
-                        let on = verb == "enablesettings";
-                        let flag = if on {
-                            "--settings-on"
-                        } else {
-                            "--settings-off"
-                        };
-                        call_at(&manager, &[flag, root]).await?;
-                        note = if on {
-                            "Settings enabled. Start the environment to use them."
-                        } else {
-                            "Settings off. The next start leaves them out."
-                        };
-                    }
                     "open" | "copyurl" | "start" | "sleep" => {
                         preview_action(&manager, verb, p).await?;
                         if verb == "copyurl" {
@@ -722,15 +696,7 @@ mod tests {
             {"id":"env_123456789abcdef0","missing":false,"root":"/sample"}
         ]});
         for verb in [
-            "start",
-            "check0",
-            "repair",
-            "link",
-            "open",
-            "copyurl",
-            "review",
-            "pin",
-            "enablesettings",
+            "start", "check0", "repair", "link", "open", "copyurl", "review", "pin",
         ] {
             assert!(checkout(&list, id, verb).is_err());
         }

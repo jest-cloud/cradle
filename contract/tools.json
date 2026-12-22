@@ -231,7 +231,7 @@
     },
     {
       "name": "stack_add",
-      "description": "Add the local checkout you are working in, or update it after its branch or dependencies changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
+      "description": "Add the local checkout you are working in, or update it after its branch, Compose file or build files changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -242,13 +242,6 @@
             "maxLength": 4096,
             "pattern": "^/",
             "description": "Absolute path of the checkout you are working in. A folder inside it works too."
-          },
-          "app": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512,
-            "pattern": "^(?:[.]|[^/.][^/]*(?:/[^/.][^/]*)*/?)$",
-            "description": "App directory relative to worktree, such as apps/web. Omit it to use the Git root or the app this repository already uses in Cradle."
           }
         },
         "required": [
@@ -278,11 +271,6 @@
                 "pattern": "^/",
                 "description": "Git root. Pass this exact path to every other tool."
               },
-              "app": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
               "checks": {
                 "type": "array",
                 "items": {
@@ -300,7 +288,6 @@
             "required": [
               "environment_id",
               "worktree",
-              "app",
               "checks",
               "added"
             ]

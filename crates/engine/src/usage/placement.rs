@@ -7,14 +7,6 @@ use std::collections::BTreeMap;
 
 type Placement = BTreeMap<String, (String, String)>;
 
-fn web_label(project: &Value) -> &'static str {
-    if project["tanstack"] == true {
-        "TanStack Start"
-    } else {
-        "Next.js"
-    }
-}
-
 /// Expected names for display when sleep has removed the containers.
 /// Only match_services can establish ownership of an observed container.
 pub fn configured_services(project: &Value) -> Placement {
@@ -33,76 +25,46 @@ pub fn configured_services(project: &Value) -> Placement {
                 services.insert(key.into(), (owner.into(), name.into()));
             }
         }
-    } else if project["compose"].is_null() {
-        services.insert(id.into(), (id.into(), web_label(project).into()));
     }
     services
 }
 
 pub fn match_services(projects: &[Value], containers: &[Container]) -> Result<Placement> {
     let mut result = Placement::new();
-    let mut add = |owner: &str, label: &str, name: Option<String>, network: &str| -> Result<()> {
-        let mut found = containers.iter().filter(|c| {
-            c.state == "running"
-                && c.attached(network)
-                && match &name {
-                    Some(expected) => c
-                        .names
-                        .iter()
-                        .any(|n| n.strip_prefix('/') == Some(expected.as_str())),
-                    None => c
-                        .labels
-                        .get("cradle.environment")
-                        .is_some_and(|v| v == owner),
-                }
-        });
-        let id = found.next().context("Service unavailable")?.id.clone();
-        ensure!(
-            found.next().is_none()
-                && result
-                    .insert(id, (owner.to_owned(), label.to_owned()))
-                    .is_none(),
-            "Ambiguous placement"
-        );
-        Ok(())
-    };
     let mut seen = std::collections::BTreeSet::new();
     for p in projects {
         match p["state"].as_str() {
-            Some("stopped" | "sleeping") => continue,
+            // A failed start leaves nothing of its own to match.
+            Some("stopped" | "sleeping" | "failed") => continue,
             Some("ready") => {}
             _ => anyhow::bail!("Project state unsettled"),
         }
         let id = p["id"].as_str().context("Missing project ID")?;
-        if let Some(rows) = p["instances"].as_array() {
-            for row in rows {
-                let key = row["key"].as_str().context("Missing placement")?;
-                let count = containers
-                    .iter()
-                    .filter(|c| {
-                        c.state == "running"
-                            && c.attached(id)
-                            && c.labels.get("cradle.placement").is_some_and(|v| v == key)
-                            && c.names.iter().any(|n| n.strip_prefix('/') == Some(key))
-                    })
-                    .count();
-                ensure!(count == 1, "Ambiguous Compose placement");
-                if seen.insert(key) {
-                    let owner = if row["scope"] == "worktree" {
-                        id
-                    } else {
-                        "shared"
-                    };
-                    add(
-                        owner,
-                        row["name"].as_str().context("Missing service")?,
-                        Some(key.to_string()),
-                        id,
-                    )?;
-                }
+        let rows = p["instances"].as_array().context("Missing placements")?;
+        for row in rows {
+            let key = row["key"].as_str().context("Missing placement")?;
+            let mut found = containers.iter().filter(|c| {
+                c.state == "running"
+                    && c.attached(id)
+                    && c.labels.get("cradle.placement").is_some_and(|v| v == key)
+                    && c.names.iter().any(|n| n.strip_prefix('/') == Some(key))
+            });
+            let container = found.next().context("Service unavailable")?.id.clone();
+            ensure!(found.next().is_none(), "Ambiguous Compose placement");
+            if seen.insert(key) {
+                let owner = if row["scope"] == "worktree" {
+                    id
+                } else {
+                    "shared"
+                };
+                let name = row["name"].as_str().context("Missing service")?;
+                ensure!(
+                    result
+                        .insert(container, (owner.into(), name.into()))
+                        .is_none(),
+                    "Ambiguous placement"
+                );
             }
-        } else {
-            add(id, web_label(p), None, id)?;
         }
     }
     Ok(result)
@@ -125,16 +87,16 @@ mod tests {
     }
     fn project(id: &str) -> Value {
         json!({"id":id,"state":"ready","instances":[
-            {"key":"mongo","name":"MongoDB","scope":"project"},
+            {"key":"db","name":"Database","scope":"project"},
             {"key":"pdf","name":"PDF","scope":"machine"},
             {"key":format!("{id}-web"),"name":"Web","scope":"worktree"},
-            {"key":format!("{id}-redis"),"name":"Redis","scope":"worktree"}
+            {"key":format!("{id}-cache"),"name":"Cache","scope":"worktree"}
         ]})
     }
     fn inventory() -> Vec<Container> {
-        let mut all = Vec::from(["mongo", "pdf"].map(|name| container(name, &["a", "b"])));
+        let mut all = Vec::from(["db", "pdf"].map(|name| container(name, &["a", "b"])));
         for id in ["a", "b"] {
-            all.extend(["web", "redis"].map(|s| container(&format!("{id}-{s}"), &[id])));
+            all.extend(["web", "cache"].map(|s| container(&format!("{id}-{s}"), &[id])));
         }
         all.push(container("unrelated", &["a"]));
         all
@@ -152,6 +114,8 @@ mod tests {
         assert!(!two.contains_key("unrelated"));
         projects[1]["state"] = json!("sleeping");
         assert_eq!(match_services(&projects, &all).unwrap().len(), 4);
+        projects[1]["state"] = json!("failed");
+        assert_eq!(match_services(&projects, &all).unwrap().len(), 4);
         projects[0]["state"] = json!("sleeping");
         assert!(match_services(&projects, &all).unwrap().is_empty());
     }
@@ -159,25 +123,12 @@ mod tests {
     fn no_partial_or_ambiguous_totals() {
         let projects = [project("a")];
         let mut all = inventory();
-        all.push(container("mongo", &["a"]));
+        all.push(container("db", &["a"]));
         assert!(match_services(&projects, &all).is_err());
         all.pop();
-        all[0] = container("mongo", &["unrelated"]);
+        all[0] = container("db", &["unrelated"]);
         assert!(match_services(&projects, &all).is_err());
         all.remove(0);
         assert!(match_services(&projects, &all).is_err());
-    }
-    #[test]
-    fn standalone_requires_matching_label_and_network() {
-        let projects = [json!({"id":"a","state":"ready"})];
-        let mut all = [container("random", &["a"]), container("other", &["b"])];
-        all[1]
-            .labels
-            .insert("cradle.environment".into(), "a".into());
-        assert!(match_services(&projects, &all).is_err());
-        all[0]
-            .labels
-            .insert("cradle.environment".into(), "a".into());
-        assert_eq!(match_services(&projects, &all).unwrap().len(), 1);
     }
 }

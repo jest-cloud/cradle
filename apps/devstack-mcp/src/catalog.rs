@@ -1,7 +1,7 @@
 //! Machine providers come only from the manager's private catalog. A project
 //! may ask for a provider by name, never supply its shared build or command.
 use super::*;
-use crate::{project::git, tenants::Adapter};
+use crate::project::git;
 use std::path::Path;
 
 pub const EXAMPLE: &str = include_str!("../../../examples/machine.toml");
@@ -112,19 +112,6 @@ fn read_catalog(contents: &str) -> Result<Catalog> {
             "stateless" => {
                 get_path(&p.ready)?;
             }
-            "mongo_database" | "redis_acl" => {
-                let (image, port) = if p.state == "mongo_database" {
-                    ("mongo", 27017)
-                } else {
-                    ("redis", 6379)
-                };
-                ensure!(
-                    p.ready == "adapter"
-                        && p.port == port
-                        && p.image.starts_with(&format!("{image}@sha256:")),
-                    "Use the supported {image} adapter on {id}"
-                );
-            }
             _ => anyhow::bail!("Unknown state for {id}"),
         }
     }
@@ -196,13 +183,6 @@ impl Recipe {
                     && row.port != Some(0),
                 "Review the app route and port for {name}"
             );
-            if !row.env.is_empty() {
-                ensure!(
-                    scope == "worktree",
-                    "{name} → bound credentials or endpoints require a private caller"
-                );
-                self.bindings.insert(name.clone(), row.env.clone());
-            }
             if let Some(ready) = &row.ready {
                 self.rules.probes.insert(
                     name.clone(),
@@ -248,30 +228,12 @@ impl Recipe {
                         "{name} → {id} conflicts with the approved catalog definition"
                     );
                     mb = spec.estimate_mib;
-                    match spec.state.as_str() {
-                        "stateless" => {
-                            self.rules
-                                .probes
-                                .insert(name.clone(), (spec.port, get_path(&spec.ready)?));
-                            self.rules
-                                .catalog_images
-                                .insert(name.clone(), spec.image.clone());
-                        }
-                        kind => {
-                            ensure!(
-                                svc.build.is_none() && row.private_on.is_empty(),
-                                "{name} → {id} cannot substitute a stateful provider"
-                            );
-                            self.adapters.insert(
-                                name.clone(),
-                                if kind == "mongo_database" {
-                                    Adapter::MongoDatabase
-                                } else {
-                                    Adapter::RedisAcl
-                                },
-                            );
-                        }
-                    }
+                    self.rules
+                        .probes
+                        .insert(name.clone(), (spec.port, get_path(&spec.ready)?));
+                    self.rules
+                        .catalog_images
+                        .insert(name.clone(), spec.image.clone());
                     hash(serde_json::to_vec(&(&domain, spec))?)
                 } else {
                     ensure!(
@@ -409,7 +371,7 @@ impl Recipe {
         Ok(())
     }
     pub fn source_paths(&self, name: &str) -> Vec<String> {
-        let mut paths = vec!["compose.yaml".to_string()];
+        let mut paths = vec![self.file.clone()];
         if let Some(p) = self.rules.patterns.get(name) {
             paths.extend(p.iter().cloned());
         }
@@ -453,7 +415,7 @@ impl Recipe {
         }
     }
     pub fn can_override(&self, name: &str) -> bool {
-        self.provider.contains_key(name) && !self.adapters.contains_key(name)
+        self.provider.contains_key(name)
     }
     pub fn expand(&self, private: &[String]) -> BTreeSet<String> {
         let mut result: BTreeSet<_> = private.iter().cloned().collect();
@@ -491,9 +453,13 @@ mod tests {
             "second",
             Some(EXAMPLE),
         )?;
-        assert_eq!(l.provider["mongo"], letters.provider["mongo"]);
         assert_eq!(l.provider["pdf"], letters.provider["pdf"]);
-        assert_eq!(l.adapters["cache"], Adapter::RedisAcl);
+        // The project shares its own database and cache with its worktrees.
+        assert_eq!(
+            (l.separate("db"), l.separate("cache")),
+            (Some("setup"), Some("name"))
+        );
+        assert!(l.shares_data() && !letters.shares_data());
         assert_eq!(l.rules.checks["smoke"].service, "api");
         assert_eq!(l.cost.values().sum::<u64>(), 1408);
         assert_eq!(
@@ -507,7 +473,6 @@ mod tests {
             LEDGER.replace("scope = \"worktree\"", "scope = \"project\""),
             LEDGER.replace("timeout_seconds = 120", "timeout_seconds = 800"),
             LEDGER.replace("pdf/**", "../**"),
-            LEDGER.replace("mongo.uri", "other.uri"),
         ] {
             assert!(
                 Recipe::with_catalog(YAML, Some(&invalid), "ledger", "repo", Some(EXAMPLE))

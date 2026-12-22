@@ -22,7 +22,7 @@ impl Hub {
         let mut items = self.entries.lock().await;
         let registered = registered(&self.root)?;
         let previous = registered.iter().find(|old| old.env() == p.env());
-        if let Some(link) = p.compose.as_ref().and_then(|r| r.link.as_ref()) {
+        if let Some(link) = &p.compose.link {
             let peer = registered
                 .iter()
                 .find(|a| {
@@ -32,7 +32,7 @@ impl Hub {
                 })
                 .context("Linked service lost approval.")?;
             ensure!(
-                peer.compose.as_ref().is_some_and(|r| r.link.is_none())
+                peer.compose.link.is_none()
                     && items
                         .get(&peer.env())
                         .is_none_or(|entry| !entry.route.closed.load(SeqCst)),
@@ -63,18 +63,14 @@ impl Hub {
         ensure!(
             !registered.iter().any(|q| q
                 .compose
+                .link
                 .as_ref()
-                .and_then(|r| r.link.as_ref())
                 .is_some_and(|l| l.identity == p.identity)),
             Refusal::new(
                 "IN_USE",
                 "Unlink the service from its consumer before changing its approval.",
                 "Ask the user to choose Review unlink in Cradle → Projects → Environments.",
             )
-        );
-        ensure!(
-            previous.is_none_or(|old| crate::datasets::isolated(&self.root, old)),
-            "End shared data access before changing this checkout's approval."
         );
         let prior = items.get(&id).cloned();
         let mut existing = if let Some(e) = &prior {

@@ -198,14 +198,14 @@ mod tests {
     fn container(name: &str, network: &str) -> Container {
         serde_json::from_value(
             json!({"Id":name, "Names":[format!("/{name}")], "State":"running",
-        "Labels":{"cradle.environment":network}, "NetworkSettings":{"Networks":{(network):{}}}}),
+        "Labels":{"cradle.placement":name}, "NetworkSettings":{"Networks":{(network):{}}}}),
         )
         .unwrap()
     }
     #[test]
     fn includes_unmatched_containers_and_does_not_guess_costs_or_ownership() {
         let projects = [
-            json!({"id":"a","state":"ready"}),
+            json!({"id":"a","state":"ready","instances":[{"key":"web","name":"Web","scope":"worktree"}]}),
             json!({"id":"b","state":"starting"}),
         ];
         let inventory = [container("web", "a"), container("another", "b")];
@@ -274,7 +274,7 @@ mod tests {
                 {"key":"db","name":"DB","scope":"project"},
                 {"key":"a-web","name":"Web","scope":"worktree"}
             ]}),
-            json!({"id":"b","state":"stopped","tanstack":true}),
+            json!({"id":"b","state":"stopped","instances":[{"key":"b-web","name":"Web","scope":"worktree"}]}),
             json!({"id":"c","state":"sleeping","missing":true}),
             json!({"id":"d","state":"ready"}),
         ];
@@ -285,10 +285,7 @@ mod tests {
         include_inactive(&projects, &mut list);
         assert_eq!(list.len(), 3);
         assert!(list[0]["owner"].is_null() && list[1]["owner"].is_null());
-        assert_eq!(
-            list[2],
-            json!({"name":"TanStack Start","owner":"b","state":"stopped"})
-        );
+        assert_eq!(list[2], json!({"name":"Web","owner":"b","state":"stopped"}));
     }
 
     #[tokio::test]
@@ -328,7 +325,7 @@ mod tests {
                     json!({"Id":web,"SizeRw":1000})
                 } else if request.contains("/json?all=true ") {
                     json!([
-                        {"Id":web,"Names":["/web"],"State":"running","Labels":{"cradle.environment":"app"},
+                        {"Id":web,"Names":["/web"],"State":"running","Labels":{"cradle.placement":"web"},
                          "NetworkSettings":{"Networks":{"app":{}}}},
                         {"Id":other,"Names":["/other"],"State":"running","Labels":null,
                          "NetworkSettings":null},
@@ -344,7 +341,7 @@ mod tests {
                 conn.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        let data = measure(engine.path(), &[json!({"id":"app","state":"ready"})])
+        let data = measure(engine.path(), &[json!({"id":"app","state":"ready","instances":[{"key":"web","name":"Web","scope":"worktree"}]})])
             .await
             .unwrap();
         timeout(Duration::from_secs(1), server)
@@ -353,7 +350,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             data["services"][0],
-            json!({"container":"web","state":"running","owner":"app","name":"Next.js","bytes":80,"disk":0})
+            json!({"container":"web","state":"running","owner":"app","name":"Web","bytes":80,"disk":0})
         );
         assert_eq!(
             data["services"][1],

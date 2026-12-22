@@ -28,10 +28,7 @@ fn peer_approval(peer: &Project) -> Result<String> {
 
 impl Recipe {
     fn import(&mut self, slot: &str, peer: &Project, name: &str) -> Result<()> {
-        let other = peer
-            .compose
-            .as_ref()
-            .context("Choose an approved Compose checkout")?;
+        let other = &peer.compose;
         ensure!(
             self.link.is_none() && other.link.is_none(),
             "Nested links are unsupported"
@@ -43,10 +40,8 @@ impl Recipe {
         ensure!(
             !self.sharing.contains_key(slot)
                 && !other.sharing.contains_key(name)
-                && !self.adapters.contains_key(slot)
-                && !other.adapters.contains_key(name)
                 && !other.rules.catalog_images.contains_key(name),
-            "Link a private service without a data adapter or catalog variant"
+            "Link a private service without shared data or a catalog variant"
         );
         self.rules.catalog_images.remove(slot);
         let dest = self
@@ -111,7 +106,7 @@ impl Recipe {
 impl Project {
     pub fn members(&self) -> Vec<&Path> {
         let mut roots = vec![self.root.as_path()];
-        if let Some(l) = self.compose.as_ref().and_then(|r| r.link.as_ref()) {
+        if let Some(l) = &self.compose.link {
             roots.push(l.root.as_path());
         }
         roots
@@ -121,13 +116,10 @@ impl Project {
             self.identity != peer.identity && self.root != peer.root,
             "Select another checkout"
         );
-        self.compose
-            .as_mut()
-            .context("Select a Compose project")?
-            .import(slot, peer, name)
+        self.compose.import(slot, peer, name)
     }
     pub fn apply_link(&self, current: &mut Self) -> Result<()> {
-        if let Some(l) = self.compose.as_ref().and_then(|r| r.link.as_ref()) {
+        if let Some(l) = &self.compose.link {
             let peer = Self::discover(&l.root)?;
             ensure!(
                 peer.identity == l.identity

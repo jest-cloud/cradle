@@ -1,35 +1,25 @@
-//! One private VM for the approved projects. A dependency image contains the
-//! two package manifests and npm dependencies only. Source is copied per checkout.
-use crate::{
-    project::{Project, Snapshot},
-    workspace::Workspace,
-};
+//! One private VM for the approved projects.
+use crate::project::{Project, Snapshot};
 use anyhow::{Context, Result, ensure};
 use cradle_engine::machine::Machine;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tokio::sync::Mutex;
 #[path = "compose_runtime.rs"]
 mod compose_runtime;
-pub(crate) mod dependencies;
-use dependencies::Build;
 pub(crate) mod diagnostics;
 mod grace;
 mod provision;
 mod restart;
 use provision::Provision;
 pub use provision::{Cancelled, Pending, StartJournal};
-const NODE: &str = "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f";
-const HOME: &str = "/home/node";
 struct Runtime {
     grace: grace::Grace,
     compose: compose_runtime::Graph,
     vm: Machine,
     active: BTreeMap<String, String>,
-    web_networks: BTreeMap<String, String>,
 }
 pub struct Pool {
     pub admission: crate::admission::Admission,
@@ -80,7 +70,6 @@ impl Pool {
                 compose: Default::default(),
                 vm,
                 active: BTreeMap::new(),
-                web_networks: BTreeMap::new(),
             });
         }
         let running = runtime.as_mut().unwrap();
@@ -88,9 +77,8 @@ impl Pool {
         // binding is durable. Failed launches relinquish their references
         // under the same lock, before a waiting consumer can reuse them.
         let result = async {
-            let build = self.admission.build(p).await;
             let worker = running
-                .launch(p, expected, private, self.root(), journal, &build)
+                .launch(p, expected, private, self.root(), journal)
                 .await?;
             let binding = running.binding(self.root(), p, &worker, private).await?;
             journal.bind(binding.clone()).await?;
@@ -134,102 +122,28 @@ impl Pool {
         if &worker.files == new {
             return Ok(());
         }
-        if p.compose.is_some() {
-            return self.sync_compose(p, worker, new).await;
-        }
-        let temp = new.stage(p, Some(&worker.files))?;
-        let guard = self.inner.lock().await;
-        let rt = guard.as_ref().context("VM stopped")?;
-        ensure!(rt.active.get(&p.env()) == Some(&worker.id));
-        let removed = worker
-            .files
-            .0
-            .keys()
-            .filter(|s| !new.0.contains_key(*s))
-            .map(|s| format!("{HOME}/{s}"))
-            .collect::<Vec<_>>();
-        if !removed.is_empty() {
-            let mut args = vec![
-                "exec",
-                "--user",
-                "0",
-                &worker.id,
-                "node",
-                "-e",
-                "for(const f of process.argv.slice(1))require('node:fs').rmSync(f,{force:true})",
-                "--",
-            ];
-            args.extend(removed.iter().map(String::as_str));
-            // Only permit removal inside the disposable guest source snapshot.
-            rt.vm.engine(&args).await?;
-        }
-        if p.tanstack {
-            upload_vite(&rt.vm, temp.path(), &worker.id).await?;
-            rt.vm
-                .engine(&[
-                    "exec",
-                    &worker.id,
-                    "node",
-                    "--input-type=module",
-                    "-e",
-                    VITE_SYNC,
-                ])
-                .await?;
-            return Ok(());
-        }
-        copy(&rt.vm, temp.path(), &worker.id).await
+        self.sync_compose(p, worker, new).await
     }
     pub async fn prepare_check(
         &self,
         p: &Project,
         binding: &Binding,
-        test: bool,
         name: &str,
     ) -> Result<cradle_engine::docker::Exec> {
         self.confirm(p, binding).await?;
         // The timeout runs in the guest even if the manager disappears.
-        if let Some(r) = &p.compose {
-            let (_, key) = name.split_once('.').context("Missing check name")?;
-            let check = r.rules.checks.get(key).context("Missing check")?;
-            let duration = check.timeout_seconds.to_string();
-            let mut command = vec!["timeout", "-s", "KILL", &duration];
-            command.extend(check.argv.iter().map(String::as_str));
-            return cradle_engine::docker::Exec::create(
-                &self.root().join("engine"),
-                binding.check_id(p, name)?,
-                &command,
-            )
-            .await;
-        }
-        let command: &[&str] = if test {
-            &["node", "-e", include_str!("check.js")]
-        } else {
-            &[
-                "node",
-                "-e",
-                "fetch('http://127.0.0.1:3021/',{signal:AbortSignal.timeout(30000)}).then(async r=>{if(!r.ok||!(await r.text()).includes('<html'))process.exit(1)}).catch(()=>process.exit(1))",
-            ]
-        };
+        let (_, key) = name.split_once('.').context("Missing check name")?;
+        let check = p.compose.rules.checks.get(key).context("Missing check")?;
+        let duration = check.timeout_seconds.to_string();
+        let mut command = vec!["timeout", "-s", "KILL", &duration];
+        command.extend(check.argv.iter().map(String::as_str));
         cradle_engine::docker::Exec::create(
             &self.root().join("engine"),
-            binding.primary_id()?,
-            command,
+            binding.check_id(p, name)?,
+            &command,
         )
         .await
     }
-}
-const VITE_SYNC: &str = include_str!("vite-sync.mjs");
-const VITE_START: &str = concat!(
-    include_str!("vite-sync.mjs"),
-    "\n",
-    include_str!("vite-start.mjs")
-);
-
-async fn upload_vite(vm: &Machine, from: &Path, id: &str) -> Result<()> {
-    upload_snapshot(vm, from, id, "/tmp").await
-}
-async fn copy(vm: &Machine, from: &Path, id: &str) -> Result<()> {
-    upload_snapshot(vm, from, id, HOME).await
 }
 async fn upload_snapshot(vm: &Machine, from: &Path, id: &str, target: &str) -> Result<()> {
     vm.engine_timeout(
@@ -243,118 +157,7 @@ async fn upload_snapshot(vm: &Machine, from: &Path, id: &str, target: &str) -> R
     .await?;
     Ok(())
 }
-// Manifests only, so the dependency image holds no source. npm runs as an
-// unprivileged user and needs to add node_modules inside a member folder.
-fn manifest_tree(stage: &Path, files: &[String]) -> Result<tempfile::TempDir> {
-    use std::{fs, os::unix::fs::PermissionsExt};
-    let tree = tempfile::tempdir()?;
-    for file in files {
-        let target = tree.path().join(file);
-        fs::create_dir_all(target.parent().context("bad path")?)?;
-        for dir in target.ancestors().skip(1).take_while(|d| *d != tree.path()) {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o777))?;
-        }
-        fs::write(&target, fs::read(stage.join(file))?)?;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
-    }
-    Ok(tree)
-}
 impl Runtime {
-    async fn install(
-        &self,
-        stage: &Path,
-        workspace: Option<(&Workspace, &str)>,
-        build: &Build,
-        create: impl AsyncFnOnce(&[&str]) -> Result<String>,
-    ) -> Result<String> {
-        let (image, files) = dependencies::image(&stage.canonicalize()?, workspace)?;
-        let current = self
-            .vm
-            .engine(&["image", "inspect", "--format", "{{.Id}}", &image])
-            .await
-            .ok();
-        if let Some(id) = build.resolve(&image, current)? {
-            return Ok(id);
-        }
-        if self
-            .vm
-            .engine(&["image", "inspect", "--format", "{{.Id}}", NODE])
-            .await
-            .is_err()
-        {
-            self.vm
-                .engine_timeout(&["pull", NODE], 150)
-                .await
-                .context("Could not fetch the pinned Node.js 24 image")?;
-        }
-        let mut args = vec![
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--tmpfs",
-            "/tmp:rw,nosuid,size=700m",
-            "--memory",
-            "1400m",
-            "--pids-limit",
-            "180",
-            "--user",
-            "node",
-            "--workdir",
-            HOME,
-            "--env",
-            "npm_config_cache=/tmp/ncache",
-            NODE,
-            "npm",
-            "ci",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--fetch-retries",
-            "1",
-        ];
-        if let Some((w, app)) = workspace {
-            // Install one app and the packages it links, not its neighbors.
-            args.extend(["--workspace", app]);
-            if w.legacy_peer_deps {
-                args.push("--legacy-peer-deps");
-            }
-        }
-        let id = create(&args).await?;
-        let build = async {
-            if workspace.is_some() {
-                let tree = manifest_tree(stage, &files)?;
-                copy(&self.vm, tree.path(), &id).await?;
-            } else {
-                for file in &files {
-                    self.vm
-                        .engine(&[
-                            "cp",
-                            stage.join(file).to_str().context("bad path")?,
-                            &format!("{id}:{HOME}/{file}"),
-                        ])
-                        .await?;
-                }
-            }
-            self.vm
-                .engine_timeout(&["start", "-a", &id], 180)
-                .await
-                .context("Locked npm install failed")?;
-            ensure!(
-                self.vm
-                    .engine(&["inspect", "-f", "{{.State.ExitCode}}", &id])
-                    .await?
-                    == "0",
-                "Locked npm install failed"
-            );
-            self.vm.engine_timeout(&["commit", &id, &image], 90).await?;
-            anyhow::Ok(())
-        }
-        .await;
-        self.vm.engine(&["container", "rm", "--force", &id]).await?;
-        build?;
-        Ok(image)
-    }
     async fn launch(
         &mut self,
         p: &Project,
@@ -362,126 +165,15 @@ impl Runtime {
         private: &[String],
         root: &Path,
         journal: &impl StartJournal,
-        build: &Build,
     ) -> Result<Worker> {
         let files = p.sources()?;
         ensure!(files.key() == expected, "Source changed after planning");
         let mut provision = Provision::new(p, &self.vm, root, journal).await?;
-        if p.compose.is_some() {
-            return self
-                .launch_compose(p, files, private, root, &mut provision)
-                .await;
-        }
-        let stage = files.stage(p, None)?;
-        let name = p.env();
-        let app = p.app.to_str().context("Invalid app folder")?;
-        let workspace = p.workspace.as_ref().map(|w| (w, app));
-        // Read the values before creating anything that would need a rollback.
-        let settings = crate::settings::env_file(root, p)?;
-        let (workdir, next) = match workspace {
-            Some((w, app)) => (
-                format!("{HOME}/{app}"),
-                format!("{HOME}/{}/dist/bin/next", w.next),
-            ),
-            None => (HOME.into(), "./node_modules/next/dist/bin/next".into()),
-        };
-        let image = self
-            .install(stage.path(), workspace, build, async |args| {
-                provision
-                    .container(&self.vm, &format!("{name}-npm"), args)
-                    .await
-            })
-            .await?;
-        ensure!(
-            !self.active.contains_key(&name),
-            "Environment is already running"
-        );
-        let network = provision.network(&self.vm, &[]).await?;
-        self.web_networks.insert(name.clone(), network.clone());
-        let origin = p.url();
-        let publication = cradle_engine::machine::publication(3021)?;
-        let label = format!("cradle.environment={name}");
-        let mut args = vec![
-            "--pull=never",
-            "--network",
-            &network,
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--memory",
-            "1400m",
-            "--pids-limit",
-            "180",
-            "--user",
-            "node",
-            "--workdir",
-            &workdir,
-            "--publish",
-            &publication,
-            "--label",
-            &label,
-            "--env",
-            "NODE_ENV=development",
-        ];
-        if let Some(file) = &settings {
-            args.extend(["--env-file", file.path().to_str().context("bad path")?]);
-        }
-        let app_url = format!("CRADLE_PREVIEW_URL={origin}");
-        args.extend(["--env", &app_url]);
-        if p.tanstack {
-            args.extend([&image, "node", "--input-type=module", "-e", VITE_START]);
-        } else {
-            args.extend([
-                "--env",
-                "NEXT_TELEMETRY_DISABLED=1",
-                &image,
-                "node",
-                &next,
-                "dev",
-                "--hostname",
-                "0.0.0.0",
-                "--port",
-                "3021",
-            ]);
-        }
-        let id = provision.container(&self.vm, &name, &args).await?;
-        self.active.insert(name, id.clone());
-        if p.tanstack {
-            upload_vite(&self.vm, stage.path(), &id).await?;
-        } else {
-            copy(&self.vm, stage.path(), &id).await?;
-        }
-        self.vm.engine(&["start", &id]).await?;
-        let port = self.vm.published_port(&id, 3021).await?;
-        let worker = Worker { id, port, files };
-        for _ in 0..60 {
-            ensure!(!provision.cancelled().await, "Start cancelled");
-            if tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .is_ok()
-            {
-                return Ok(worker);
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-        anyhow::bail!("Private web service did not open the expected port")
+        self.launch_compose(p, files, private, root, &mut provision)
+            .await
     }
     async fn remove(&mut self, p: &Project) -> Result<()> {
-        if p.compose.is_some() {
-            return self.stop_compose(p).await;
-        }
-        let name = p.env();
-        if let Some(id) = self.active.get(&name) {
-            self.vm.engine(&["stop", "-t", "5", id]).await?;
-            self.vm.engine(&["container", "rm", id]).await?;
-            self.active.remove(&name);
-        }
-        if let Some(network) = self.web_networks.get(&name) {
-            self.vm.engine(&["network", "rm", network]).await?;
-            self.web_networks.remove(&name);
-        }
-        Ok(())
+        self.stop_compose(p).await
     }
 }
 
@@ -548,12 +240,8 @@ impl Binding {
 
     // Only dispatch to the exact container recorded in the verified binding.
     pub fn check_id(&self, p: &Project, name: &str) -> Result<&str> {
-        if let Some(check) = p.compose.as_ref().and_then(|model| {
-            model
-                .rules
-                .checks
-                .get(name.split_once('.').map(|(_, key)| key).unwrap_or(""))
-        }) {
+        let key = name.split_once('.').map_or("", |(_, key)| key);
+        if let Some(check) = p.compose.rules.checks.get(key) {
             return self
                 .containers
                 .get(&format!("{}-{}", p.env(), check.service))
@@ -575,7 +263,7 @@ impl Binding {
             "Engine identity changed"
         );
         ensure!(
-            self.containers == identities(vm, p, &self.primary, &self.private).await?,
+            self.containers == identities(vm, p, &self.private).await?,
             "Service identity changed"
         );
         ensure!(
@@ -584,12 +272,7 @@ impl Binding {
                     .engine(&["network", "inspect", "--format", "{{.Id}}", &p.env()])
                     .await?
         );
-        ensure!(
-            self.port
-                == vm
-                    .published_port(&self.primary, p.compose.as_ref().map_or(3021, |r| r.port))
-                    .await?
-        );
+        ensure!(self.port == vm.published_port(&self.primary, p.compose.port).await?);
         Ok(())
     }
 }
@@ -606,14 +289,14 @@ async fn engine_id(vm: &Machine) -> Result<String> {
 async fn identities(
     vm: &Machine,
     p: &Project,
-    primary: &str,
     private: &[String],
 ) -> Result<BTreeMap<String, String>> {
-    let names = if let Some(c) = &p.compose {
-        c.plan(p, private).into_iter().map(|v| v.key).collect()
-    } else {
-        vec![primary.to_string()]
-    };
+    let names: Vec<_> = p
+        .compose
+        .plan(p, private)
+        .into_iter()
+        .map(|v| v.key)
+        .collect();
     let mut args = vec!["container", "inspect", "-f", "{{.Id}} {{.State.Running}}"];
     args.extend(names.iter().map(String::as_str));
     let results = vm.engine(&args).await?;
@@ -637,7 +320,7 @@ impl Runtime {
         private: &[String],
     ) -> Result<Binding> {
         ensure!(self.active.get(&p.env()) == Some(&w.id));
-        let containers = identities(&self.vm, p, &w.id, private).await?;
+        let containers = identities(&self.vm, p, private).await?;
         let proof = restart::Proof::record(root, &self.vm, containers.values(), &p.env()).await?;
         Ok(Binding {
             proof: Some(proof),
@@ -690,8 +373,7 @@ impl Pool {
         ensure!(rt.active.get(&p.env()) == Some(&binding.primary));
         ensure!(
             binding.pid == lighter_pid(self.root())?
-                && binding.containers
-                    == identities(&rt.vm, p, &binding.primary, &binding.private).await?,
+                && binding.containers == identities(&rt.vm, p, &binding.private).await?,
             "Service identity changed"
         );
         Ok(())
@@ -725,7 +407,6 @@ impl Pool {
             .chain(grace.providers.values().map(|p| p.id.clone()))
             .collect();
         let mut active = BTreeMap::new();
-        let mut web_networks = BTreeMap::new();
         let mut compose = compose_runtime::Graph::default();
         for (p, b) in entries {
             let mut binding = (*b).clone();
@@ -734,11 +415,7 @@ impl Pool {
             }
             binding.verify(&vm, p, root).await?;
             let name = p.env();
-            if p.compose.is_some() {
-                compose.restore(p, b, root)?;
-            } else {
-                web_networks.insert(name.clone(), b.network.clone());
-            }
+            compose.restore(p, b)?;
             active.insert(name.clone(), b.primary.clone());
             result.insert(
                 name,
@@ -776,7 +453,6 @@ impl Pool {
             grace,
             vm,
             active,
-            web_networks,
             compose,
         };
         runtime.promote(root, &self.admission).await?;
@@ -788,6 +464,3 @@ impl Pool {
         Ok((result, restart))
     }
 }
-
-#[cfg(test)]
-mod tenant_test;

@@ -157,11 +157,7 @@ impl Entry {
         self.sync().await?;
         let p = &self.route.p;
         let check = self.state.lock().await.active_check(key)?.name.clone();
-        let summary = if p
-            .compose
-            .as_ref()
-            .is_some_and(|r| r.rules.checks.is_empty())
-        {
+        let summary = if p.compose.rules.checks.is_empty() {
             "Compose environment responded over verified HTTPS.".into()
         } else {
             let binding = self
@@ -171,8 +167,7 @@ impl Entry {
                 .binding
                 .clone()
                 .context("Missing binding")?;
-            let test = check.ends_with(".test");
-            let exec = self.pool.prepare_check(p, &binding, test, &check).await?;
+            let exec = self.pool.prepare_check(p, &binding, &check).await?;
             {
                 // Creating an exec cannot run code. Never send Start until
                 // this exact exec and the original job are durable together.
@@ -206,14 +201,7 @@ impl Entry {
                 self.save(&mut s)?;
             }
             ensure!(code == 0);
-            if p.compose.is_some() {
-                "Approved Compose check and HTTPS verification passed."
-            } else if test {
-                "npm test passed. HTTPS verified."
-            } else {
-                "Private web service returned HTML. HTTPS verified."
-            }
-            .into()
+            "Approved Compose check and HTTPS verification passed.".into()
         };
         self.route.verify().await?;
         Ok(summary)

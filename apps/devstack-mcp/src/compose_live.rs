@@ -124,9 +124,7 @@ impl LiveReload {
 
 impl Project {
     pub fn live_reload(&self) -> bool {
-        self.compose
-            .as_ref()
-            .is_some_and(|recipe| !recipe.live_reload.is_empty())
+        !self.compose.live_reload.is_empty()
     }
 }
 
@@ -220,7 +218,7 @@ files = ["src/main.ts", "src/style.css"]
     #[test]
     fn source_edits_change_the_plan_only_and_never_reach_the_build() -> Result<()> {
         let (_dir, p) = checkout()?;
-        let r = p.compose.as_ref().unwrap();
+        let r = &p.compose;
         let snap = p.sources()?;
         let live = r.stage_live(&p.root, "web", &snap, None)?.unwrap();
         assert_eq!(fs::read(live.path().join("src/style.css"))?, b"original");

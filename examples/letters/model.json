@@ -6,12 +6,6 @@
     }
   },
   "services": {
-    "mongo": {
-      "image": "mongo:8",
-      "networks": {
-        "default": null
-      }
-    },
     "pdf": {
       "image": "gotenberg/gotenberg:8",
       "networks": {
@@ -24,10 +18,6 @@
         "dockerfile": "Dockerfile"
       },
       "depends_on": {
-        "mongo": {
-          "condition": "service_started",
-          "required": true
-        },
         "pdf": {
           "condition": "service_started",
           "required": true

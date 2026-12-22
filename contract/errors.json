@@ -58,7 +58,7 @@
       "name": "stack_logs",
       "arguments": {
         "worktree": "/work/ledger/invoices",
-        "service": "ledger.mongo"
+        "service": "ledger.db"
       }
     },
     "result": {

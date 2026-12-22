@@ -47,14 +47,11 @@ pub(super) fn redact(output: &[u8]) -> Vec<String> {
 }
 
 fn key(p: &Project, b: &Binding, name: &str) -> Option<String> {
-    if let Some(c) = &p.compose {
-        return c
-            .plan(p, &b.private)
-            .into_iter()
-            .find(|row| row.service == name)
-            .map(|row| row.key);
-    }
-    (name == p.service).then(|| b.primary.clone())
+    p.compose
+        .plan(p, &b.private)
+        .into_iter()
+        .find(|row| row.service == name)
+        .map(|row| row.key)
 }
 
 impl Pool {
@@ -69,14 +66,11 @@ impl Pool {
         let name = service
             .strip_prefix(&format!("{}.", p.name))
             .context("Wrong project")?;
-        let private = if let Some(recipe) = &p.compose {
-            recipe
-                .plan(p, &b.private)
-                .iter()
-                .any(|row| row.service == name && row.scope == "worktree")
-        } else {
-            name == p.service
-        };
+        let private = p
+            .compose
+            .plan(p, &b.private)
+            .iter()
+            .any(|row| row.service == name && row.scope == "worktree");
         ensure!(private, "Private service required");
         let placement = key(p, b, name).context("Unknown service")?;
         let id = b.containers.get(&placement).context("No active binding")?;
@@ -135,7 +129,7 @@ impl Pool {
             if row["scope"] != "worktree" {
                 continue;
             }
-            if let Some(health) = p.compose.as_ref().and_then(|c| c.health(&name)) {
+            if let Some(health) = p.compose.health(&name) {
                 row["retry"] = Value::Bool(true);
                 if retry == Some(&name) {
                     let mut cmd = vec!["exec", id.as_str()];

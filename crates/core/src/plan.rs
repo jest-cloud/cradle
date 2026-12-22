@@ -10,10 +10,15 @@ pub struct Project {
 }
 #[derive(Deserialize)]
 struct Service {
+    // The Compose file shares the ones without a scope.
+    #[serde(default = "project")]
     scope: String,
     provider: Option<String>,
     #[serde(default)]
     private_on: Vec<String>,
+}
+fn project() -> String {
+    "project".into()
 }
 pub type Plan = BTreeMap<String, String>;
 
@@ -96,7 +101,7 @@ mod tests {
         let feature = plan(&ledger, &a, "footer", &["pdf/footer.rs"]).unwrap();
         assert_eq!(main["pdf"], letter["pdf"]);
         assert_ne!(main["pdf"], feature["pdf"]);
-        assert_eq!(main["mongo"], letter["mongo"]);
+        assert_eq!(main["db"], feature["db"]);
         assert_eq!(main["cache"], feature["cache"]);
         assert_eq!(main["assets"], feature["assets"]);
         let mut bindings = BTreeMap::new();
@@ -108,14 +113,14 @@ mod tests {
         ] {
             bindings.insert(key, p);
         }
-        for (finished, expected) in [("footer", 10), ("main", 7), ("letters", 3), ("none", 0)] {
+        for (finished, expected) in [("footer", 10), ("main", 7), ("letters", 2), ("none", 0)] {
             let alive: BTreeSet<_> = bindings.values().flat_map(|p| p.values()).collect();
             assert_eq!(alive.len(), expected);
             bindings.remove(finished);
         }
     }
 
-    // Synthetic stateless chain. The real Ledger API uses tenant credentials
+    // Synthetic stateless chain. The real Ledger API has its own data
     // and is already private, so it cannot exercise a promotion.
     fn shared_chain() -> (Project, Value) {
         let (mut p, mut m) = read("ledger");

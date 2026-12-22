@@ -25,7 +25,6 @@ mod reclamation;
 mod renewal;
 pub(crate) mod retention;
 mod retirement;
-mod sharing;
 
 type Map<T> = BTreeMap<String, T>;
 fn ok(d: Value) -> Value {
@@ -496,42 +495,32 @@ impl Entry {
                     *listener = true;
                 }
                 drop(listener);
-                self.state.lock().await.event(if p.compose.is_some() {
-                    "Starting the approved Compose services."
-                } else if p.tanstack {
-                    "Starting a private TanStack Start environment in Lighter."
-                } else {
-                    "Starting a private Lighter container from locked Next.js dependencies."
-                });
+                self.state
+                    .lock()
+                    .await
+                    .event("Starting the approved Compose services.");
                 let private = self.state.lock().await.private.clone();
                 let worker = self.pool.start(p, &key, &private, self.as_ref()).await?;
                 self.attach(worker).await;
                 // The first start of an ordinary project often installs its
                 // packages. Wait for as long as it keeps running.
-                let limit = Duration::from_secs(if p.compose.is_some() { 900 } else { 10 });
+                let limit = Duration::from_secs(900);
                 let began = tokio::time::Instant::now();
                 let mut told = false;
                 while self.route.verify().await.is_err() {
                     let web = || crate::runtime::diagnostics::ServiceFailure(p.service.clone());
-                    if p.compose.is_some() {
-                        ensure!(!self.cancelled().await, "Start cancelled");
-                        if let Some(why) = self.pool.app_ended(p).await {
-                            return Err(anyhow::anyhow!(why).context(web()));
-                        }
-                        if !told && began.elapsed() > Duration::from_secs(20) {
-                            told = true;
-                            self.state.lock().await.event(
-                                "Waiting for the app to answer. A first start can take a few minutes while it installs packages.",
-                            );
-                        }
+                    ensure!(!self.cancelled().await, "Start cancelled");
+                    if let Some(why) = self.pool.app_ended(p).await {
+                        return Err(anyhow::anyhow!(why).context(web()));
+                    }
+                    if !told && began.elapsed() > Duration::from_secs(20) {
+                        told = true;
+                        self.state.lock().await.event(
+                            "Waiting for the app to answer. A first start can take a few minutes while it installs packages.",
+                        );
                     }
                     if began.elapsed() > limit {
-                        let slow = anyhow::anyhow!("HTTPS did not return an application page");
-                        return Err(if p.compose.is_some() {
-                            anyhow::anyhow!("App never answered").context(web())
-                        } else {
-                            slow
-                        });
+                        return Err(anyhow::anyhow!("App never answered").context(web()));
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
@@ -556,9 +545,8 @@ impl Entry {
                 eprintln!("Start failed: {msg}");
                 let mut s = self.state.lock().await;
                 s.state = "failed".into();
-                s.first_failure = failed_service.or_else(|| {
-                    (p.compose.is_none() || msg.starts_with("HTTPS")).then(|| p.service.clone())
-                });
+                s.first_failure =
+                    failed_service.or_else(|| msg.starts_with("HTTPS").then(|| p.service.clone()));
                 if stopped {
                     self.pool.release(p).await;
                     s.binding = None;
@@ -577,16 +565,7 @@ impl Entry {
                 self.route.waking.store(false, SeqCst);
                 s.snapshot = key;
                 s.sync_error = false;
-                s.finish(
-                    true,
-                    if p.compose.is_some() {
-                        "Compose environment passed HTTPS verification."
-                    } else if p.tanstack {
-                        "TanStack Start responded over verified local HTTPS."
-                    } else {
-                        "Next.js responded over verified local HTTPS."
-                    },
-                );
+                s.finish(true, "Compose environment passed HTTPS verification.");
                 self.record(&mut s);
             }
         });
@@ -595,44 +574,21 @@ impl Entry {
         let p = &self.route.p;
         let env = p.env();
         let service = p.qualified();
-        let isolated = crate::datasets::isolated(&self.root, p);
-        let warnings = if !isolated {
-            [
-                "Mutable data may be shared. Automated checks are disabled. Review data access in Cradle.",
-            ]
-        } else if p
-            .compose
-            .as_ref()
-            .is_some_and(|recipe| !recipe.adapters.is_empty())
-        {
-            [
-                "Service scope describes where the provider runs. Managed database and cache data are private to this worktree, even on a shared provider. A private service override is not required for data isolation.",
-            ]
-        } else if p.compose.is_some() {
-            [
-                "Approved images and local builds run in the private engine. Shared providers are counted once.",
-            ]
-        } else if p.tanstack {
-            [
-                "Private TanStack Start environment. Cradle excludes local .env files and runs Vite in Lighter.",
-            ]
-        } else if crate::settings::enabled(&self.root, p) {
-            [
-                "Private Next.js environment with the settings this app declares. It can reach the services they name.",
-            ]
-        } else if !p.settings.is_empty() {
-            [
-                "Private Next.js environment. The settings this app declares are off, so its database and sign-in may fail. Ask the user to choose Enable settings in Cradle → Projects → Environments.",
-            ]
-        } else {
-            [
-                "Private Next.js environment only. Database, sign-in and backend APIs are disconnected.",
-            ]
-        };
+        let warnings = [match p.compose.separation() {
+            None => {
+                "Approved images and local builds run in the private engine. Shared providers are counted once."
+            }
+            Some(true) => {
+                "This project's worktrees share a service, and the project gives each its own data in it. Use only this worktree's data. Never reset or delete the shared service."
+            }
+            Some(false) => {
+                "This project's worktrees read and write the same data. Don't reset, migrate or delete it unless the user asked for that."
+            }
+        }];
         let valid = p.verify().is_ok();
         if tool == "stack_inspect" {
             return ok(
-                json!({"environment_id":env,"members":p.members(),"policy":if valid{"approved"}else{"changed"},"services":p.services(),"checks":if isolated {p.checks()} else {Vec::new()},"warnings":warnings}),
+                json!({"environment_id":env,"members":p.members(),"policy":if valid{"approved"}else{"changed"},"services":p.services(),"checks":p.checks(),"warnings":warnings}),
             );
         }
         if !valid && !matches!(tool, "stack_status" | "stack_logs" | "stack_release") {
@@ -707,43 +663,19 @@ impl Entry {
             return ok(result);
         }
         if tool == "stack_plan" {
-            let mut private = Vec::new();
-            if let Some(c) = &p.compose {
-                match c.overrides(
-                    p,
-                    a["private_services"]
-                        .as_array()
-                        .map_or(&[], |s| s.as_slice()),
-                ) {
-                    Ok(v) => private = v,
-                    Err(e) => return fail("INVALID_POLICY", &e.to_string()),
-                }
-                if a["private_services"].is_null() {
-                    private = s.private.clone();
-                }
-                if let Ok(Some(group)) = crate::datasets::approved(&self.root, p)
-                    && private.iter().any(|name| group.services.contains_key(name))
-                {
-                    return fail(
-                        "INVALID_POLICY",
-                        "End shared data access before replacing its provider.",
-                    );
-                }
-                if private != s.private
-                    && matches!(s.state.as_str(), "ready" | "waking" | "starting")
-                {
-                    return fail(
-                        "CONFLICT",
-                        "Sleep this checkout before changing service placement.",
-                    );
-                }
-            } else if a["private_services"]
-                .as_array()
-                .is_some_and(|v| v.iter().any(|n| n != &service))
+            let requested = a["private_services"].as_array();
+            let private = match p
+                .compose
+                .overrides(p, requested.map_or(&[], |s| s.as_slice()))
             {
+                Ok(_) if requested.is_none() => s.private.clone(),
+                Ok(names) => names,
+                Err(e) => return fail("INVALID_POLICY", &e.to_string()),
+            };
+            if private != s.private && matches!(s.state.as_str(), "ready" | "waking" | "starting") {
                 return fail(
-                    "INVALID_POLICY",
-                    "Only the enrolled private service is available.",
+                    "CONFLICT",
+                    "Sleep this checkout before changing service placement.",
                 );
             }
             let Ok(files) = p.sources() else {
@@ -752,7 +684,7 @@ impl Entry {
                     "A source path is missing, excluded or unsafe.",
                 );
             };
-            s.inputs.record(p, &files);
+            s.inputs.record(p);
             let key = id("plan");
             let end = now() + 300;
             s.plans.insert(
@@ -774,7 +706,6 @@ impl Entry {
             let count = a["lines"].as_u64().unwrap_or(50).min(200) as usize;
             if let Some(binding) = &s.binding
                 && valid
-                && isolated
                 && let Ok(lines) = self.pool.private_logs(p, binding, requested).await
                 && (!lines.is_empty() || requested != service)
             {
@@ -890,12 +821,6 @@ impl Entry {
                         s.start_review();
                         response = json!({"urls":[p.url()],"review_until":iso(s.review)});
                     } else {
-                        if !crate::datasets::isolated(&self.root, p) {
-                            return fail(
-                                "CHECK_DENIED",
-                                "End shared data access before running automated checks.",
-                            );
-                        }
                         let check = a["check"].as_str().unwrap_or("");
                         if !p.checks().iter().any(|x| x == check) {
                             return fail("CHECK_DENIED", "Choose a check listed by stack_inspect.");
@@ -964,7 +889,7 @@ const VM_STOPPED: RecoveryPause = RecoveryPause {
 };
 // Its services are still in the engine, and only the old version can stop them.
 const UNSUPPORTED: RecoveryPause = RecoveryPause {
-    reason: "Recovery paused. An environment recorded as running uses a project type that is no longer supported.",
+    reason: "Recovery paused. An environment recorded as running was approved in a way that this version no longer supports.",
     action: "Open the previous version of Cradle and sleep that environment, then update again.",
 };
 
@@ -1251,12 +1176,6 @@ impl Hub {
                 Err(err) => fail("APPROVAL_REQUIRED", &format!("Review checkout. {err}")),
             };
         }
-        if who == "desktop" && tool == "desktop_dataset" && a["confirmed"] == true {
-            return match self.dataset_action(a["token"].as_str().unwrap_or("")).await {
-                Ok(()) => ok(json!({"saved":true})),
-                Err(error) => fail("CONFLICT", &error.to_string()),
-            };
-        }
         if who == "desktop" && tool == "desktop_listener" {
             return match crate::preview::shared_port(443, crate::development(&self.root)).await {
                 Ok(port) => ok(json!({"port":port})),
@@ -1307,33 +1226,14 @@ impl Hub {
             let Ok(projects) = registered(&self.root) else {
                 return fail("INVALID_POLICY", "Could not read the registered projects.");
             };
-            let choices = crate::datasets::read(&self.root)
-                .and_then(|groups| crate::datasets::choices(&groups, &projects));
             for p in projects {
                 let mut item = p.describe();
-                if p.compose.as_ref().is_some_and(|r| !r.adapters.is_empty()) {
-                    if let Ok(choices) = &choices {
-                        item["datasets"] = json!(
-                            choices
-                                .iter()
-                                .filter(|c| c.group.members.contains_key(&p.env()))
-                                .map(|c| c.view())
-                                .collect::<Vec<_>>()
-                        );
-                    } else {
-                        item["blocker"] = json!("Review shared data approvals before starting.");
-                    }
-                    if !crate::datasets::isolated(&self.root, &p) {
-                        item["checks"] = json!([]);
-                    }
-                }
                 let present = p.present();
                 item["missing"] = json!(!present);
                 item["timed_pins"] = json!(true);
                 item["diagnostics"] = json!(true);
                 item["can_retire"] = json!(self.recovery_pause.is_none());
                 let mut private = Vec::new();
-                item["settings_on"] = json!(crate::settings::enabled(&self.root, &p));
                 let entry = self.entries.lock().await.get(&p.env()).cloned();
                 if let Some(e) = entry {
                     let mut s = e.state.lock().await;
@@ -1389,7 +1289,7 @@ impl Hub {
                 let quote = self
                     .pool
                     .admission
-                    .dashboard(&p, item["state"] == "sleeping", &private, present)
+                    .quote(&p, item["state"] == "sleeping", false, &private)
                     .await;
                 item["headroom_mib"] = json!(quote.left);
                 item["additional_mib"] = json!(quote.cost);
@@ -1397,21 +1297,20 @@ impl Hub {
                     item["blocker"] = json!(quote.blocked);
                 }
                 item["placements"] = json!(quote.placements);
-                if let Some(c) = &p.compose {
-                    item["private_options"] = json!(
-                        c.plan(&p, &private)
-                            .into_iter()
-                            .filter(|row| row.scope != "worktree" && c.can_override(&row.service))
-                            .map(|row| row.service)
-                            .collect::<Vec<_>>()
-                    );
-                    item["instances"] = json!(
-                        c.plan(&p, &private)
-                            .into_iter()
-                            .map(|row| json!({"name":row.service,"key":row.key,"scope":row.scope}))
-                            .collect::<Vec<_>>()
-                    );
-                }
+                let c = &p.compose;
+                item["private_options"] = json!(
+                    c.plan(&p, &private)
+                        .into_iter()
+                        .filter(|row| row.scope != "worktree" && c.can_override(&row.service))
+                        .map(|row| row.service)
+                        .collect::<Vec<_>>()
+                );
+                item["instances"] = json!(
+                    c.plan(&p, &private)
+                        .into_iter()
+                        .map(|row| json!({"name":row.service,"key":row.key,"scope":row.scope}))
+                        .collect::<Vec<_>>()
+                );
                 if let Some(pause) = self.recovery_pause {
                     item["blocker"] = json!(format!("{} {}", pause.reason, pause.action));
                 }
@@ -1506,12 +1405,6 @@ impl Hub {
                     return fail("ENGINE_DOWN", "Could not record review.");
                 }
                 return ok(json!({"review_until":iso(s.review)}));
-            }
-            if !crate::datasets::isolated(&self.root, &p) {
-                return fail(
-                    "CHECK_DENIED",
-                    "End shared data access before running automated checks.",
-                );
             }
             let Some(check) = p.checks().into_iter().find(|v| a["check"] == *v) else {
                 return fail("CHECK_DENIED", "Select a check from Projects.");
@@ -1810,7 +1703,7 @@ mod lifecycle_tests {
     // upstream port, status withholds the URL without contacting a live server.
     async fn leased(root: &std::path::Path) -> (Arc<Entry>, String) {
         let mut e = ready(root);
-        let mut p = crate::project::tests::landing(root).unwrap();
+        let mut p = crate::project::tests::shop(root).unwrap();
         p.port = 443;
         e.state.lock().await.snapshot = p.sources().unwrap().key();
         e.pool.admission.restore(&p, &[]).await;
@@ -1854,7 +1747,7 @@ mod lifecycle_tests {
     async fn long_check_alone_holds_the_preview_then_polling_allows_sleep() {
         let dir = tempfile::tempdir().unwrap();
         let (e, lease) = leased(dir.path()).await;
-        let key = e.state.lock().await.check_job("codex", "cradle.test");
+        let key = e.state.lock().await.check_job("codex", "shop.smoke");
         release(&e, &lease).await;
         let monitor = tokio::spawn(e.clone().monitor());
         let args = json!({"job_id":key});
@@ -1970,7 +1863,7 @@ mod lifecycle_tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
         let mut e = ready(dir.path());
-        let mut p = crate::project::tests::landing(repo.path()).unwrap();
+        let mut p = crate::project::tests::shop(repo.path()).unwrap();
         p.port = 443;
         Arc::get_mut(&mut e).unwrap().route = Route::new(p);
         e.route.port.store(9, SeqCst);
@@ -2043,20 +1936,12 @@ fn start_failure(reason: &str) -> &'static str {
         "A local image build failed. Run docker build on the same folder to see why. Cradle copies only files that are in Git, without ones that usually hold secrets."
     } else if reason.contains("volume") {
         "Review volume declarations and ownership before starting this service."
-    } else if reason.contains("App settings target changed") {
-        "The Supabase target changed. Review .env.cradle, turn settings off, then enable them again."
-    } else if reason.contains("App settings") {
-        "Check the values in the app's .env.cradle, or turn off settings for this checkout."
     } else if reason.contains("HTTPS") || reason.contains("certificate") {
         "HTTPS verification failed. Review local trust and port availability."
-    } else if reason.contains("Dependency image changed") {
-        "A cached dependency image changed. Refresh the plan and retry."
-    } else if reason.contains("npm") {
-        "Could not install locked npm dependencies."
     } else if reason.contains("Source changed") {
         "Source changed during startup. Replan."
     } else if reason.contains("pinned") {
-        "Could not pull the pinned Node.js image."
+        "Could not pull an image. Check its name and tag, and your internet connection."
     } else {
         "Unable to start the private container. Check the Docker CLI, local ports and project files."
     }
@@ -2064,12 +1949,6 @@ fn start_failure(reason: &str) -> &'static str {
 
 #[cfg(test)]
 mod diagnostics {
-    #[test]
-    fn a_stale_dependency_cache_requests_a_new_plan() {
-        let message = super::start_failure("Dependency image changed after planning");
-        assert!(message.contains("Refresh the plan") && message.contains("retry"));
-    }
-
     #[test]
     fn disk_failure_has_priority_over_incidental_volume_advice() {
         let message = super::start_failure(

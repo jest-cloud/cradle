@@ -38,7 +38,7 @@ struct Change {
     token: String,
 }
 fn change(p: &Project, s: &State, name: &str) -> Result<Change> {
-    let recipe = p.compose.as_ref().context("Compose required")?;
+    let recipe = &p.compose;
     ensure!(recipe.can_override(name));
     let current = recipe.plan(p, &s.private);
     ensure!(
@@ -309,12 +309,8 @@ pub(super) struct Inputs {
     pub(super) changes: Vec<String>,
 }
 impl Inputs {
-    pub(super) fn record(&mut self, p: &Project, files: &crate::project::Snapshot) {
-        self.last = if p.compose.is_some() {
-            p.file_snapshot().ok().map(Arc::new)
-        } else {
-            Some(Arc::new(files.clone()))
-        };
+    pub(super) fn record(&mut self, p: &Project) {
+        self.last = p.file_snapshot().ok().map(Arc::new);
         self.changes.clear();
     }
     pub(super) fn compare(&mut self, p: &Project) {
@@ -353,7 +349,7 @@ impl Inputs {
                 )
             })
             .collect();
-        if self.changes.is_empty() && p.compose.is_some() {
+        if self.changes.is_empty() {
             self.changes
                 .push("Check the catalog, source baseline and linked checkout approvals".into());
         }

@@ -85,17 +85,11 @@ impl Entry {
                 },
             );
         }
-        if !crate::datasets::isolated(&self.root, p) {
-            return fail(
-                "IN_USE",
-                "End shared data access in Cradle before retirement.",
-            );
-        }
         if !registered(&self.root).is_ok_and(|items| {
             items.iter().all(|item| {
                 item.compose
+                    .link
                     .as_ref()
-                    .and_then(|c| c.link.as_ref())
                     .is_none_or(|link| link.identity != p.identity)
             })
         }) {
@@ -206,8 +200,8 @@ impl Entry {
         ensure!(
             registered(&self.root)?.iter().all(|q| q
                 .compose
+                .link
                 .as_ref()
-                .and_then(|r| r.link.as_ref())
                 .is_none_or(|l| l.identity != p.identity)),
             "A new approval uses the retiring checkout"
         );

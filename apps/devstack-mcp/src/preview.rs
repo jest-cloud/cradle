@@ -10,13 +10,16 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::Path,
+    pin::Pin,
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering::SeqCst},
     },
+    task::{Context as Task, Poll},
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::Notify,
     time::{Duration, timeout},
@@ -235,16 +238,11 @@ impl Route {
             .kill_on_drop(true)
             .output()
             .await?;
-        // Any answer from a Compose app will do. Its home page may redirect to
+        // Any answer from the app will do. Its home page may redirect to
         // a login or not exist. Cradle itself answers 502 or 503 without one.
         let code: u16 = String::from_utf8_lossy(&res.stdout).parse().unwrap_or(0);
-        let answered = if self.p.compose.is_some() {
-            (200..500).contains(&code)
-        } else {
-            code == 200
-        };
         ensure!(
-            res.status.success() && answered,
+            res.status.success() && (200..500).contains(&code),
             "The exact HTTPS URL did not answer with platform trust"
         );
         Ok(())
@@ -399,7 +397,7 @@ fn intent<B>(request: &Request<B>, origin: &str, ws: bool) -> Intent {
     if mode != "navigate" || header("sec-fetch-dest").is_some_and(|v| v != "document") {
         return Intent::Background;
     }
-    // Next.js 16 reloads its page after 12 failed reconnects. Chromium and WebKit
+    // Some dev servers reload the page after failed reconnects. Chromium and WebKit
     // send the page's own address as the Referer then, and for Refresh. A
     // reload by hand has Sec-Fetch-User in Chromium, or Sec-Fetch-Site: none.
     let itself = header("sec-fetch-site") == Some("same-origin")
@@ -409,18 +407,61 @@ fn intent<B>(request: &Request<B>, origin: &str, ws: bool) -> Intent {
     if itself { Intent::Reload } else { Intent::Open }
 }
 
-// Only the framework's own sockets are disposable. Compose can serve
-// arbitrary protocols.
-fn is_live_reload_socket<B>(request: &Request<B>, p: &Project, host: &str) -> bool {
-    if request.method() != "GET" || host != p.host || p.compose.is_some() {
-        return false;
+/// Copies what a page sends over a WebSocket and notices when someone uses it.
+/// Dev servers and chat libraries send the same few small messages forever, so
+/// a repeated size is a heartbeat. A new size is a click, a keystroke or data.
+struct Watched<S> {
+    inner: S,
+    route: Arc<Route>,
+    heartbeats: std::collections::VecDeque<usize>,
+}
+impl<S> Watched<S> {
+    fn new(inner: S, route: Arc<Route>) -> Self {
+        Self {
+            inner,
+            route,
+            heartbeats: Default::default(),
+        }
     }
-    let path = request.uri().path();
-    let protocol = request.headers().get("sec-websocket-protocol");
-    if !p.tanstack && path == "/_next/webpack-hmr" {
-        return protocol.is_none();
+    fn saw(&mut self, size: usize) {
+        if size == 0 || self.heartbeats.contains(&size) {
+            return;
+        }
+        self.heartbeats.push_back(size);
+        if self.heartbeats.len() > 4 {
+            self.heartbeats.pop_front();
+        }
+        self.route.activity.store(now(), SeqCst);
     }
-    p.tanstack && path == "/" && protocol.is_some_and(|v| v == "vite-hmr" || v == "vite-ping")
+}
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Task<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            self.saw(buf.filled().len() - before);
+        }
+        result
+    }
+}
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Task<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 struct InFlight(Arc<Route>);
@@ -535,25 +576,22 @@ pub(crate) async fn proxy(
     tokio::spawn(async move {
         let _ = conn.with_upgrades().await;
     });
-    let browser = ws.then(|| {
-        let reload = is_live_reload_socket(&request, p, host);
-        (upgrade::on(&mut request), reload)
-    });
+    let browser = ws.then(|| upgrade::on(&mut request));
     let mut response = tx.send_request(request).await?;
-    if let Some((up, reload)) = browser
+    if let Some(up) = browser
         && response.status() == 101
     {
         let backend = upgrade::on(&mut response);
         let connection = active.take();
+        let route = route.clone();
         tokio::spawn(async move {
             if let (Ok(a), Ok(b)) = tokio::join!(up, backend) {
-                // Protect both handshakes. Once connected, an open reload
-                // channel can outlive the last page request indefinitely.
-                if reload {
-                    drop(connection);
-                }
-                let _ =
-                    tokio::io::copy_bidirectional(&mut TokioIo::new(a), &mut TokioIo::new(b)).await;
+                // Protect both handshakes. Once connected, an open tab can
+                // outlive the last use of the page by days, so only what it
+                // sends counts as activity.
+                drop(connection);
+                let mut page = Watched::new(TokioIo::new(a), route);
+                let _ = tokio::io::copy_bidirectional(&mut page, &mut TokioIo::new(b)).await;
             }
         });
     }
@@ -631,19 +669,14 @@ pub(crate) mod testing {
     pub fn project(host: &str) -> Project {
         Project {
             root: PathBuf::from("."),
-            app: PathBuf::new(),
             identity: "a".repeat(32),
             name: "demo".into(),
             service: "web".into(),
             manifest: "dev".into(),
-            tests: false,
             host: host.into(),
             port: 443,
             branch: "main".into(),
-            tanstack: false,
-            compose: None,
-            workspace: None,
-            settings: Vec::new(),
+            compose: crate::compose::Recipe::sample("web"),
         }
     }
 

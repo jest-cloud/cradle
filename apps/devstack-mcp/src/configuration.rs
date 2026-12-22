@@ -25,8 +25,8 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         let selected = Path::new(arg(1)?).canonicalize()?;
         ensure!(
             selected == project::checkout_root(&selected)?
-                && selected.join("compose.yaml").is_file(),
-            "Choose the Git root containing compose.yaml"
+                && crate::compose::file(&selected).is_ok(),
+            "Choose the Git root that holds the Compose file"
         );
         (selected, "cradle.toml")
     };
@@ -71,10 +71,10 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
             catalog::EXAMPLE.to_owned()
         } else {
             let p = project::Project::discover(&base)?;
-            let r = p.compose.context("Choose a Compose checkout")?;
+            let r = p.compose;
             format!(
-                "version = 1\nproject = {:?}\ncompose = [\"compose.yaml\"]\nentrypoints = [{:?}]\n\n[services.{}]\nscope = \"worktree\"\nport = {}\n",
-                p.name, r.web, r.web, r.port
+                "version = 1\nproject = {:?}\ncompose = [{:?}]\nentrypoints = [{:?}]\n\n[services.{}]\nscope = \"worktree\"\nport = {}\n",
+                p.name, r.file, r.web, r.web, r.port
             )
         };
         view["draft"] = json!(draft);
@@ -93,7 +93,7 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         catalog::validate(next)?;
         String::new()
     } else {
-        let model = String::from_utf8(read_file(&base, Path::new("compose.yaml"))?)?;
+        let model = String::from_utf8(read_file(&base, Path::new(crate::compose::file(&base)?))?)?;
         let primary = String::from_utf8(project::git(
             &base,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],

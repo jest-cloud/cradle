@@ -186,7 +186,7 @@ impl Recipe {
     // Metadata for the desktop diff only. The build still receives the
     // separately verified, tracked snapshot from copy_context.
     pub fn review_path(&self, name: &str) -> bool {
-        if matches!(name, "cradle.toml" | "compose.yaml") {
+        if name == "cradle.toml" || name == self.file {
             return true;
         }
         if name.split('/').any(|part| {

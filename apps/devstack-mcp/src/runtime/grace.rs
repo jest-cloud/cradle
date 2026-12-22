@@ -222,9 +222,7 @@ impl Runtime {
         admission: &Admission,
     ) -> Result<()> {
         let env = p.env();
-        let Some(recipe) = &p.compose else {
-            return Ok(());
-        };
+        let recipe = &p.compose;
         let Some((_, keys)) = self.compose.networks.get(&env) else {
             return Ok(());
         };

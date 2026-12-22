@@ -7,10 +7,7 @@ use super::*;
 pub(super) struct Retention {}
 impl Retention {
     pub(super) fn for_project(p: &Project) -> Option<Self> {
-        p.compose
-            .as_ref()
-            .is_some_and(|c| c.persistent())
-            .then_some(Self {})
+        p.compose.persistent().then_some(Self {})
     }
 }
 
@@ -53,7 +50,12 @@ mod tests {
         let hub = Hub::new(temp.path().to_path_buf()).await?;
         let mut p = crate::preview::testing::project("retired.localhost");
         assert!(Retention::for_project(&p).is_none());
-        p.compose = Some(crate::compose::Recipe::isolated_recipe());
+        p.compose = crate::compose::Recipe::parse(
+            "services: {web: {image: app, ports: ['80']}, db: {image: any, volumes: ['data:/d']}}\nvolumes: {data: {}}",
+            None,
+            "demo",
+            "repo",
+        )?;
         // Older receipts also recorded a removal schedule.
         let mut saved = serde_json::to_value(State::new())?;
         saved["state"] = json!("retired");

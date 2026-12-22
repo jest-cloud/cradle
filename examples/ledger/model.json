@@ -16,7 +16,7 @@
           "condition": "service_started",
           "required": true
         },
-        "mongo": {
+        "db": {
           "condition": "service_started",
           "required": true
         },
@@ -42,13 +42,13 @@
       }
     },
     "cache": {
-      "image": "redis:7-alpine",
+      "image": "valkey/valkey:8-alpine",
       "networks": {
         "default": null
       }
     },
-    "mongo": {
-      "image": "mongo:8",
+    "db": {
+      "image": "postgres:17-alpine",
       "networks": {
         "default": null
       }
