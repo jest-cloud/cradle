@@ -416,6 +416,7 @@ async fn create(
             &launch.options,
             &launch.arguments,
             &launch.env,
+            recipe.checkout_mounts(&row.service),
         ))?);
         if let Some(id) = provision.wake(vm, &row.key, &made_from).await? {
             return Ok((id, false));
@@ -475,8 +476,16 @@ impl super::Pool {
                 uploads.push((row.key, &recipe.live_reload[&row.service].target, stage));
             }
         }
+        let mut mounted = Vec::new();
+        for row in recipe.plan(p, &[]) {
+            if let Some(upload) =
+                recipe.stage_mounts(&p.root, &row.service, new, Some(&worker.files))?
+            {
+                mounted.push((row, upload));
+            }
+        }
         ensure!(
-            !uploads.is_empty() && &p.sources()? == new,
+            uploads.is_empty() && !mounted.is_empty() || &p.sources()? == new,
             "Source changed during staging"
         );
         let guard = self.inner.lock().await;
@@ -493,6 +502,20 @@ impl super::Pool {
                 "Unexpected source recipient"
             );
             super::upload_snapshot(&rt.vm, stage.path(), id, target).await?;
+        }
+        for (row, upload) in mounted {
+            let (id, users) = rt
+                .compose
+                .nodes
+                .get(&row.key)
+                .context("Missing private container")?;
+            ensure!(
+                users.len() == 1 && users.contains(&env),
+                "Unexpected source recipient"
+            );
+            let gone = rt.send_mounts(self.root(), &row, id, &upload).await?;
+            rt.clear_mounts(self.root(), &row, id, &upload, &gone)
+                .await?;
         }
         Ok(())
     }
@@ -626,7 +649,15 @@ impl Runtime {
                         )
                         .await?;
                     }
+                    let upload = r.stage_mounts(&p.root, &row.service, &files, None)?;
+                    let gone = match &upload {
+                        Some(upload) => self.send_mounts(root, &row, &id, upload).await?,
+                        None => Vec::new(),
+                    };
                     self.vm.engine(&["start", &id]).await?;
+                    if let Some(upload) = &upload {
+                        self.clear_mounts(root, &row, &id, upload, &gone).await?;
+                    }
                     if let Some(account) = access.account(&row.service) {
                         account.provision(&self.vm, &id).await?;
                         if let Some(grant) = account.grant() {
@@ -698,6 +729,54 @@ impl Runtime {
         }
         self.active.insert(env, id.clone());
         Ok(Worker { id, files, port })
+    }
+    fn mount_record(root: &std::path::Path, row: &Placement, id: &str) -> std::path::PathBuf {
+        let name = crate::project::hash(format!("{}:{id}", row.key));
+        root.join(format!("mounts-{}.json", &name[..24]))
+    }
+    /// Copy changed files in, and list the ones that the checkout no longer
+    /// has. The record covers edits made while the environment slept.
+    async fn send_mounts(
+        &self,
+        root: &std::path::Path,
+        row: &Placement,
+        id: &str,
+        upload: &crate::compose::Upload,
+    ) -> Result<Vec<String>> {
+        let record = Self::mount_record(root, row, id);
+        let sent: BTreeSet<String> = match std::fs::read(&record) {
+            Ok(saved) => serde_json::from_slice(&saved)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(stage) = &upload.stage {
+            let all: BTreeSet<_> = sent.union(&upload.paths).collect();
+            crate::project::atomic(&record, &serde_json::to_vec(&all)?)?;
+            super::upload_snapshot(&self.vm, stage.path(), id, "").await?;
+        }
+        Ok(sent.difference(&upload.paths).cloned().collect())
+    }
+    async fn clear_mounts(
+        &self,
+        root: &std::path::Path,
+        row: &Placement,
+        id: &str,
+        upload: &crate::compose::Upload,
+        gone: &[String],
+    ) -> Result<()> {
+        for part in gone.chunks(200) {
+            let mut args = vec!["exec", "--user", "0", id, "rm", "-f", "--"];
+            args.extend(part.iter().map(String::as_str));
+            self.vm
+                .engine(&args)
+                .await
+                .context("Could not remove deleted files from the container")?;
+        }
+        if !gone.is_empty() || upload.stage.is_some() {
+            let record = Self::mount_record(root, row, id);
+            crate::project::atomic(&record, &serde_json::to_vec(&upload.paths)?)?;
+        }
+        Ok(())
     }
     /// Run the project's own command for this worktree once. The record names
     /// the exact data it ran against, so new storage is set up again.

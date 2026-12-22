@@ -371,7 +371,12 @@ fn health(value: &Value) -> Result<Option<Value>> {
     Ok(Some(Value::Mapping(out)))
 }
 
-fn mount(name: &str, index: usize, value: &Value, volumes: &mut Vec<String>) -> Result<String> {
+enum Mount {
+    Volume(String),
+    Checkout(String, String),
+}
+
+fn mount(name: &str, index: usize, value: &Value, volumes: &mut Vec<String>) -> Result<Mount> {
     let (source, target, read_only) = match value {
         Value::Mapping(map) => {
             let text = |key: &str| map.get(key).and_then(scalar);
@@ -404,18 +409,26 @@ fn mount(name: &str, index: usize, value: &Value, volumes: &mut Vec<String>) -> 
     let Some(source) = source else {
         let anonymous = format!("{name}-data-{index}");
         volumes.push(anonymous.clone());
-        return Ok(format!("{anonymous}:{target}"));
+        return Ok(Mount::Volume(format!("{anonymous}:{target}")));
     };
     ensure!(
         !source.starts_with(['/', '~']) && !source.split('/').any(|part| part == ".."),
         "{source} is outside this checkout. Cradle never gives containers other folders on your Mac."
     );
-    ensure!(
-        !source.starts_with('.') && !source.contains('/'),
-        "Cradle can't mount {source} yet."
-    );
+    if source.starts_with('.') || source.contains('/') {
+        let target = target.trim_end_matches('/').to_owned();
+        ensure!(
+            target.starts_with('/')
+                && target.len() <= 512
+                && target[1..].split('/').all(|part| {
+                    !matches!(part, "" | "." | "..") && !part.contains(['\0', '\\', '\n', '\u{1}'])
+                }),
+            "Mount {source} at an absolute path in the container"
+        );
+        return Ok(Mount::Checkout(source, target));
+    }
     ensure!(!read_only, "Cradle can't mount {source} as read-only yet.");
-    Ok(format!("{source}:{target}"))
+    Ok(Mount::Volume(format!("{source}:{target}")))
 }
 
 fn depends(value: &Value) -> Result<Value> {
@@ -504,12 +517,15 @@ fn service(name: &str, value: Value, volumes: &mut Vec<String>) -> Result<(Value
             }
             "volumes" => {
                 let items = value.as_sequence().context("Use a list of volumes")?;
-                let mounts = items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| mount(name, i, item, volumes))
-                    .collect::<Result<Vec<_>>>()?;
-                serde_yaml_ng::to_value(mounts)?
+                let (mut named, mut checkout) = (Vec::new(), Vec::new());
+                for (i, item) in items.iter().enumerate() {
+                    match mount(name, i, item, volumes)? {
+                        Mount::Volume(text) => named.push(text),
+                        Mount::Checkout(source, target) => checkout.push((source, target)),
+                    }
+                }
+                out.insert("mounts".into(), serde_yaml_ng::to_value(checkout)?);
+                serde_yaml_ng::to_value(named)?
             }
             other => match blocked(other) {
                 Some(reason) => bail!("Remove {other}. {reason}"),

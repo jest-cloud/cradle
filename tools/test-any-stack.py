@@ -70,7 +70,36 @@ services:
       args: {GREETING: visits}
     ports: ["9000:9000"]
 """
+STACKS["ruby-mounted"] = """
+services:
+  web:
+    image: ruby:3.4-alpine
+    user: "1000"
+    working_dir: /srv/site
+    volumes:
+      - .:/srv/site
+      - ./greeting.conf:/etc/site/greeting.conf:ro
+    command: ruby server.rb
+    ports: ["4567:4567"]
+"""
 FILES = {
+    "ruby-mounted": {
+        "greeting.conf": "visits",
+        "pages/first.txt": "1",
+        ".env": "SECRET=never",
+        "server.rb": """require "socket"
+server = TCPServer.new("0.0.0.0", 4567)
+loop do
+  client = server.accept
+  client.gets
+  count = (File.read("count").to_i rescue 0) + 1
+  File.write("count", count)
+  text = "#{File.read("/etc/site/greeting.conf").strip} #{count} #{Dir["pages/*"].sort.join(",")} env=#{File.exist?(".env")}"
+  client.write "HTTP/1.1 200 OK\\r\\nContent-Length: #{text.bytesize}\\r\\nConnection: close\\r\\n\\r\\n#{text}"
+  client.close
+end
+""",
+    },
     "go-build": {
         "docker/Dockerfile.dev": """# syntax=docker/dockerfile:1
 ARG GO=1.25
@@ -204,6 +233,30 @@ def main():
             ready(path)
             body, code = probe(url)
             assert code == "200" and int(body.split()[1]) > second, body
+            if name == "ruby-mounted":
+
+                def shows(text, seconds=15):
+                    began = time.monotonic()
+                    while text not in (last := probe(url)[0]):
+                        assert time.monotonic() - began < seconds, (text, last)
+                        time.sleep(0.2)
+                    return time.monotonic() - began
+
+                shows("pages/first.txt env=false")
+                (path / "greeting.conf").write_text("hello")
+                waits = [shows("hello")]
+                (path / "pages/second.txt").write_text("2")
+                waits.append(shows("first.txt,pages/second.txt"))
+                (path / "pages/first.txt").unlink()
+                waits.append(shows(" pages/second.txt"))
+                bridge("--sleep", path)
+                (path / "pages/second.txt").unlink()
+                (path / "pages/third.txt").write_text("3")
+                bridge("--start", path)
+                ready(path)
+                shows(" pages/third.txt")
+                assert not (path / "count").exists()
+                print("Edits arrived after", *[f"{w:.1f}" for w in waits], "s", flush=True)
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
         if args.only in (None, "shared"):
             main_tree, branch = root / "shop", root / "shop-branch"

@@ -203,11 +203,19 @@ impl Recipe {
         }
         self.services
             .values()
-            .filter_map(|s| s.build.as_ref())
-            .any(|b| {
-                let context = b.context().trim_start_matches("./");
-                context.is_empty() || context == "." || Path::new(name).starts_with(context)
+            .flat_map(|s| &s.mounts)
+            .any(|(source, _)| {
+                let source = source.trim_start_matches("./");
+                matches!(source, "" | ".") || Path::new(name).starts_with(source)
             })
+            || self
+                .services
+                .values()
+                .filter_map(|s| s.build.as_ref())
+                .any(|b| {
+                    let context = b.context().trim_start_matches("./");
+                    context.is_empty() || context == "." || Path::new(name).starts_with(context)
+                })
             || self.rules.patterns.values().flatten().any(|p| {
                 p == name
                     || p.strip_suffix("**")
@@ -235,6 +243,7 @@ impl Recipe {
                     snapshot.len() - self.live_reload.get(name).map_or(0, |r| r.files.len());
             }
         }
+        self.capture_mounts(root, &mut sources)?;
         Ok(sources)
     }
 

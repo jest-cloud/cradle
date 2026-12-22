@@ -10,13 +10,15 @@ mod inputs;
 mod links;
 #[path = "compose_live.rs"]
 mod live;
+#[path = "compose_mounts.rs"]
+mod mounts;
 #[path = "compose_syntax.rs"]
 mod syntax;
 use crate::project::{Project, hash};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-pub use syntax::Sharing;
+pub use {mounts::Upload, syntax::Sharing};
 type Map<T> = BTreeMap<String, T>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -111,6 +113,9 @@ struct Service {
     count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     volumes: Vec<String>,
+    /// Paths in the checkout and in the container.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mounts: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     healthcheck: Option<Health>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -388,6 +393,10 @@ impl Recipe {
                 "Cradle can't share {name} yet, because it builds it. Use an image."
             );
             ensure!(
+                svc.mounts.is_empty(),
+                "Cradle can't share {name} yet, because it mounts files from a checkout."
+            );
+            ensure!(
                 !serde_json::to_string(svc)?.contains(&serde_json::to_string(syntax::NAME)?[1..7]),
                 "{name} is shared, so it can't use CRADLE_NAME itself. Use it in setup, or in the services that connect."
             );
@@ -446,7 +455,7 @@ impl Recipe {
             "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
             "files":svc.count,"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
             "live_reload":self.live_reload.get(&row.service),
-            "sharing":self.sharing.get(&row.service),
+            "sharing":self.sharing.get(&row.service),"mounts":svc.mounts,
             "adapter":self.adapters.get(&row.service),"link_target":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
             "link_source":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
             "dependencies":self.services[&row.service].depends_on})
@@ -519,6 +528,9 @@ impl Recipe {
             }
         }
         out
+    }
+    pub fn checkout_mounts(&self, service: &str) -> &[(String, String)] {
+        &self.services[service].mounts
     }
     pub fn image(&self, service: &str) -> &str {
         &self.services[service].image

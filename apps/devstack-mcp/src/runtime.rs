@@ -238,7 +238,7 @@ async fn upload_snapshot(vm: &Machine, from: &Path, id: &str, target: &str) -> R
             &format!("{}/.", from.display()),
             &format!("{id}:{target}/"),
         ],
-        60,
+        300,
     )
     .await?;
     Ok(())

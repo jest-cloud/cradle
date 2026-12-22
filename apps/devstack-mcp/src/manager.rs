@@ -334,8 +334,17 @@ impl Entry {
         renewal.tick().await;
         let mut ticker = tokio::time::interval(Duration::from_secs(5));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut edits = tokio::time::interval(Duration::from_secs(1));
+        edits.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mounted = self.route.p.mounts_code();
         loop {
             tokio::select! {
+                // Someone who used the app in the last two minutes is probably
+                // editing it. Otherwise the slower check below is enough.
+                _=edits.tick(), if mounted && now()-self.route.activity.load(SeqCst)<120=>{
+                    let busy={let s=self.state.lock().await;s.state!="ready"||s.current.is_some()||s.sync_error};
+                    if !busy && !self.route.closed.load(SeqCst) {let _=self.sync().await;}
+                }
                 _=renewal.tick()=>{
                     if self.route.closed.load(SeqCst) {return}
                     if *self.listener.lock().await && self.route.listen(&self.root).await.is_err() {
@@ -406,7 +415,7 @@ impl Entry {
             if let Some(binding) = self.state.lock().await.binding.clone() {
                 self.pool.confirm(p, &binding).await?;
             }
-            if p.live_reload() {
+            if p.live_reload() || p.mounts_code() {
                 // A copy can stop after replacing only part of a service, or
                 // between two private services. On recovery re-send every
                 // approved live file, even if an edit has since been reverted.
@@ -423,7 +432,7 @@ impl Entry {
                 }
             }
             if let Err(error) = self.pool.sync(p, w, &snap).await {
-                if p.live_reload() {
+                if p.live_reload() || p.mounts_code() {
                     w.files.0.clear();
                 }
                 return Err(error);
