@@ -1,0 +1,26 @@
+# Runnable project. Register a copy in a local Git repository using the example catalog.
+services:
+  web:
+    build: ./web
+    depends_on: [api, assets]
+    ports: ["3000:3000"]
+    healthcheck:
+      test: ["CMD", "node", "/srv/bin/ready"]
+      retries: 15
+      timeout: 8s
+  api:
+    build: ./api
+    depends_on: [pdf, mongo, cache]
+    healthcheck:
+      test: ["CMD", "node", "/srv/bin/ready"]
+      retries: 15
+      timeout: 8s
+  assets:
+    image: node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+    command: ["node", "-e", "require('http').createServer((q,r)=>r.end('Ledger')).listen(80)"]
+  pdf:
+    build: ./pdf
+  mongo:
+    image: mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+  cache:
+    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe

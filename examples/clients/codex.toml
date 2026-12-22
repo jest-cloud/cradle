@@ -1,0 +1,4 @@
+# Example merge fragment for the proposed app. Wait for the executable to exist.
+[mcp_servers.devstack]
+command = "/Applications/Cradle.app/Contents/MacOS/devstack-mcp"
+args = ["--client", "codex"]

@@ -1,0 +1,163 @@
+//! Local desktop only. The bridge selects the two destination filenames.
+//! Bind confirmation to the selected directory, original bytes and proposal.
+use crate::{
+    compose::catalog,
+    project::{self, hash, read_file},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::MetadataExt, path::Path};
+
+pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
+    let arg = |i: usize| {
+        args.get(i)
+            .map(String::as_str)
+            .context("Missing configuration input")
+    };
+    let machine = match arg(0)? {
+        "machine" => true,
+        "project" => false,
+        _ => anyhow::bail!("Choose project or machine"),
+    };
+    let (base, file) = if machine {
+        (state.to_path_buf(), "machine.toml")
+    } else {
+        let selected = Path::new(arg(1)?).canonicalize()?;
+        ensure!(
+            selected == project::checkout_root(&selected)?
+                && selected.join("compose.yaml").is_file(),
+            "Choose the Git root containing compose.yaml"
+        );
+        (selected, "cradle.toml")
+    };
+    let path = base.join(file);
+    let meta = base.symlink_metadata()?;
+    ensure!(meta.is_dir());
+    let key = if machine {
+        "machine".into()
+    } else {
+        project::repository(&base)?
+    };
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state.join("configuration.lock"))?;
+    let _lock = crate::file_lock::FileLock::try_acquire(lock)
+        .context("Another configuration is being saved")?;
+    let original = match path.symlink_metadata() {
+        Ok(m) => {
+            ensure!(
+                m.is_file() && m.len() <= 65536,
+                "Select a regular TOML file under 64 KiB"
+            );
+            Some(String::from_utf8(read_file(&base, Path::new(file))?)?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let revision = hash(serde_json::to_vec(&(
+        &path,
+        &key,
+        meta.dev(),
+        meta.ino(),
+        &original,
+    ))?);
+    let mut view = json!({"kind":"configuration","machine":machine,"path":path,"original":original,"revision":revision});
+    if args.len() == 2 {
+        let draft = if let Some(s) = original {
+            s
+        } else if machine {
+            catalog::EXAMPLE.to_owned()
+        } else {
+            let p = project::Project::discover(&base)?;
+            let r = p.compose.context("Choose a Compose checkout")?;
+            format!(
+                "version = 1\nproject = {:?}\ncompose = [\"compose.yaml\"]\nentrypoints = [{:?}]\n\n[services.{}]\nscope = \"worktree\"\nport = {}\n",
+                p.name, r.web, r.web, r.port
+            )
+        };
+        view["draft"] = json!(draft);
+        return Ok(view);
+    }
+    let next = arg(3)?;
+    ensure!(
+        revision == arg(2)?,
+        "Configuration changed on disk. Reopen and compare before saving."
+    );
+    ensure!(
+        !next.is_empty() && next.len() <= 65536 && !next.contains('\0'),
+        "Choose up to 64 KiB of TOML"
+    );
+    let snapshot = if machine {
+        catalog::validate(next)?;
+        String::new()
+    } else {
+        let model = String::from_utf8(read_file(&base, Path::new("compose.yaml"))?)?;
+        let primary = String::from_utf8(project::git(
+            &base,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?)?;
+        let name = project::compose_name(
+            Path::new(primary.trim_end())
+                .parent()
+                .context("Missing repository")?,
+        )?;
+        let mut recipe = catalog::discover(&model, Some(next), &name, &key)?;
+        let live = recipe.capture(&base)?;
+        hash(serde_json::to_vec(&(&model, &recipe, live))?)
+    };
+    let approval = hash(serde_json::to_vec(&(&revision, next, snapshot))?);
+    view["draft"] = json!(next);
+    view["approval"] = json!(approval);
+    if args.len() > 4 {
+        ensure!(
+            arg(4)? == approval,
+            "The proposal, dependency or source changed. Review again."
+        );
+        ensure!(original.as_deref() != Some(next), "No changes to save");
+        if let Some(previous) = original {
+            ensure!(
+                String::from_utf8(read_file(&base, Path::new(file))?)? == previous,
+                "File changed. Review again."
+            );
+            project::atomic(&path, next.as_bytes())?;
+        } else {
+            use std::io::Write;
+            let mut tmp = tempfile::NamedTempFile::new_in(&base)?;
+            tmp.write_all(next.as_bytes())?;
+            tmp.as_file().sync_all()?;
+            tmp.persist_noclobber(&path)?;
+        }
+        view["saved"] = json!(true);
+    }
+    Ok(view)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_requires_an_exact_preview_and_rejects_races() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let state = temp.path();
+        let file = state.join("machine.toml");
+        let mut args = vec!["machine".into(), "".into()];
+        let draft = edit(state, &args)?;
+        args.extend([
+            draft["revision"].as_str().unwrap().into(),
+            catalog::EXAMPLE.into(),
+        ]);
+        let preview = edit(state, &args)?;
+        assert!(!file.exists());
+        args.push("stale".into());
+        assert!(edit(state, &args).is_err());
+        args[4] = preview["approval"].as_str().unwrap().into();
+        args[3].push('\n');
+        assert!(edit(state, &args).is_err());
+        args[3].pop();
+        assert_eq!(edit(state, &args)?["saved"], true);
+        assert!(edit(state, &args).is_err());
+        assert_eq!(fs::read_to_string(file)?, catalog::EXAMPLE);
+        Ok(())
+    }
+}

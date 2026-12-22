@@ -1,0 +1,25 @@
+#!/bin/bash
+# Always use the primary checkout's installed Cradle, even from another branch.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+host="${common%/.git}/dist/Cradle Build.app/Contents/MacOS/cradle-build"
+if [[ ! -x "$host" ]]; then
+  echo 'Build the primary checkout with tools/build-mac.sh first.' >&2
+  exit 1
+fi
+case "${1:-list}" in
+  list) exec "$host" --worktree list ;;
+  start|status|show|stop|restart) action=$1 ;;
+  rebuild) action=restart ;;
+  *) echo 'Usage: tools/worktree [list|start|status|show|stop|restart|rebuild] [checkout]' >&2; exit 2 ;;
+esac
+root=$(cd "${2:-.}" && pwd -P)
+if [[ "$1" == rebuild ]]; then
+  if [[ ! -f "$root/.git" || "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)" != "$common" ]]; then
+    echo 'Rebuild requires a linked worktree of this repository.' >&2
+    exit 1
+  fi
+  "$root/tools/build-mac.sh"
+fi
+exec "$host" --worktree "$action" "$root"

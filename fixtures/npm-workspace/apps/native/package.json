@@ -1,0 +1,8 @@
+{
+  "name": "@fixture/native",
+  "private": true,
+  "dependencies": {
+    "@fixture/contracts": "*",
+    "react": "19.2.3"
+  }
+}

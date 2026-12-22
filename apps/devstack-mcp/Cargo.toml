@@ -1,0 +1,35 @@
+[package]
+name = "devstack-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cradle-engine.workspace = true
+anyhow.workspace = true
+base64 = "0.23"
+ring = "0.17"
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features=["io-std", "rt-multi-thread","signal"] }
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+tokio-rustls.workspace = true
+time = { workspace = true, features = ["formatting"] }
+tempfile.workspace = true
+getrandom = "0.4"
+sha2 = "0.10"
+toml_edit = "0.25"
+libc.workspace = true
+socket2 = { version="0.6", features=["all"] }
+rusqlite = "0.37"
+
+toml.workspace = true
+serde_yaml_ng = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+rusqlite = { version = "0.37", features = ["hooks"] }

@@ -1,0 +1,14 @@
+# Weekly updates, one grouped pull request for each ecosystem. Major versions come separately.
+# After a Cargo update, run python3 tools/notices.py on the branch. CI fails until the notices match.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      cargo: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"], update-types: [minor, patch] }

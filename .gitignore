@@ -1,0 +1,10 @@
+/target/
+/dist/
+**/.DS_Store
+*.swp
+**/__pycache__/
+*.pyc
+.env
+.env.*
+/.ruff_cache/
+/build

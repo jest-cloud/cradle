@@ -1,0 +1,34 @@
+{"seconds": 0.055, "macos": "27.2.1", "architecture": "arm64", "bridge_sha256": "739bd6b1e67b6b85068fa0a71018b5aac2efa81f0de2036e3560db7da6a9fe01", "revision": "6fda20c36e1b472159594b0e698dcedb395283ed"}
+{"seconds": 16.009, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 17.482, "start": "deny", "limit_mib": 1024, "shortfall_mib": 896, "pressure": 2, "swap_mib": 15297.19}
+{"seconds": 24.27, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 30.888, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 37.435, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 45.098, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 52.012, "plan": "allow", "pressure": 2, "swap_mib": 15297.19, "additional_mib": 1920}
+{"seconds": 59.124, "plan": "allow", "pressure": 2, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 66.344, "plan": "allow", "pressure": 2, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 72.432, "plan": "allow", "pressure": 2, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 78.432, "plan": "allow", "pressure": 2, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 84.521, "plan": "allow", "pressure": 2, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 90.645, "plan": "allow", "pressure": 1, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 91.747, "start": "deny", "limit_mib": 1024, "shortfall_mib": 896, "pressure": 1, "swap_mib": 15316.62}
+{"seconds": 97.856, "plan": "allow", "pressure": 1, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 103.809, "plan": "allow", "pressure": 1, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 110.154, "plan": "allow", "pressure": 1, "swap_mib": 15316.62, "additional_mib": 1920}
+{"seconds": 116.373, "plan": "allow", "pressure": 1, "swap_mib": 15228.56, "additional_mib": 1920}
+{"seconds": 122.605, "plan": "allow", "pressure": 1, "swap_mib": 15204.56, "additional_mib": 1920}
+{"seconds": 128.86, "plan": "allow", "pressure": 1, "swap_mib": 15196.56, "additional_mib": 1920}
+{"seconds": 135.861, "plan": "allow", "pressure": 1, "swap_mib": 15172.56, "additional_mib": 1920}
+{"seconds": 142.249, "plan": "allow", "pressure": 1, "swap_mib": 15172.56, "additional_mib": 1920}
+{"seconds": 148.999, "plan": "allow", "pressure": 1, "swap_mib": 15172.56, "additional_mib": 1920}
+{"seconds": 155.342, "plan": "allow", "pressure": 1, "swap_mib": 15156.56, "additional_mib": 1920}
+{"seconds": 161.476, "plan": "allow", "pressure": 2, "swap_mib": 15156.56, "additional_mib": 1920}
+{"seconds": 162.601, "start": "deny", "limit_mib": 1024, "shortfall_mib": 896, "pressure": 2, "swap_mib": 15156.56}
+{"seconds": 168.727, "plan": "allow", "pressure": 2, "swap_mib": 15156.56, "additional_mib": 1920}
+{"seconds": 176.036, "unstable": [{"pressure": 2, "swap_mib": 15148.56}, {"pressure": 1, "swap_mib": 15148.56}]}
+{"seconds": 182.166, "plan": "allow", "pressure": 1, "swap_mib": 15148.56, "additional_mib": 1920}
+{"seconds": 183.814, "start": "deny", "limit_mib": 1024, "shortfall_mib": 896, "pressure": 1, "swap_mib": 15148.56}
+{"seconds": 190.108, "plan": "allow", "pressure": 1, "swap_mib": 15148.56, "additional_mib": 1920}
+{"seconds": 195.382, "plan": "allow", "pressure": 1, "swap_mib": 15148.56, "additional_mib": 1920}
+{"seconds": 195.459, "observed_pressure": [2, 1, 2, 1], "critical_then_plannable": false}

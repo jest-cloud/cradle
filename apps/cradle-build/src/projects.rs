@@ -1,0 +1,807 @@
+//! Only a native folder selection can initiate approval. All actions from the
+//! webview address enrolled checkouts by opaque ID.
+mod controls;
+mod datasets;
+mod inventory;
+use crate::{update, worktrees};
+use anyhow::{Context, Result, ensure};
+pub(crate) use inventory::dashboard;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
+use tokio::{io::AsyncWriteExt, process::Command};
+
+pub fn bridge() -> Result<PathBuf> {
+    let path = std::env::current_exe()?;
+    let dir = path.parent().context("Missing executable directory")?;
+    if let Some(app) = update::app() {
+        return Ok(app.join("Contents/Helpers/devstack-mcp"));
+    }
+    let root = if dir.ends_with("Contents/MacOS") {
+        path.ancestors()
+            .nth(4)
+            .context("Missing bundle directory")?
+    } else {
+        dir
+    };
+    let file = root.join("devstack-mcp");
+    ensure!(
+        file.is_file(),
+        "Keep devstack-mcp next to Cradle Build.app. Rebuild both with tools/build-mac.sh."
+    );
+    Ok(file)
+}
+
+async fn call(args: &[&str]) -> Result<Value> {
+    call_at(&bridge()?, args).await
+}
+
+pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
+    let mut command = Command::new(bridge);
+    // The linked manager may stop between discovery and the bridge connecting.
+    // Only approval changes and explicit upgrades can require a restart.
+    if !matches!(args.first().copied(), Some("--approve" | "--activate"))
+        && self::bridge().as_deref().ok() != Some(bridge)
+    {
+        command.env("CRADLE_RUNNING_ONLY", "1");
+    }
+    let out = command
+        .args(args)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .chars()
+            .take(380)
+            .collect::<String>()
+    );
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    ensure!(
+        reply["ok"] != false,
+        "{}",
+        reply["error"]["message"]
+            .as_str()
+            .unwrap_or("Project operation failed")
+    );
+    Ok(reply)
+}
+
+pub async fn summary() -> Result<Value> {
+    Ok(call(&["--summary"]).await?["data"].take())
+}
+pub async fn shutdown() -> Result<()> {
+    call(&["--quit"]).await?;
+    Ok(())
+}
+
+async fn registered(client: &str) -> bool {
+    call(&["--connection", client])
+        .await
+        .is_ok_and(|r| r["connected"] == true)
+}
+
+async fn select() -> Result<Option<String>> {
+    let out=Command::new("/usr/bin/osascript").args(["-e",r#"POSIX path of (choose folder with prompt "Select a Compose project, Next.js app or TanStack Start app")"#]).output().await?;
+    if String::from_utf8_lossy(&out.stderr).contains("(-128)") {
+        return Ok(None);
+    }
+    ensure!(out.status.success(), "Could not open the folder picker.");
+    Ok(Some(
+        String::from_utf8(out.stdout)?
+            .trim_end_matches('\n')
+            .to_owned(),
+    ))
+}
+
+async fn copy_text(text: &str) -> Result<()> {
+    let mut pb = Command::new("/usr/bin/pbcopy")
+        .env("LC_CTYPE", "UTF-8")
+        .stdin(Stdio::piped())
+        .spawn()?;
+    pb.stdin
+        .take()
+        .context("Clipboard unavailable")?
+        .write_all(text.as_bytes())
+        .await?;
+    ensure!(
+        pb.wait().await?.success(),
+        "Unable to copy to the clipboard."
+    );
+    Ok(())
+}
+
+// Never accept a URL from the view or a cached menu. Only the manager's
+// fresh list includes URLs for environments that passed its HTTPS probe.
+pub fn verified_url(p: &Value) -> Result<&str> {
+    let url = p["url"]
+        .as_str()
+        .context("Wait for Cradle to verify the app URL.")?;
+    let host = p["host"].as_str().context("Missing app host")?;
+    let port = p["port"].as_u64().context("Missing port")?;
+    ensure!(
+        p["state"] == "ready"
+            && host.ends_with(".localhost")
+            && host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
+            && (1..=65535).contains(&port)
+            && url
+                == if port == 443 {
+                    format!("https://{host}")
+                } else {
+                    format!("https://{host}:{port}")
+                },
+        "Refresh projects and verify local HTTPS."
+    );
+    Ok(url)
+}
+
+fn target_id<'a>(p: &'a Value, root: &'a str) -> Result<&'a str> {
+    if p["can_retire"].is_boolean() {
+        p["id"]
+            .as_str()
+            .filter(|id| valid_project_id(id))
+            .context("Refresh the checkout identity.")
+    } else {
+        ensure!(p["missing"] != true, "Update this manager first.");
+        Ok(root)
+    }
+}
+
+async fn preview_action(bridge: &Path, verb: &str, p: &Value) -> Result<()> {
+    let root = p["root"].as_str().context("Unknown checkout")?;
+    match verb {
+        "open" => {
+            ensure!(
+                Command::new("/usr/bin/open")
+                    .arg(verified_url(p)?)
+                    .status()
+                    .await?
+                    .success(),
+                "Could not open the environment."
+            );
+        }
+        "copyurl" => copy_text(verified_url(p)?).await?,
+        "start" => {
+            ensure!(
+                matches!(p["state"].as_str(), Some("stopped" | "sleeping" | "failed")),
+                "Environment state changed. Refresh Projects."
+            );
+            call_at(bridge, &["--start", root]).await?;
+        }
+        "sleep" => {
+            ensure!(
+                p["state"] == "ready"
+                    && p["held"] == false
+                    && p["requests"].as_u64().unwrap_or_default() == 0
+                    && p["job"].is_null()
+                    && p["pinned"] != true
+                    && p["review_until"].is_null()
+                    && p["leases"].as_u64().unwrap_or_default() == 0,
+                "Environment is in use or its state changed. Refresh Projects."
+            );
+            call_at(bridge, &["--sleep", target_id(p, root)?]).await?;
+        }
+        _ => anyhow::bail!("Unknown environment action"),
+    }
+    Ok(())
+}
+
+fn checkout<'a>(list: &'a Value, id: &str, verb: &str) -> Result<&'a Value> {
+    let p = list["projects"]
+        .as_array()
+        .context("Missing projects")?
+        .iter()
+        .find(|p| p["id"] == id)
+        .context("Refresh the project list.")?;
+    // A cached action may outlive a folder. Only allow cleanup and release
+    // operations addressed by the old approval's ID, never its reused path.
+    ensure!(
+        p["missing"] != true || matches!(verb, "sleep" | "unpin" | "end" | "retire"),
+        "Checkout missing or replaced. Review Leftovers in Projects."
+    );
+    Ok(p)
+}
+
+// Menu operations leave the current dashboard tab and any pending approval alone.
+pub async fn menu_action(action: &str) -> Result<Value> {
+    let bridge = bridge()?;
+    menu_action_at(&bridge, action).await
+}
+
+pub async fn menu_action_at(bridge: &Path, action: &str) -> Result<Value> {
+    let mut list = call_at(bridge, &["--list"]).await?["data"].take();
+    if action != "refresh" {
+        let (verb, id) = action.split_once('-').context("Unknown menu action")?;
+        preview_action(bridge, verb, checkout(&list, id, verb)?).await?;
+        if matches!(verb, "start" | "sleep") {
+            list = call_at(bridge, &["--list"]).await?["data"].take();
+        }
+    }
+    Ok(list)
+}
+
+fn valid_project_id(id: &str) -> bool {
+    id.strip_prefix("env_").is_some_and(|key| {
+        key.len() == 16
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+// Carry the reviewed job through refresh. A later start at the same
+// checkout must never replace the one the operator saw.
+fn cancel_job(verb: &str) -> Option<&str> {
+    let job = verb.strip_prefix("cancel")?;
+    let key = job.strip_prefix("job_")?;
+    (key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit())).then_some(job)
+}
+
+// A scope is a worktree ID, never a path. No scoped action may resolve to
+// the local manager if the approval, checkout or live manager disappeared.
+fn link_selection(action: &str) -> Option<(&str, Vec<String>)> {
+    let mut fields = action.strip_prefix("link-")?.split('~');
+    let id = fields.next().filter(|s| valid_project_id(s))?;
+    let rest = fields.map(String::from).collect::<Vec<_>>();
+    let service = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 32
+            && s.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    };
+    if rest.is_empty()
+        || (rest.len() == 3 && service(&rest[0]) && valid_project_id(&rest[1]) && service(&rest[2]))
+    {
+        Some((id, rest))
+    } else {
+        None
+    }
+}
+fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
+    match action.strip_prefix("scope-") {
+        None => Ok((None, action)),
+        Some(rest) => {
+            let (id, cmd) = rest.split_once(':').context("Missing scoped action")?;
+            ensure!(!id.is_empty(), "Missing Cradle checkout");
+            // Pairing and trust belong to the primary.
+            // Approval always uses the candidate retained by native code.
+            ensure!(
+                matches!(cmd, "choose" | "activate")
+                    || link_selection(cmd).is_some()
+                    || datasets::selection(cmd).is_some()
+                    || cmd.split_once('-').is_some_and(|(verb, project)| {
+                        valid_project_id(project)
+                            && (controls::valid(verb)
+                                || cancel_job(verb).is_some()
+                                || matches!(
+                                    verb,
+                                    "open"
+                                        | "copyurl"
+                                        | "start"
+                                        | "sleep"
+                                        | "pin"
+                                        | "pin30"
+                                        | "pin60"
+                                        | "pin240"
+                                        | "unpin"
+                                        | "review"
+                                        | "repair"
+                                        | "retire"
+                                        | "end"
+                                        | "enablesettings"
+                                        | "disablesettings"
+                                )
+                                || verb
+                                    .strip_prefix("check")
+                                    .is_some_and(|n| n.parse::<usize>().is_ok()))
+                    }),
+                "Unknown worktree environment action"
+            );
+            Ok((Some(id), cmd))
+        }
+    }
+}
+
+async fn target(scope: Option<&str>) -> Result<PathBuf> {
+    match scope {
+        Some(id) => Ok(worktrees::manager(id).await?.bridge()),
+        None => bridge(),
+    }
+}
+
+struct Candidate {
+    scope: Option<String>,
+    manager: PathBuf,
+    path: String,
+    link: Vec<String>,
+    project: Value,
+}
+
+mod configuration;
+#[derive(Default)]
+pub struct Projects {
+    placement: Option<controls::Review>,
+    candidate: Option<Candidate>,
+}
+impl Projects {
+    pub async fn handle(&mut self, action: &str) -> Result<Value> {
+        if action.starts_with("config-") {
+            return self.configuration(action).await;
+        }
+        let mut note = "";
+        let (scope, action) = split_scope(action)?;
+        if !action.starts_with("applyprivate-") {
+            self.placement = None;
+        }
+        match action {
+            "runtime-local" | "runtime-download" | "runtime-check" if scope.is_none() => {
+                note = controls::setup(action).await?;
+            }
+            cmd if cmd.starts_with("lab-") && scope.is_none() => {
+                let (verb, id) = cmd[4..]
+                    .split_once('-')
+                    .context("Missing Cradle checkout")?;
+                ensure!(
+                    matches!(verb, "start" | "restart" | "stop"),
+                    "Unknown worktree action"
+                );
+                worktrees::desktop(verb, id).await?;
+            }
+            command if command.starts_with("limits-") && scope.is_none() => {
+                let [count, budget, engine] = limit_values(&command[7..])?;
+                call(&["--limits", count, budget, engine]).await?;
+                note = "Resource limits saved. Running environments are unchanged.";
+            }
+            "trust" | "untrust" => {
+                let message = if action == "trust" {
+                    "Cradle will create a local certificate authority and ask macOS to trust it for TLS in your login keychain. Its private key can sign certificates trusted by your user account. Keep the local state directory private."
+                } else {
+                    "Remove this installation’s local HTTPS trust and signing key? Sleep all environments first. Cradle will leave other local authorities unchanged."
+                };
+                let output=Command::new("/usr/bin/osascript")
+                    .args(["-e",&format!(r#"display dialog "{message}" with title "Cradle HTTPS" buttons {{"Cancel", "Continue"}} default button "Cancel" cancel button "Cancel" with icon caution"#)])
+                    .output().await?;
+                if output.status.success() {
+                    call(&[&format!("--{action}"), "--confirmed-in-desktop"]).await?;
+                    note = if action == "trust" {
+                        "Local HTTPS verified. Repair existing HTTPS certificates if required."
+                    } else {
+                        "Cradle signing authority removed."
+                    };
+                } else {
+                    note = "HTTPS settings unchanged.";
+                }
+            }
+            "update-check" if scope.is_none() => {
+                note = match update::check().await? {
+                    Some(_) => "An update is ready to install.",
+                    None => "Cradle is up to date.",
+                };
+            }
+            "update-install" if scope.is_none() => {
+                update::install().await?;
+                return Ok(json!({"kind":"exit"}));
+            }
+            "uninstall" if scope.is_none() => {
+                return uninstall().await;
+            }
+            "agents-on" | "agents-off" => {
+                let allow = action == "agents-on";
+                let message = if allow {
+                    "Let connected agents add the checkouts they work in? They can then run that code in Cradle’s private engine, with network access, without asking you first."
+                } else {
+                    "Stop agents from adding or updating checkouts? Checkouts already in Cradle stay. You can still add new ones yourself."
+                };
+                let output=Command::new("/usr/bin/osascript")
+                    .args(["-e",&format!(r#"display dialog "{message}" with title "Cradle · Agents" buttons {{"Cancel", "Continue"}} default button "Cancel" cancel button "Cancel" with icon caution"#)])
+                    .output().await?;
+                if output.status.success() {
+                    let value = if allow { "on" } else { "off" };
+                    call(&["--agents", value, "--confirmed-in-desktop"]).await?;
+                    note = if allow {
+                        "Agents can add checkouts."
+                    } else {
+                        "Agents can no longer add checkouts."
+                    };
+                } else {
+                    note = "Agent settings unchanged.";
+                }
+            }
+            "skills-codex" | "skills-claude" | "remove-codex" | "remove-claude"
+            | "disconnect-codex" | "disconnect-claude" => {
+                let (operation, client) = action.split_once('-').unwrap();
+                let flag = match operation {
+                    "skills" => "--skills",
+                    "remove" => "--remove-skills",
+                    _ => "--unpair",
+                };
+                call(&[flag, client]).await?;
+                note = match operation {
+                    "skills" => "Installed both personal skills. Reopen the client to load them.",
+                    "remove" => "Removed unchanged skill files. Local edits are preserved.",
+                    _ => "Disconnected this client. Personal skills can be removed separately.",
+                };
+            }
+            "codex" | "claude" => {
+                call(&["--pair", action]).await?;
+                note = "Registered devstack. Reopen the client to load its tools.";
+            }
+            cmd if datasets::selection(cmd).is_some() => {
+                let manager = target(scope).await?;
+                note = datasets::review(&manager, datasets::selection(cmd).unwrap()).await?;
+            }
+            cmd if cmd.starts_with("link-") => {
+                self.candidate = None;
+                let (id, link) = link_selection(cmd).context("Invalid link selection")?;
+                let manager = target(scope).await?;
+                let list = call_at(&manager, &["--list"]).await?;
+                let dest = checkout(&list["data"], id, "link")?;
+                ensure!(
+                    dest["compose"].is_array()
+                        && dest["missing"] == false
+                        && dest["can_retire"] == true
+                        && dest["held"] != true
+                        && dest["job"].is_null()
+                        && dest["requests"].as_u64().unwrap_or_default() == 0
+                        && matches!(dest["state"].as_str(), Some("stopped" | "sleeping")),
+                    "Sleep the selected Compose checkout first."
+                );
+                let path = dest["root"]
+                    .as_str()
+                    .context("Missing checkout")?
+                    .to_owned();
+                let mut args = vec!["--discover", path.as_str()];
+                args.extend(link.iter().map(String::as_str));
+                let project = call_at(&manager, &args).await?;
+                ensure!(
+                    project["id"] == id,
+                    "The checkout changed. Refresh Projects."
+                );
+                let review = json!({"kind":"candidate","project":project,"manager":scope.and_then(|_|manager.ancestors().nth(2))});
+                self.candidate = Some(Candidate {
+                    scope: scope.map(str::to_owned),
+                    manager,
+                    path,
+                    link,
+                    project,
+                });
+                return Ok(review);
+            }
+            "choose" => {
+                self.candidate = None;
+                let manager = target(scope).await?;
+                if let Some(path) = select().await? {
+                    ensure!(
+                        target(scope).await? == manager,
+                        "The selected manager changed."
+                    );
+                    let project = call_at(&manager, &["--discover", &path]).await.context(
+                        "Review the selected Compose, Next.js or TanStack Start checkout.",
+                    )?;
+                    // Keep the picker result and manager together until approval.
+                    let mut review = json!({"kind":"candidate","project":project});
+                    if scope.is_some() {
+                        review["manager"] = json!(manager.ancestors().nth(2));
+                    }
+                    self.candidate = Some(Candidate {
+                        scope: scope.map(str::to_owned),
+                        path,
+                        link: vec![],
+                        manager,
+                        project,
+                    });
+                    return Ok(review);
+                }
+            }
+            "approve" => {
+                let Candidate {
+                    scope,
+                    path,
+                    link,
+                    manager,
+                    project,
+                } = self.candidate.take().context("Select the app again.")?;
+                ensure!(
+                    project["kind"] != "configuration",
+                    "Use the separate file approval"
+                );
+                let token = project["approval"]
+                    .as_str()
+                    .context("Missing approval fingerprint")?;
+                ensure!(
+                    target(scope.as_deref()).await? == manager,
+                    "The selected manager changed."
+                );
+                let mut args = vec!["--approve", &path, token];
+                args.extend(link.iter().map(String::as_str));
+                call_at(&manager, &args).await?;
+                note = "Checkout approved. Start the environment here.";
+            }
+            "list" => self.candidate = None,
+            "activate" => {
+                call_at(&target(scope).await?, &["--activate"]).await?;
+                note = "Updated manager active. Sleeping environments retain their URLs.";
+            }
+            _ => {
+                let (verb, id) = action.split_once('-').context("Unknown project action")?;
+                let manager = target(scope).await?;
+                let list = call_at(&manager, &["--list"]).await?;
+                if scope.is_some() {
+                    ensure!(
+                        target(scope).await? == manager,
+                        "The selected manager changed."
+                    );
+                }
+                let p = checkout(&list["data"], id, verb)?;
+                let root = p["root"].as_str().context("Unknown checkout")?;
+                match verb {
+                    "enablesettings" | "disablesettings" => {
+                        ensure!(
+                            p["settings"]
+                                .as_array()
+                                .is_some_and(|names| !names.is_empty())
+                                && matches!(
+                                    p["state"].as_str(),
+                                    Some("stopped" | "sleeping" | "failed")
+                                ),
+                            "Sleep the environment before changing its settings."
+                        );
+                        let on = verb == "enablesettings";
+                        let flag = if on {
+                            "--settings-on"
+                        } else {
+                            "--settings-off"
+                        };
+                        call_at(&manager, &[flag, root]).await?;
+                        note = if on {
+                            "Settings enabled. Start the environment to use them."
+                        } else {
+                            "Settings off. The next start leaves them out."
+                        };
+                    }
+                    "open" | "copyurl" | "start" | "sleep" => {
+                        preview_action(&manager, verb, p).await?;
+                        if verb == "copyurl" {
+                            note = "Verified URL copied.";
+                        }
+                    }
+                    v if let Some(job) = cancel_job(v) => {
+                        ensure!(
+                            p["state"] == "starting" && p["cancel_start"] == job,
+                            "This start changed or is now in use. Refresh Projects."
+                        );
+                        call_at(
+                            &manager,
+                            &["--cancel-start", id, job, "--confirmed-in-desktop"],
+                        )
+                        .await?;
+                        note = "Cancellation requested. Cradle will finish the current engine operation first.";
+                    }
+                    "retire" => {
+                        ensure!(
+                            p["can_retire"] == true && p["held"] != true && p["job"].is_null(),
+                            "Refresh and clear active holds first."
+                        );
+                        call_at(&manager, &["--retire", id, "--confirmed-in-desktop"]).await?;
+                        note = "Retiring this environment. Git files and persistent data will be kept.";
+                    }
+                    "applyprivate" => {
+                        let review = self.placement.take().context("Review this change again.")?;
+                        review.apply(&manager, id).await?;
+                        note = "Private placement saved. Follow progress in Environments.";
+                    }
+                    v if controls::valid(v) => {
+                        return controls::inspect(
+                            verb,
+                            p,
+                            id,
+                            &manager,
+                            scope,
+                            &mut self.placement,
+                        )
+                        .await;
+                    }
+                    "pin30" | "pin60" | "pin240" => {
+                        ensure!(
+                            list["data"]["desktop_revision"].as_u64().unwrap_or(0) >= 4,
+                            "Update this manager to use timed pins."
+                        );
+                        call_at(&manager, &["--timed-pin", id, &verb[3..]]).await?;
+                    }
+                    "pin" | "unpin" => {
+                        call_at(&manager, &[&format!("--{verb}"), target_id(p, root)?]).await?;
+                    }
+                    "review" | "repair" => {
+                        call_at(&manager, &[&format!("--{verb}"), root]).await?;
+                    }
+                    v if v.starts_with("check") => {
+                        let index = v[5..].parse::<usize>()?;
+                        let check = p["checks"][index]
+                            .as_str()
+                            .context("Refresh available checks.")?;
+                        call_at(&manager, &["--check", root, check]).await?;
+                        note = "Check started. It keeps this checkout awake until completion.";
+                    }
+                    "end" => {
+                        call_at(&manager, &["--end-review", target_id(p, root)?]).await?;
+                        note = "Review ended. Active leases still protect this environment.";
+                    }
+                    _ => anyhow::bail!("Unknown project action"),
+                }
+                if matches!(verb, "open" | "copyurl") {
+                    return Ok(json!({"kind":"project-note","note":note}));
+                }
+            }
+        }
+        let local = bridge()?;
+        let (projects, codex, claude, trust, linked) = tokio::join!(
+            dashboard(&local),
+            registered("codex"),
+            registered("claude"),
+            call(&["--https-status"]),
+            worktrees::list(true)
+        );
+        let trust = trust?;
+        let discovery_error = linked.is_err();
+        let (primary, labs) = linked.unwrap_or_default();
+        let mut reply = json!({
+            "kind":"projects","development":worktrees::development(),"primary":primary,
+            "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
+            "engine_active":trust["engine_active"],"codex":codex,"claude":claude,"note":note,
+            "app":{"version":update::VERSION,"installed":update::app().is_some(),
+                "updates":update::enabled(),"available":update::available().map(|r|r.version)}
+        });
+        for (key, value) in projects {
+            reply[key] = value;
+        }
+        worktrees::repositories(&mut reply).await;
+        Ok(reply)
+    }
+}
+
+async fn uninstall() -> Result<Value> {
+    let app = update::app().context("Remove a development build with its checkout.")?;
+    let message = "Uninstall Cradle? This disconnects Codex and Claude, removes unchanged skills and local HTTPS trust, then moves the app to the Trash. Your Git files stay as they are.\n\nDelete Data also permanently deletes every database and volume in Cradle’s private engine.";
+    let output = Command::new("/usr/bin/osascript")
+        .args(["-e", "on run argv", "-e", r#"display dialog (item 1 of argv) with title "Uninstall Cradle" buttons {"Cancel", "Delete Data", "Keep Data"} default button "Cancel" cancel button "Cancel" with icon caution"#, "-e", "end run", "--", message])
+        .output()
+        .await?;
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let data = match answer.trim() {
+        "button returned:Keep Data" => "keep",
+        "button returned:Delete Data" => "delete",
+        _ => return Ok(json!({"kind":"project-note","note":"Cradle was not uninstalled."})),
+    };
+    call(&["--uninstall", data, "--confirmed-in-desktop"]).await?;
+    ensure!(
+        Command::new("/usr/bin/trash")
+            .arg(&app)
+            .status()
+            .await?
+            .success(),
+        "Cradle’s settings are removed. Quit Cradle and move the app to the Trash."
+    );
+    Ok(json!({"kind":"exit"}))
+}
+
+fn limit_values(text: &str) -> Result<[&str; 3]> {
+    let mut parts = text.split('-');
+    let values = std::array::from_fn(|_| parts.next().unwrap_or_default());
+    ensure!(
+        parts.next().is_none() && values.iter().all(|s| s.parse::<u64>().is_ok()),
+        "Enter whole numbers for active environments, the workload budget and engine memory."
+    );
+    Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_limits_keep_workload_and_engine_in_order() {
+        assert_eq!(limit_values("3-6144-8192").unwrap(), ["3", "6144", "8192"]);
+        for invalid in ["3-6144", "3--6144-8192", "3-6144-8.5", "4-500-8192-extra"] {
+            assert!(limit_values(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn stale_actions_cannot_retarget_a_replaced_checkout() {
+        let id = "env_0123456789abcdef";
+        let list = json!({"projects":[
+            {"id":id,"missing":true,"root":"/sample","can_retire":true},
+            {"id":"env_123456789abcdef0","missing":false,"root":"/sample"}
+        ]});
+        for verb in [
+            "start",
+            "check0",
+            "repair",
+            "link",
+            "open",
+            "copyurl",
+            "review",
+            "pin",
+            "enablesettings",
+        ] {
+            assert!(checkout(&list, id, verb).is_err());
+        }
+        for verb in ["sleep", "end", "unpin", "retire"] {
+            let p = checkout(&list, id, verb).unwrap();
+            assert_eq!(target_id(p, "/sample").unwrap(), id);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_or_malformed_scope_never_falls_back_to_the_primary() {
+        let id = "env_0123456789abcdef";
+        let cancel = format!("canceljob_{}", "a".repeat(40));
+        for cmd in [
+            "open", "copyurl", "check0", "pin", "review", "sleep", "retire", &cancel,
+        ] {
+            let action = format!("scope-a-b:{cmd}-{id}");
+            let (scope, verb) = split_scope(&action).unwrap();
+            assert_eq!(scope, Some("a-b"));
+            assert_eq!(verb, format!("{cmd}-{id}"));
+            assert!(target(scope).await.is_err());
+        }
+        for cmd in [
+            "approve",
+            "codex",
+            "trust",
+            "agents-on",
+            "agents-off",
+            "disconnect-codex",
+            "lab-stop-a-b",
+            "limits-3-1024",
+            "limits-3-6144-8192",
+            "link-env_0123456789abcdef~pdf~../other~web",
+            "start-/tmp/path",
+            "unknown-env_0123456789abcdef",
+            "canceljob_stale-env_0123456789abcdef",
+        ] {
+            assert!(split_scope(&format!("scope-a-b:{cmd}")).is_err());
+        }
+        let mut projects = Projects {
+            candidate: Some(Candidate {
+                scope: Some("a-b".into()),
+                manager: "stale".into(),
+                path: "never".into(),
+                link: vec![],
+                project: json!({"approval":"token"}),
+            }),
+            ..Default::default()
+        };
+        assert!(projects.handle("approve").await.is_err());
+        assert!(projects.candidate.is_none());
+    }
+
+    #[tokio::test]
+    async fn protected_previews_are_rejected_before_invoking_the_bridge() {
+        for reason in [
+            json!({"held":true}),
+            json!({"job":"check"}),
+            json!({"pinned":true}),
+            json!({"leases":1}),
+            json!({"requests":1}),
+            json!({"review_until":"later"}),
+        ] {
+            let mut p = json!({"root":"/sample","state":"ready","held":false});
+            p.as_object_mut()
+                .unwrap()
+                .extend(reason.as_object().unwrap().clone());
+            let err = preview_action(Path::new("/unavailable"), "sleep", &p)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("in use"));
+        }
+    }
+}

@@ -1,0 +1,122 @@
+{
+  "backend": "Lighter containers",
+  "port": 55467,
+  "elapsed_ms": 3892,
+  "shared": 3605776614,
+  "private": 3347828872,
+  "launches": 13,
+  "stopped": 13,
+  "wss": false,
+  "steps": [
+    {
+      "name": "Ledger main",
+      "count": 6,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164
+      }
+    },
+    {
+      "name": "Letters joins",
+      "count": 7,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "Private PDF",
+      "count": 10,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/invoices/api": 4169535791,
+        "tree/ledger/invoices/pdf": 3347828872,
+        "tree/ledger/invoices/web": 464086350,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "Invoices sleeps",
+      "count": 7,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "Two requests, one wake",
+      "count": 10,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/invoices/api": 1166102265,
+        "tree/ledger/invoices/pdf": 2439647652,
+        "tree/ledger/invoices/web": 6885846,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "Private services stop",
+      "count": 7,
+      "footprint": null,
+      "instances": {
+        "project/ledger/assets": 3259516057,
+        "provider/cache": 2563596459,
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/ledger/main/api": 2763166833,
+        "tree/ledger/main/web": 3005659164,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "Letters only",
+      "count": 3,
+      "footprint": null,
+      "instances": {
+        "provider/documents": 1078151417,
+        "provider/pdf-v8": 3605776614,
+        "tree/letters/main/web": 2175972561
+      }
+    },
+    {
+      "name": "All asleep",
+      "count": 0,
+      "footprint": null,
+      "instances": {}
+    }
+  ],
+  "origins": [
+    "https://web-ledger-main.localhost:55467",
+    "https://web-letters-main.localhost:55467",
+    "https://web-ledger-invoices.localhost:55467"
+  ]
+}

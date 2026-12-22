@@ -1,0 +1,167 @@
+[
+  {
+    "call": {
+      "name": "stack_inspect",
+      "arguments": {
+        "worktree": "/work/ledger/invoices"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "UNREGISTERED",
+          "message": "Cradle doesn't have this checkout.",
+          "retryable": false,
+          "next_action": "For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"UNREGISTERED\",\"message\":\"Cradle doesn't have this checkout.\",\"retryable\":false,\"next_action\":\"For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns.\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_start",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "plan_id": "p_old",
+        "request_id": "r_again"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "STALE_PLAN",
+          "message": "The dependency graph changed.",
+          "retryable": false,
+          "next_action": "Create a new plan and compare placements."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"STALE_PLAN\",\"message\":\"The dependency graph changed.\",\"retryable\":false,\"next_action\":\"Create a new plan and compare placements.\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_logs",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "service": "ledger.mongo"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "ACCESS_DENIED",
+          "message": "Shared provider logs are restricted.",
+          "retryable": false,
+          "next_action": "Inspect your private api logs."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"ACCESS_DENIED\",\"message\":\"Shared provider logs are restricted.\",\"retryable\":false,\"next_action\":\"Inspect your private api logs.\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_start",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "plan_id": "p_large",
+        "request_id": "r_big"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "CAPACITY",
+          "message": "The additional 896 MiB exceeds the remaining 512 MiB.",
+          "retryable": true,
+          "next_action": "Wait for capacity, then plan again."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"CAPACITY\",\"message\":\"The additional 896 MiB exceeds the remaining 512 MiB.\",\"retryable\":true,\"next_action\":\"Wait for capacity, then plan again.\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_start",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "plan_id": "p_trust",
+        "request_id": "r_trust"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "HTTPS_TRUST_REQUIRED",
+          "message": "Local HTTPS trust has not been approved.",
+          "retryable": false,
+          "next_action": "Complete the HTTPS setup in Cradle Desktop."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"HTTPS_TRUST_REQUIRED\",\"message\":\"Local HTTPS trust has not been approved.\",\"retryable\":false,\"next_action\":\"Complete the HTTPS setup in Cradle Desktop.\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_handoff",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "lease_id": "l_agent7",
+        "request_id": "r_https"
+      }
+    },
+    "result": {
+      "isError": true,
+      "structuredContent": {
+        "ok": false,
+        "error": {
+          "code": "HTTPS_UNAVAILABLE",
+          "message": "The verified HTTPS app URL is unavailable.",
+          "retryable": false,
+          "next_action": "Use Repair HTTPS in Cradle Desktop, then recheck readiness."
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":false,\"error\":{\"code\":\"HTTPS_UNAVAILABLE\",\"message\":\"The verified HTTPS app URL is unavailable.\",\"retryable\":false,\"next_action\":\"Use Repair HTTPS in Cradle Desktop, then recheck readiness.\"}}"
+        }
+      ]
+    }
+  }
+]

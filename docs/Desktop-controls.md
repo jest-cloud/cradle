@@ -1,0 +1,96 @@
+# Desktop setup and environment controls
+
+<a id="desktop-setup-and-preview-controls"></a>
+
+An environment runs an app and its services for a Git checkout. Find it under **Projects → Environments**. Choose **Start environment** to launch it, **Open site** to visit its app URL, or **Sleep** to stop idle services. **Wake environment** brings it back at the same URL.
+
+## Choose a runtime
+
+On a Mac with Apple silicon, open **Show Cradle → Projects → Settings**. New managers open Settings when the runtime is missing.
+
+1. Choose **Set up Lighter** for the free download or **Use local archive** for an existing copy of [Lighter 0.13.11 for Apple silicon](https://github.com/fieldwork-ai/lighter/releases/tag/v0.13.11). Review the download sources. **Cancel** leaves the cache unchanged.
+2. Confirm installation. If needed, Cradle downloads the [Docker command line client](https://download.docker.com/mac/static/stable/aarch64/) and mkcert 1.4.4 into this manager’s private cache. It verifies pinned checksums and Lighter’s Apple signatures, starts an empty test VM, reads the Docker server version and shuts down that VM. **Check readiness** repeats the test from the cache.
+3. Check the private socket address and the Docker version from the last successful test. **Other local contexts** lists detected local Docker sockets for reference. Cradle requires an isolated Lighter VM and keeps existing Docker contexts and services untouched.
+4. On the host, approve **Set up HTTPS** separately if needed. Each linked Cradle build has its own runtime cache. The primary installation controls HTTPS trust and client connections.
+
+For offline use, run each environment once while connected so that images and dependencies are cached. A new image, changed dependency or network-dependent application can still require connectivity.
+
+## Resource limits
+
+Open **Projects → Settings → Resource limits** in the Cradle build that owns the environments. Each manager saves its own settings. If an environment is short on memory, **Review limits** opens this panel. Expand the environment’s activity details to see which services need memory and whether the plan includes temporary build space.
+
+| Setting | Default | Allowed values |
+|---|---:|---|
+| Engine memory | 7,168 MiB | 4,096–16,384 MiB |
+| Workload budget | 5,120 MiB | 256 MiB up to engine memory minus 2,048 MiB |
+| Active environments | 4 | 1–16 |
+
+Changes to the budget and environment count affect new starts. Existing environments keep running. To resize the engine, let active work finish, sleep all environments and wait for the engine to stop. A retained shared provider can keep it running for five minutes. Refresh Settings, choose the new ceiling and review the budget before selecting **Save limits**. The next start uses the new size with the existing disk.
+
+If the budget was at its maximum, it follows the new ceiling. For example, an 8,192 MiB engine permits 6,144 MiB of workloads. A custom budget stays as entered. Reduce it if it exceeds the new maximum. Cradle still blocks new work under critical macOS memory pressure.
+
+## Cancel a startup
+
+In **Projects**, choose **Cancel start…** on an environment you started from the desktop. Confirm the manager and checkout. **Keep starting** dismisses the dialog. Cancellation is available during provisioning for a sole desktop start, before Cradle records its live binding. Agent and browser starts, joined jobs and active holds stay protected.
+
+Cradle finishes the current engine operation, checks the recorded container and network identities, and removes only the pending startup’s resources. Other environments, persistent data and the checkout approval stay in place. A stale confirmation cannot cancel a later start. Closing a client or releasing a lease does not cancel a job.
+
+If ownership is uncertain, Cradle pins the checkout and pauses new starts on that manager. It preserves the VM and provisioning record for verification on restart. The [disposable cancellation test](../tools/test-start-recovery.py) covers both outcomes with `--cancellation`.
+
+## Find a failure
+
+Choose **Diagnose** on the checkout. The report lists services in dependency order, their callers’ dependencies and the first observed failure. A running process can still fail readiness. Choose **Retry … readiness** to repeat the approved health command for one private Compose service while the checkout is idle. This leaves its peers running.
+
+Private log entries show only fixed categories such as a timeout or permission failure. The report omits shared logs and raw application text. If startup already rolled back its containers, the manager preserves the failed service and event summary. **Retry this checkout** starts that environment again from its approved configuration. Review recovery warnings before retrying an uncertain stop.
+
+## Change service sharing
+
+Under **Change service sharing**, select a shared service. Review the dependent callers, extra memory and the private services that will restart. A running checkout must be free of pins, reviews, active leases, jobs and requests. **Apply and restart environment** affects the selected checkout. Other environments keep their provider. On an inactive checkout, **Save placement** applies at the next start.
+
+The manager checks the approval, source snapshot and current service identities again. A stale review requires a new plan. If capacity drops after the environment sleeps, it stays asleep until its placement fits.
+
+## Pin or quit
+
+**Pin for…** protects an environment for 30 minutes, one hour or four hours. **Pin** protects it until **Unpin**. The environment shows the deadline and other holds separately. Expiry never removes another hold.
+
+The Cradle menu offers two ways to quit. Review the active environments and any temporary sandbox before confirming. **Keep Cradle open** cancels without issuing a stop. **Quit Cradle and Keep Environments Running** closes the dashboard and menu. To use **Quit Cradle and Stop Primary Manager**, put its active environments to sleep first. Other Cradle builds remain available.
+
+## Isolated verification
+
+After building, run the following commands with a preloaded copy of the pinned Lighter release. The last three tests need existing local HTTPS trust and the Python dependencies for the [contract checks](../tools/test.py).
+
+```sh
+python3 tools/test-runtime-setup.py dist/state/cache/lighter.tgz
+python3 tools/test-desktop-controls.py dist/state/cache/lighter.tgz
+python3 tools/test-offline-start.py dist/state/cache/lighter.tgz
+python3 tools/test-engine-memory.py
+```
+
+The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
+
+The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose and Next.js checkouts. It compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
+
+### Local evidence on 18 December 2026
+
+- **Build reservations.** A [simulated full stack](../apps/devstack-mcp/src/admission/cache_test.rs) had 2,162 MiB available. With both dependency images verified it needed 1,704 MiB, leaving 458 MiB. Removing one image restored the 512 MiB build allowance and the 54 MiB shortfall. Two live disposable Next.js environments both started with 1,858 MiB remaining before the second start. The first needed 1,912 MiB and the cached second needed 1,400 MiB.
+- **Engine memory.** The running engine rejected a live resize. After shutdown, the same disposable Compose environment answered at its original HTTPS URL on the same disk. Lighter reported a ceiling of 6,144 MiB before and 8,192 MiB after the resize.
+
+- **Setup.** The installer rejected a missing approval, loaded the local archive into temporary manager state and repeated the check from cache. Both disposable VMs reported Docker 28.3.3 and shut down. The setup test used existing system command line tools. A clean Mac still needs testing.
+- **Diagnosis.** Two healthy Compose environments initially returned the same renderer identity. A third environment failed its web health check and rolled back. Diagnosis identified `web` and the rollback. The healthy checkout’s private readiness command passed when retried. The manager refused the same action on a shared renderer. A test log containing a secret marker returned only a redacted category.
+- **Placement and quit.** A 30-minute pin blocked both a placement change and manager shutdown. After unpinning, a stale review still failed. The approved change restarted only the selected environment at the same URL with a new private renderer. The peer kept its original renderer and response. The native WebKit self-test separately exercised the quit dialog and confirmed that cancelling sent no stop command.
+- **Offline startup.** A test Compose environment used a digest-pinned image and an existing trusted HTTPS authority. After preloading and shutting down the manager and VM, a new manager started under a child-only macOS sandbox. An outbound probe to a documentation address returned `EPERM` while loopback remained available. Both starts served HTTP 200 on the same URL. The fixture’s default Docker context file remained byte-for-byte identical and its independent engine socket received zero connections.
+
+### Review a stale app plan
+
+If a Compose, Next.js or TanStack Start launch is refused after a plan, refresh **Environments** before asking the client to plan again. The checkout can show up to eight added, changed or removed source paths relative to the latest plan. Review any extra changes in Git. Reapprove changed dependencies and tracked Compose build inputs before starting. A new file under a private placement rule must be reviewed and tracked in Git first. File contents and change hints stay out of client logs. The hint can be unavailable after a restart, for a missing manifest or when Cradle cannot safely read the directory.
+
+For [agent registration](../contract/MCP.md#adding-a-checkout), choose the real local checkout and app directories. A symlink to another checkout cannot stand in for the selected directory. An agent can target multiple approved checkouts under the same paired grant. Service names must match the selected checkout. A grant never authorizes desktop-only operations.
+
+Run the following checks with the Python dependencies for the contract tests. They use disposable Git checkouts, managers and synthetic client grants.
+
+```sh
+python3 tools/test-detached-inputs.py
+python3 tools/test-client-scope.py
+```
+
+The [client scope test](../tools/test-client-scope.py) refused root aliases, symlinked app and parent directories, unapproved targets, shared-service logs, mismatched service names, a raw command field, another grant’s plan and a plan for another checkout. Neither client grant could use desktop-only manager methods. Rotating one grant blocked that client and left its peer working. A symlink in place of a grant file was refused.

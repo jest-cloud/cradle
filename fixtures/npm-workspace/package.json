@@ -1,0 +1,8 @@
+{
+  "name": "cradle-npm-workspace",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

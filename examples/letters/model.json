@@ -1,0 +1,55 @@
+{
+  "name": "cradle-letters",
+  "networks": {
+    "default": {
+      "name": "cradle-letters_default"
+    }
+  },
+  "services": {
+    "mongo": {
+      "image": "mongo:8",
+      "networks": {
+        "default": null
+      }
+    },
+    "pdf": {
+      "image": "gotenberg/gotenberg:8",
+      "networks": {
+        "default": null
+      }
+    },
+    "web": {
+      "build": {
+        "context": "./web",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "mongo": {
+          "condition": "service_started",
+          "required": true
+        },
+        "pdf": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "./bin/ready"
+        ]
+      },
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "3000",
+          "target": 3000
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Set up a development stack"
+  short_description: "Map Compose services and propose a sharing policy"
+  default_prompt: "Use $devstack-onboard to propose a safe, efficient development environment for this project."

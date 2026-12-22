@@ -1,0 +1,502 @@
+[
+  {
+    "call": {
+      "name": "stack_add",
+      "arguments": {
+        "worktree": "/work/ledger/invoices"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "worktree": "/work/ledger/invoices",
+          "app": ".",
+          "checks": [
+            "ledger.smoke"
+          ],
+          "added": true
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"worktree\":\"/work/ledger/invoices\",\"app\":\".\",\"checks\":[\"ledger.smoke\"],\"added\":true}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_inspect",
+      "arguments": {
+        "worktree": "/work/ledger/invoices"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "members": [
+            "/work/ledger/invoices"
+          ],
+          "policy": "approved",
+          "services": [
+            {
+              "service": "ledger.web",
+              "scope": "worktree",
+              "depends_on": [
+                "ledger.api",
+                "ledger.assets"
+              ],
+              "private_available": true,
+              "source_paths": [
+                "web/"
+              ]
+            },
+            {
+              "service": "ledger.api",
+              "scope": "worktree",
+              "depends_on": [
+                "ledger.mongo",
+                "ledger.cache",
+                "ledger.pdf"
+              ],
+              "private_available": true,
+              "source_paths": [
+                "api/"
+              ]
+            },
+            {
+              "service": "ledger.assets",
+              "scope": "project",
+              "depends_on": [],
+              "private_available": true,
+              "source_paths": []
+            },
+            {
+              "service": "ledger.pdf",
+              "scope": "machine",
+              "depends_on": [],
+              "private_available": true,
+              "source_paths": [
+                "pdf/"
+              ]
+            },
+            {
+              "service": "ledger.mongo",
+              "scope": "machine",
+              "depends_on": [],
+              "private_available": false,
+              "source_paths": []
+            },
+            {
+              "service": "ledger.cache",
+              "scope": "machine",
+              "depends_on": [],
+              "private_available": false,
+              "source_paths": []
+            }
+          ],
+          "checks": [
+            "ledger.smoke"
+          ],
+          "warnings": []
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"members\":[\"/work/ledger/invoices\"],\"policy\":\"approved\",\"services\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.api\",\"ledger.assets\"],\"private_available\":true,\"source_paths\":[\"web/\"]},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.mongo\",\"ledger.cache\",\"ledger.pdf\"],\"private_available\":true,\"source_paths\":[\"api/\"]},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.pdf\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[\"pdf/\"]},{\"service\":\"ledger.mongo\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":false,\"source_paths\":[]},{\"service\":\"ledger.cache\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":false,\"source_paths\":[]}],\"checks\":[\"ledger.smoke\"],\"warnings\":[]}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_plan",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "private_services": [
+          "ledger.pdf"
+        ]
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "plan_id": "p_private",
+          "expires_at": "2026-12-18T10:05:00Z",
+          "placements": [
+            {
+              "service": "ledger.web",
+              "scope": "worktree",
+              "action": "start",
+              "reason": "Worktree scope",
+              "additional_mib": 512
+            },
+            {
+              "service": "ledger.api",
+              "scope": "worktree",
+              "action": "start",
+              "reason": "Worktree scope",
+              "additional_mib": 256
+            },
+            {
+              "service": "ledger.assets",
+              "scope": "project",
+              "action": "reuse",
+              "reason": "Approved compatible provider is running",
+              "additional_mib": 0
+            },
+            {
+              "service": "ledger.pdf",
+              "scope": "worktree",
+              "action": "start",
+              "reason": "Private build requested",
+              "additional_mib": 128
+            },
+            {
+              "service": "ledger.mongo",
+              "scope": "machine",
+              "action": "reuse",
+              "reason": "Approved compatible provider is running",
+              "additional_mib": 0
+            },
+            {
+              "service": "ledger.cache",
+              "scope": "machine",
+              "action": "reuse",
+              "reason": "Approved compatible provider is running",
+              "additional_mib": 0
+            }
+          ],
+          "additional_mib": 896,
+          "blockers": [],
+          "warnings": []
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"plan_id\":\"p_private\",\"expires_at\":\"2026-12-18T10:05:00Z\",\"placements\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":512},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Worktree scope\",\"additional_mib\":256},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.pdf\",\"scope\":\"worktree\",\"action\":\"start\",\"reason\":\"Private build requested\",\"additional_mib\":128},{\"service\":\"ledger.mongo\",\"scope\":\"machine\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0},{\"service\":\"ledger.cache\",\"scope\":\"machine\",\"action\":\"reuse\",\"reason\":\"Approved compatible provider is running\",\"additional_mib\":0}],\"additional_mib\":896,\"blockers\":[],\"warnings\":[]}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_start",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "plan_id": "p_private",
+        "request_id": "r_start"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "job_id": "j_start",
+          "lease_id": "l_agent7",
+          "expires_at": "2026-12-18T10:10:10Z"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"job_id\":\"j_start\",\"lease_id\":\"l_agent7\",\"expires_at\":\"2026-12-18T10:10:10Z\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_status",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "job_id": "j_start"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "state": "starting",
+          "urls": [],
+          "unhealthy": [],
+          "job": {
+            "job_id": "j_start",
+            "kind": "start",
+            "state": "running",
+            "summary": "Waiting for ledger.pdf readiness"
+          },
+          "poll_after_ms": 1000,
+          "warnings": []
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"state\":\"starting\",\"urls\":[],\"unhealthy\":[],\"job\":{\"job_id\":\"j_start\",\"kind\":\"start\",\"state\":\"running\",\"summary\":\"Waiting for ledger.pdf readiness\"},\"poll_after_ms\":1000,\"warnings\":[]}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_status",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "job_id": "j_start"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "state": "ready",
+          "urls": [
+            "https://web-ledger-7h2x.localhost:18443"
+          ],
+          "unhealthy": [],
+          "job": {
+            "job_id": "j_start",
+            "kind": "start",
+            "state": "passed",
+            "summary": "All providers ready and app URL verified over HTTPS"
+          },
+          "poll_after_ms": 0,
+          "warnings": []
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"state\":\"ready\",\"urls\":[\"https://web-ledger-7h2x.localhost:18443\"],\"unhealthy\":[],\"job\":{\"job_id\":\"j_start\",\"kind\":\"start\",\"state\":\"passed\",\"summary\":\"All providers ready and app URL verified over HTTPS\"},\"poll_after_ms\":0,\"warnings\":[]}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_check",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "lease_id": "l_agent7",
+        "check": "ledger.smoke",
+        "request_id": "r_test"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "job_id": "j_test",
+          "deadline": "2026-12-18T10:03:00Z"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"job_id\":\"j_test\",\"deadline\":\"2026-12-18T10:03:00Z\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_status",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "job_id": "j_test"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "state": "ready",
+          "urls": [
+            "https://web-ledger-7h2x.localhost:18443"
+          ],
+          "unhealthy": [],
+          "job": {
+            "job_id": "j_test",
+            "kind": "check",
+            "state": "passed",
+            "summary": "PDF smoke check passed"
+          },
+          "poll_after_ms": 0,
+          "warnings": []
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"state\":\"ready\",\"urls\":[\"https://web-ledger-7h2x.localhost:18443\"],\"unhealthy\":[],\"job\":{\"job_id\":\"j_test\",\"kind\":\"check\",\"state\":\"passed\",\"summary\":\"PDF smoke check passed\"},\"poll_after_ms\":0,\"warnings\":[]}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_logs",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "service": "ledger.api",
+        "lines": 10
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "service": "ledger.api",
+          "lines": [
+            "PDF request completed"
+          ],
+          "truncated": false
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"service\":\"ledger.api\",\"lines\":[\"PDF request completed\"],\"truncated\":false}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_renew",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "lease_id": "l_agent7",
+        "request_id": "r_extend"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "lease_id": "l_agent7",
+          "expires_at": "2026-12-18T10:12:00Z"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"lease_id\":\"l_agent7\",\"expires_at\":\"2026-12-18T10:12:00Z\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_handoff",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "lease_id": "l_agent7",
+        "request_id": "r_review"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "urls": [
+            "https://web-ledger-7h2x.localhost:18443"
+          ],
+          "review_until": "2026-12-18T10:32:10Z"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"urls\":[\"https://web-ledger-7h2x.localhost:18443\"],\"review_until\":\"2026-12-18T10:32:10Z\"}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_release",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "lease_id": "l_agent7",
+        "request_id": "r_release"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "released": true,
+          "state": "ready",
+          "protected": true
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"released\":true,\"state\":\"ready\",\"protected\":true}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
+      "name": "stack_retire",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "request_id": "r_retire",
+        "into": "main"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "environment_id": "env_ledger_7h2x",
+          "job_id": "j_retire",
+          "branch": "invoices",
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "into": "main",
+          "into_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "merged": "ancestor",
+          "data": {
+            "state": "none"
+          }
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"job_id\":\"j_retire\",\"branch\":\"invoices\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"into\":\"main\",\"into_commit\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"merged\":\"ancestor\",\"data\":{\"state\":\"none\"}}}"
+        }
+      ]
+    }
+  }
+]

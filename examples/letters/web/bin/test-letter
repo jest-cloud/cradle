@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+fetch("http://127.0.0.1:3000/").then(async res => {
+  if (!res.ok || !(await res.text()).includes('Shared PDF renderer is ready')) process.exit(1);
+}).catch(() => process.exit(1));

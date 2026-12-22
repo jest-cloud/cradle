@@ -1,0 +1,514 @@
+{"seconds": 0.06, "macos": "27.2.1", "architecture": "arm64", "bridge_sha256": "57ba9a0a76ba81fec2efb61a5cdbf15d1d22d25e854cebb53c296a924c10102e", "revision": "a0026ed4d23a45debb6d383a7da995349f2b161a"}
+{"seconds": 0.063, "begin": "shared", "smoke": false, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.44700241088867}
+{"seconds": 6.293, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.31368637084961}
+{"seconds": 7.298, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.31368637084961}
+{"seconds": 8.302, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.15026092529297}
+{"seconds": 9.306, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.10955047607422}
+{"seconds": 10.309, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 97.07814025878906}
+{"seconds": 11.314, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.69676971435547}
+{"seconds": 12.318, "layout": "shared", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.576416015625}
+{"seconds": 13.362, "layout": "shared", "phase": "cold", "host_bytes": 403114096, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.57382202148438}
+{"seconds": 14.371, "layout": "shared", "phase": "cold", "host_bytes": 407193712, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.57296371459961}
+{"seconds": 15.356, "layout": "shared", "phase": "cold", "host_bytes": 427968720, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.56109237670898}
+{"seconds": 16.36, "layout": "shared", "phase": "cold", "host_bytes": 507431264, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.52427291870117}
+{"seconds": 17.389, "layout": "shared", "phase": "cold", "host_bytes": 521046368, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.5221176147461}
+{"seconds": 18.369, "layout": "shared", "phase": "cold", "host_bytes": 601672176, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.5220947265625}
+{"seconds": 19.375, "layout": "shared", "phase": "cold", "host_bytes": 685935280, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.39056015014648}
+{"seconds": 20.376, "layout": "shared", "phase": "cold", "host_bytes": 772541224, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.39047622680664}
+{"seconds": 21.376, "layout": "shared", "phase": "cold", "host_bytes": 840551352, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.3903923034668}
+{"seconds": 22.382, "layout": "shared", "phase": "cold", "host_bytes": 956959912, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.25849914550781}
+{"seconds": 23.384, "layout": "shared", "phase": "cold", "host_bytes": 1101237632, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 96.13077545166016}
+{"seconds": 24.39, "layout": "shared", "phase": "cold", "host_bytes": 1248005648, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.96894073486328}
+{"seconds": 25.4, "layout": "shared", "phase": "cold", "host_bytes": 1388334800, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.8409652709961}
+{"seconds": 26.393, "layout": "shared", "phase": "cold", "host_bytes": 1537576872, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.71704483032227}
+{"seconds": 27.401, "layout": "shared", "phase": "cold", "host_bytes": 1406914592, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49329376220703}
+{"seconds": 28.395, "layout": "shared", "phase": "cold", "host_bytes": 1432588344, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49309921264648}
+{"seconds": 29.401, "layout": "shared", "phase": "cold", "host_bytes": 1594036400, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49286651611328}
+{"seconds": 30.405, "layout": "shared", "phase": "cold", "host_bytes": 1508462768, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49285507202148}
+{"seconds": 31.406, "layout": "shared", "phase": "cold", "host_bytes": 1813041424, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49290466308594}
+{"seconds": 32.418, "layout": "shared", "phase": "cold", "host_bytes": 1779650856, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.4928092956543}
+{"seconds": 33.421, "layout": "shared", "phase": "cold", "host_bytes": 1707757864, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.49221420288086}
+{"seconds": 34.418, "layout": "shared", "phase": "cold", "host_bytes": 1787973976, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.4796257019043}
+{"seconds": 35.429, "layout": "shared", "phase": "cold", "host_bytes": 1874580016, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.44085311889648}
+{"seconds": 36.432, "layout": "shared", "phase": "cold", "host_bytes": 1874973256, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.44026947021484}
+{"seconds": 37.434, "layout": "shared", "phase": "cold", "host_bytes": 1975161488, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.4401741027832}
+{"seconds": 38.442, "layout": "shared", "phase": "cold", "host_bytes": 2165609488, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.25183486938477}
+{"seconds": 39.438, "layout": "shared", "phase": "cold", "host_bytes": 2294158472, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.13483810424805}
+{"seconds": 40.438, "layout": "shared", "phase": "cold", "host_bytes": 2470368488, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 95.13413619995117}
+{"seconds": 41.446, "layout": "shared", "phase": "cold", "host_bytes": 2617546224, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.95513534545898}
+{"seconds": 42.441, "layout": "shared", "phase": "cold", "host_bytes": 2752304912, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.71001815795898}
+{"seconds": 43.456, "layout": "shared", "phase": "cold", "host_bytes": 2728580880, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.68487930297852}
+{"seconds": 44.451, "layout": "shared", "phase": "cold", "host_bytes": 2788923200, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.68484497070312}
+{"seconds": 45.459, "layout": "shared", "phase": "cold", "host_bytes": 2798098288, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.60197448730469}
+{"seconds": 46.459, "layout": "shared", "phase": "cold", "host_bytes": 2783238024, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.47516632080078}
+{"seconds": 47.455, "layout": "shared", "phase": "cold", "host_bytes": 2783483784, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.32145309448242}
+{"seconds": 48.459, "layout": "shared", "phase": "cold", "host_bytes": 2783729544, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.32160568237305}
+{"seconds": 49.469, "layout": "shared", "phase": "cold", "host_bytes": 2779125640, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.29007339477539}
+{"seconds": 50.463, "layout": "shared", "phase": "cold", "host_bytes": 2783008648, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 94.14664077758789}
+{"seconds": 51.472, "layout": "shared", "phase": "cold", "host_bytes": 2707691400, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.95877456665039}
+{"seconds": 52.471, "layout": "shared", "phase": "cold", "host_bytes": 2716981128, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.95751571655273}
+{"seconds": 53.47, "layout": "shared", "phase": "cold", "host_bytes": 2760300424, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.83284378051758}
+{"seconds": 54.475, "layout": "shared", "phase": "cold", "host_bytes": 2792167304, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.83281707763672}
+{"seconds": 55.477, "layout": "shared", "phase": "cold", "host_bytes": 2761774984, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.69032669067383}
+{"seconds": 56.484, "layout": "shared", "phase": "cold", "host_bytes": 2811091040, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.59235000610352}
+{"seconds": 57.496, "layout": "shared", "phase": "cold", "host_bytes": 2748110944, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.59091567993164}
+{"seconds": 58.489, "layout": "shared", "phase": "cold", "host_bytes": 2751273104, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.58862686157227}
+{"seconds": 59.494, "layout": "shared", "phase": "cold", "host_bytes": 2735085736, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.58646774291992}
+{"seconds": 60.498, "layout": "shared", "phase": "cold", "host_bytes": 2753353920, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.58317947387695}
+{"seconds": 61.506, "layout": "shared", "phase": "cold", "host_bytes": 2739263680, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.58089065551758}
+{"seconds": 62.52, "layout": "shared", "phase": "cold", "host_bytes": 2741655744, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.5783805847168}
+{"seconds": 63.519, "layout": "shared", "phase": "cold", "host_bytes": 2789284200, "probes": 0, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.57359313964844}
+{"seconds": 64.539, "layout": "shared", "phase": "cold", "host_bytes": 2815285632, "probes": 1, "pressure": 1, "swap_mib": 4492.69, "disk_gib": 93.57352828979492}
+{"seconds": 65.551, "layout": "shared", "phase": "cold", "host_bytes": 2818824576, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57342910766602}
+{"seconds": 66.543, "layout": "shared", "phase": "cold", "host_bytes": 2818824576, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57351684570312}
+{"seconds": 67.553, "layout": "shared", "phase": "cold", "host_bytes": 2819512752, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57345962524414}
+{"seconds": 67.655, "layout": "shared", "phase": "cold", "duration": 61.36494133295491}
+{"seconds": 68.41, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2816694704, "container_bytes": 274280448}
+{"seconds": 68.714, "layout": "shared", "phase": "warm", "host_bytes": 2816711088, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57092666625977}
+{"seconds": 69.629, "layout": "shared", "phase": "warm", "host_bytes": 2816711088, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5709114074707}
+{"seconds": 70.578, "layout": "shared", "phase": "warm", "host_bytes": 2816711088, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57090759277344}
+{"seconds": 71.577, "layout": "shared", "phase": "warm", "host_bytes": 2816940464, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5711441040039}
+{"seconds": 72.589, "layout": "shared", "phase": "warm", "host_bytes": 2774260000, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57106399536133}
+{"seconds": 73.21, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2774358304, "container_bytes": 269545472}
+{"seconds": 73.703, "layout": "shared", "phase": "warm", "host_bytes": 2774391072, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57108688354492}
+{"seconds": 74.625, "layout": "shared", "phase": "warm", "host_bytes": 2759760160, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.57109451293945}
+{"seconds": 75.603, "layout": "shared", "phase": "warm", "host_bytes": 2759809312, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5642318725586}
+{"seconds": 76.584, "layout": "shared", "phase": "warm", "host_bytes": 2757777696, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5642204284668}
+{"seconds": 77.607, "layout": "shared", "phase": "warm", "host_bytes": 2757810464, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56403732299805}
+{"seconds": 78.306, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2755762416, "container_bytes": 267694080}
+{"seconds": 78.761, "layout": "shared", "phase": "warm", "host_bytes": 2755778800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56352996826172}
+{"seconds": 79.636, "layout": "shared", "phase": "warm", "host_bytes": 2755778800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.561279296875}
+{"seconds": 80.612, "layout": "shared", "phase": "warm", "host_bytes": 2755352816, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56105422973633}
+{"seconds": 81.63, "layout": "shared", "phase": "warm", "host_bytes": 2755369200, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5610466003418}
+{"seconds": 82.626, "layout": "shared", "phase": "warm", "host_bytes": 2755369200, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56119155883789}
+{"seconds": 83.247, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2755401968, "container_bytes": 266235904}
+{"seconds": 83.689, "layout": "shared", "phase": "warm", "host_bytes": 2755500272, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56109619140625}
+{"seconds": 84.643, "layout": "shared", "phase": "warm", "host_bytes": 2755516656, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56108856201172}
+{"seconds": 85.638, "layout": "shared", "phase": "warm", "host_bytes": 2755533040, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56108856201172}
+{"seconds": 86.635, "layout": "shared", "phase": "warm", "host_bytes": 2745194736, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56089782714844}
+{"seconds": 87.649, "layout": "shared", "phase": "warm", "host_bytes": 2745211120, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56169509887695}
+{"seconds": 88.203, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2745325808, "container_bytes": 264597504}
+{"seconds": 88.7, "layout": "shared", "phase": "warm", "host_bytes": 2745391344, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56183242797852}
+{"seconds": 89.644, "layout": "shared", "phase": "warm", "host_bytes": 2745391344, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5617904663086}
+{"seconds": 90.661, "layout": "shared", "phase": "warm", "host_bytes": 2745391344, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5616226196289}
+{"seconds": 91.668, "layout": "shared", "phase": "warm", "host_bytes": 2745489648, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56095886230469}
+{"seconds": 92.672, "layout": "shared", "phase": "warm", "host_bytes": 2745489648, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.559814453125}
+{"seconds": 93.476, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2745637104, "container_bytes": 262803456}
+{"seconds": 93.663, "layout": "shared", "phase": "warm", "host_bytes": 2745686256, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55904769897461}
+{"seconds": 94.679, "layout": "shared", "phase": "warm", "host_bytes": 2745686256, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56182861328125}
+{"seconds": 95.68, "layout": "shared", "phase": "warm", "host_bytes": 2742212848, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56394577026367}
+{"seconds": 96.687, "layout": "shared", "phase": "warm", "host_bytes": 2742589680, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5643424987793}
+{"seconds": 97.694, "layout": "shared", "phase": "warm", "host_bytes": 2742589680, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5618896484375}
+{"seconds": 98.334, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2742687984, "container_bytes": 261140480}
+{"seconds": 99.06, "layout": "shared", "phase": "warm", "host_bytes": 2744817904, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56171417236328}
+{"seconds": 99.699, "layout": "shared", "phase": "warm", "host_bytes": 2736724208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56149291992188}
+{"seconds": 100.709, "layout": "shared", "phase": "warm", "host_bytes": 2736724208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5613899230957}
+{"seconds": 101.713, "layout": "shared", "phase": "warm", "host_bytes": 2736724208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5615348815918}
+{"seconds": 102.722, "layout": "shared", "phase": "warm", "host_bytes": 2736724208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56143188476562}
+{"seconds": 103.241, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2736806128, "container_bytes": 260722688}
+{"seconds": 103.711, "layout": "shared", "phase": "warm", "host_bytes": 2736855280, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56146240234375}
+{"seconds": 104.71, "layout": "shared", "phase": "warm", "host_bytes": 2736855280, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.56152725219727}
+{"seconds": 105.736, "layout": "shared", "phase": "warm", "host_bytes": 2725615856, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55641174316406}
+{"seconds": 106.744, "layout": "shared", "phase": "warm", "host_bytes": 2723502296, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55626678466797}
+{"seconds": 107.734, "layout": "shared", "phase": "warm", "host_bytes": 2723502296, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55623245239258}
+{"seconds": 108.213, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2720209112, "container_bytes": 259772416}
+{"seconds": 108.721, "layout": "shared", "phase": "warm", "host_bytes": 2720340184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55620956420898}
+{"seconds": 109.73, "layout": "shared", "phase": "warm", "host_bytes": 2720340184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55620574951172}
+{"seconds": 110.764, "layout": "shared", "phase": "warm", "host_bytes": 2720340184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55860137939453}
+{"seconds": 111.757, "layout": "shared", "phase": "warm", "host_bytes": 2714015912, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55890655517578}
+{"seconds": 112.748, "layout": "shared", "phase": "warm", "host_bytes": 2714048680, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55886459350586}
+{"seconds": 113.222, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2714114216, "container_bytes": 259481600}
+{"seconds": 113.745, "layout": "shared", "phase": "warm", "host_bytes": 2714212520, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55885696411133}
+{"seconds": 114.759, "layout": "shared", "phase": "warm", "host_bytes": 2714212520, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55883026123047}
+{"seconds": 115.76, "layout": "shared", "phase": "warm", "host_bytes": 2709854376, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55883026123047}
+{"seconds": 116.762, "layout": "shared", "phase": "warm", "host_bytes": 2709887144, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5589370727539}
+{"seconds": 117.758, "layout": "shared", "phase": "warm", "host_bytes": 2709887144, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55823516845703}
+{"seconds": 118.238, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2712049832, "container_bytes": 260050944}
+{"seconds": 118.761, "layout": "shared", "phase": "warm", "host_bytes": 2712066216, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55732727050781}
+{"seconds": 119.774, "layout": "shared", "phase": "warm", "host_bytes": 2712066216, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55731201171875}
+{"seconds": 120.793, "layout": "shared", "phase": "warm", "host_bytes": 2712066216, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55732727050781}
+{"seconds": 121.773, "layout": "shared", "phase": "warm", "host_bytes": 2495764192, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55533218383789}
+{"seconds": 122.777, "layout": "shared", "phase": "warm", "host_bytes": 2499106528, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55529403686523}
+{"seconds": 123.269, "layout": "shared", "phase": "warm", "containers": 6, "desktop_host_bytes": 2509428448, "container_bytes": 251219968}
+{"seconds": 123.775, "layout": "shared", "phase": "warm", "host_bytes": 2501220064, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5552978515625}
+{"seconds": 124.785, "layout": "shared", "phase": "warm", "host_bytes": 2501482208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55519485473633}
+{"seconds": 125.796, "layout": "shared", "phase": "warm", "host_bytes": 2503153376, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55509948730469}
+{"seconds": 126.804, "layout": "shared", "phase": "warm", "host_bytes": 2419168800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55508041381836}
+{"seconds": 127.659, "layout": "shared", "phase": "warm", "duration": 60.00419837515801}
+{"seconds": 127.785, "layout": "shared", "phase": "single", "host_bytes": 2331268448, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55514526367188}
+{"seconds": 128.328, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2332841312, "container_bytes": 268615680}
+{"seconds": 128.785, "layout": "shared", "phase": "single", "host_bytes": 2331546976, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5551643371582}
+{"seconds": 129.798, "layout": "shared", "phase": "single", "host_bytes": 2331596128, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55460739135742}
+{"seconds": 130.801, "layout": "shared", "phase": "single", "host_bytes": 2331563360, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55458450317383}
+{"seconds": 131.809, "layout": "shared", "phase": "single", "host_bytes": 2214417568, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5545539855957}
+{"seconds": 132.805, "layout": "shared", "phase": "single", "host_bytes": 2218300576, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55847930908203}
+{"seconds": 133.23, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2223854752, "container_bytes": 275591168}
+{"seconds": 133.806, "layout": "shared", "phase": "single", "host_bytes": 2222691488, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5584716796875}
+{"seconds": 134.818, "layout": "shared", "phase": "single", "host_bytes": 2224788640, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55840301513672}
+{"seconds": 135.837, "layout": "shared", "phase": "single", "host_bytes": 2224788640, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5525131225586}
+{"seconds": 136.841, "layout": "shared", "phase": "single", "host_bytes": 2224805024, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.552490234375}
+{"seconds": 137.822, "layout": "shared", "phase": "single", "host_bytes": 2224854176, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55247497558594}
+{"seconds": 138.221, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2225427616, "container_bytes": 278114304}
+{"seconds": 138.834, "layout": "shared", "phase": "single", "host_bytes": 2225509536, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55249404907227}
+{"seconds": 139.847, "layout": "shared", "phase": "single", "host_bytes": 2225607840, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55249404907227}
+{"seconds": 140.859, "layout": "shared", "phase": "single", "host_bytes": 2226427040, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.552490234375}
+{"seconds": 141.867, "layout": "shared", "phase": "single", "host_bytes": 2226885792, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55245971679688}
+{"seconds": 142.837, "layout": "shared", "phase": "single", "host_bytes": 2227016864, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55245590209961}
+{"seconds": 143.229, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2227197088, "container_bytes": 278003712}
+{"seconds": 143.849, "layout": "shared", "phase": "single", "host_bytes": 2227492000, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55244827270508}
+{"seconds": 144.869, "layout": "shared", "phase": "single", "host_bytes": 2225886368, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55244827270508}
+{"seconds": 145.873, "layout": "shared", "phase": "single", "host_bytes": 2225886368, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55244064331055}
+{"seconds": 146.875, "layout": "shared", "phase": "single", "host_bytes": 2225886368, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55243682861328}
+{"seconds": 148.235, "layout": "shared", "phase": "single", "host_bytes": 2225886368, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55243301391602}
+{"seconds": 148.379, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2226836640, "container_bytes": 281120768}
+{"seconds": 148.868, "layout": "shared", "phase": "single", "host_bytes": 2226853024, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55117416381836}
+{"seconds": 149.885, "layout": "shared", "phase": "single", "host_bytes": 2227033248, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55115509033203}
+{"seconds": 150.888, "layout": "shared", "phase": "single", "host_bytes": 2227000480, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55113220214844}
+{"seconds": 151.9, "layout": "shared", "phase": "single", "host_bytes": 2104923104, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55082702636719}
+{"seconds": 152.873, "layout": "shared", "phase": "single", "host_bytes": 2111984608, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55082702636719}
+{"seconds": 153.245, "layout": "shared", "phase": "single", "containers": 6, "desktop_host_bytes": 2107872224, "container_bytes": 282546176}
+{"seconds": 153.892, "layout": "shared", "phase": "single", "host_bytes": 2108019680, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55094909667969}
+{"seconds": 154.905, "layout": "shared", "phase": "single", "host_bytes": 2108298208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55073165893555}
+{"seconds": 155.915, "layout": "shared", "phase": "single", "host_bytes": 2108330976, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55072021484375}
+{"seconds": 156.917, "layout": "shared", "phase": "single", "host_bytes": 2108412896, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.55070877075195}
+{"seconds": 157.665, "layout": "shared", "phase": "single", "duration": 30.00549566699192}
+{"seconds": 158.054, "layout": "shared", "phase": "letters", "host_bytes": 2108412896, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5506820678711}
+{"seconds": 158.918, "layout": "shared", "phase": "letters", "host_bytes": 2268238816, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.54999923706055}
+{"seconds": 159.901, "layout": "shared", "phase": "letters", "host_bytes": 2271597536, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.54597854614258}
+{"seconds": 160.901, "layout": "shared", "phase": "letters", "host_bytes": 2203767776, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.54361343383789}
+{"seconds": 161.91, "layout": "shared", "phase": "letters", "host_bytes": 2236519392, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.54136657714844}
+{"seconds": 162.94, "layout": "shared", "phase": "letters", "host_bytes": 2271106016, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.54112243652344}
+{"seconds": 163.913, "layout": "shared", "phase": "letters", "host_bytes": 2271138784, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5411148071289}
+{"seconds": 164.947, "layout": "shared", "phase": "letters", "host_bytes": 2286801888, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.84637451171875}
+{"seconds": 165.943, "layout": "shared", "phase": "letters", "host_bytes": 2286834656, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83945083618164}
+{"seconds": 167.05, "layout": "shared", "phase": "letters", "host_bytes": 2286851040, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83944320678711}
+{"seconds": 167.053, "layout": "shared", "phase": "letters", "duration": 9.387396624777466}
+{"seconds": 167.816, "layout": "shared", "phase": "second", "containers": 7, "desktop_host_bytes": 2287342560, "container_bytes": 336551936}
+{"seconds": 167.95, "layout": "shared", "phase": "second", "host_bytes": 2287342560, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83943557739258}
+{"seconds": 168.967, "layout": "shared", "phase": "second", "host_bytes": 2287358944, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83943176269531}
+{"seconds": 169.962, "layout": "shared", "phase": "second", "host_bytes": 2287375328, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83938598632812}
+{"seconds": 170.98, "layout": "shared", "phase": "second", "host_bytes": 2287375328, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83960723876953}
+{"seconds": 171.985, "layout": "shared", "phase": "second", "host_bytes": 2287375328, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83956909179688}
+{"seconds": 172.055, "layout": "shared", "phase": "second", "duration": 5.001913957763463}
+{"seconds": 173.324, "layout": "shared", "phase": "invoices", "host_bytes": 2282443744, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83831024169922}
+{"seconds": 173.968, "layout": "shared", "phase": "invoices", "host_bytes": 2457572536, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83729553222656}
+{"seconds": 174.981, "layout": "shared", "phase": "invoices", "host_bytes": 2489472256, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8333625793457}
+{"seconds": 175.979, "layout": "shared", "phase": "invoices", "host_bytes": 2375275776, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.83102035522461}
+{"seconds": 177.001, "layout": "shared", "phase": "invoices", "host_bytes": 2395542784, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8284912109375}
+{"seconds": 177.986, "layout": "shared", "phase": "invoices", "host_bytes": 2485884280, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82458114624023}
+{"seconds": 178.99, "layout": "shared", "phase": "invoices", "host_bytes": 2485884280, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82438278198242}
+{"seconds": 180.017, "layout": "shared", "phase": "invoices", "host_bytes": 2509428088, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82430648803711}
+{"seconds": 181.037, "layout": "shared", "phase": "invoices", "host_bytes": 2509460856, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82430267333984}
+{"seconds": 182.022, "layout": "shared", "phase": "invoices", "host_bytes": 2509559184, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82328796386719}
+{"seconds": 183.022, "layout": "shared", "phase": "invoices", "host_bytes": 2509641104, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82339096069336}
+{"seconds": 183.052, "layout": "shared", "phase": "invoices", "duration": 10.997095708269626}
+{"seconds": 184.146, "layout": "shared", "phase": "settle", "host_bytes": 2509673872, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82339477539062}
+{"seconds": 184.153, "layout": "shared", "phase": "settle", "containers": 10, "desktop_host_bytes": 2509723024, "container_bytes": 393031680}
+{"seconds": 185.045, "layout": "shared", "phase": "settle", "host_bytes": 2509739408, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82338333129883}
+{"seconds": 186.057, "layout": "shared", "phase": "settle", "host_bytes": 2509739408, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82333374023438}
+{"seconds": 187.063, "layout": "shared", "phase": "settle", "host_bytes": 2509739408, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82331085205078}
+{"seconds": 188.063, "layout": "shared", "phase": "settle", "host_bytes": 2476873104, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82330322265625}
+{"seconds": 189.045, "layout": "shared", "phase": "settle", "host_bytes": 2476922256, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8233642578125}
+{"seconds": 189.246, "layout": "shared", "phase": "settle", "containers": 10, "desktop_host_bytes": 2476938640, "container_bytes": 387944448}
+{"seconds": 190.075, "layout": "shared", "phase": "settle", "host_bytes": 2471351696, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8233413696289}
+{"seconds": 191.073, "layout": "shared", "phase": "settle", "host_bytes": 2471351696, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82331848144531}
+{"seconds": 192.08, "layout": "shared", "phase": "settle", "host_bytes": 2469254544, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82328414916992}
+{"seconds": 193.053, "layout": "shared", "phase": "settle", "duration": 10.001047584228218}
+{"seconds": 193.086, "layout": "shared", "phase": "settle", "host_bytes": 2469336464, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82324600219727}
+{"seconds": 194.068, "layout": "shared", "phase": "loaded", "host_bytes": 2457949584, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8232421875}
+{"seconds": 194.083, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2457982352, "container_bytes": 390070272}
+{"seconds": 195.091, "layout": "shared", "phase": "loaded", "host_bytes": 2457998736, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.82324600219727}
+{"seconds": 196.098, "layout": "shared", "phase": "loaded", "host_bytes": 2470614416, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81949615478516}
+{"seconds": 197.097, "layout": "shared", "phase": "loaded", "host_bytes": 2470614416, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81947326660156}
+{"seconds": 198.096, "layout": "shared", "phase": "loaded", "host_bytes": 2469959056, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81946563720703}
+{"seconds": 199.231, "layout": "shared", "phase": "loaded", "host_bytes": 2469991824, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81946563720703}
+{"seconds": 199.232, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2469991824, "container_bytes": 391888896}
+{"seconds": 200.104, "layout": "shared", "phase": "loaded", "host_bytes": 2469991824, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81941986083984}
+{"seconds": 201.109, "layout": "shared", "phase": "loaded", "host_bytes": 2469893520, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81941604614258}
+{"seconds": 202.109, "layout": "shared", "phase": "loaded", "host_bytes": 2469893520, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81938552856445}
+{"seconds": 203.129, "layout": "shared", "phase": "loaded", "host_bytes": 2382992544, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81938552856445}
+{"seconds": 204.243, "layout": "shared", "phase": "loaded", "host_bytes": 2381796512, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81938171386719}
+{"seconds": 204.25, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2383238304, "container_bytes": 389242880}
+{"seconds": 205.119, "layout": "shared", "phase": "loaded", "host_bytes": 2383238304, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81938171386719}
+{"seconds": 206.127, "layout": "shared", "phase": "loaded", "host_bytes": 2383795384, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81937789916992}
+{"seconds": 207.124, "layout": "shared", "phase": "loaded", "host_bytes": 2384368824, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81935119628906}
+{"seconds": 208.132, "layout": "shared", "phase": "loaded", "host_bytes": 2376570040, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81933975219727}
+{"seconds": 209.15, "layout": "shared", "phase": "loaded", "host_bytes": 2376668344, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81716537475586}
+{"seconds": 209.478, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2378011832, "container_bytes": 388509696}
+{"seconds": 210.144, "layout": "shared", "phase": "loaded", "host_bytes": 2378044600, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81714630126953}
+{"seconds": 211.151, "layout": "shared", "phase": "loaded", "host_bytes": 2378110136, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81714248657227}
+{"seconds": 212.135, "layout": "shared", "phase": "loaded", "host_bytes": 2378323200, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81678771972656}
+{"seconds": 213.165, "layout": "shared", "phase": "loaded", "host_bytes": 2378355968, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81682586669922}
+{"seconds": 214.27, "layout": "shared", "phase": "loaded", "host_bytes": 2378568960, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81682205200195}
+{"seconds": 214.279, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2378962176, "container_bytes": 389177344}
+{"seconds": 215.174, "layout": "shared", "phase": "loaded", "host_bytes": 2378994944, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81681823730469}
+{"seconds": 216.166, "layout": "shared", "phase": "loaded", "host_bytes": 2379109632, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81681060791016}
+{"seconds": 217.16, "layout": "shared", "phase": "loaded", "host_bytes": 2379109632, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81680297851562}
+{"seconds": 218.168, "layout": "shared", "phase": "loaded", "host_bytes": 2379306240, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8167953491211}
+{"seconds": 219.163, "layout": "shared", "phase": "loaded", "host_bytes": 2367280288, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8167953491211}
+{"seconds": 219.283, "layout": "shared", "phase": "loaded", "containers": 10, "desktop_host_bytes": 2368001184, "container_bytes": 387940352}
+{"seconds": 220.195, "layout": "shared", "phase": "loaded", "host_bytes": 2355139744, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81676864624023}
+{"seconds": 221.206, "layout": "shared", "phase": "loaded", "host_bytes": 2355565728, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8167610168457}
+{"seconds": 222.171, "layout": "shared", "phase": "loaded", "host_bytes": 2355991712, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.81671142578125}
+{"seconds": 223.055, "layout": "shared", "phase": "loaded", "duration": 30.001989082898945}
+{"seconds": 228.353, "completed": "shared", "result": {"smoke": false, "pressure": [1], "containers": {"warm": 6, "single": 6, "second": 7, "settle": 10, "loaded": 10}, "cold_start_s": 61.36494133295491, "warm_s": 60.00419837515801, "cold_peak_mib": 2688.8968963623047, "warm_peak_mib": 2686.4437713623047, "single_mib": 2122.6378479003906, "loaded_mib": 2269.083251953125, "loaded_peak_mib": 2356.1615142822266, "loaded_container_mib": 371.1796875, "peak_mib": 2688.8968963623047, "probes": [158, 58, 43], "min_swap_mib": 4484.69, "max_swap_mib": 4492.69}}
+{"seconds": 228.357, "begin": "duplicated", "smoke": false, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.04304885864258}
+{"seconds": 234.48, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 97.25198364257812}
+{"seconds": 235.485, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 97.2519760131836}
+{"seconds": 236.49, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 97.0792007446289}
+{"seconds": 237.49, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 97.0481071472168}
+{"seconds": 238.495, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 97.0168228149414}
+{"seconds": 239.499, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.61338806152344}
+{"seconds": 240.509, "layout": "duplicated", "phase": "cold", "host_bytes": null, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.51698303222656}
+{"seconds": 241.531, "layout": "duplicated", "phase": "cold", "host_bytes": 347375656, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.51554107666016}
+{"seconds": 242.563, "layout": "duplicated", "phase": "cold", "host_bytes": 405555312, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.51358795166016}
+{"seconds": 243.538, "layout": "duplicated", "phase": "cold", "host_bytes": 428492984, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.49923324584961}
+{"seconds": 244.539, "layout": "duplicated", "phase": "cold", "host_bytes": 534759800, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.4685173034668}
+{"seconds": 245.557, "layout": "duplicated", "phase": "cold", "host_bytes": 540592504, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.46847915649414}
+{"seconds": 246.544, "layout": "duplicated", "phase": "cold", "host_bytes": 687327776, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.46846389770508}
+{"seconds": 247.559, "layout": "duplicated", "phase": "cold", "host_bytes": 773425960, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.323486328125}
+{"seconds": 248.558, "layout": "duplicated", "phase": "cold", "host_bytes": 845925208, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.32352066040039}
+{"seconds": 249.553, "layout": "duplicated", "phase": "cold", "host_bytes": 962677856, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.23762512207031}
+{"seconds": 250.559, "layout": "duplicated", "phase": "cold", "host_bytes": 1090276688, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 96.1125259399414}
+{"seconds": 251.559, "layout": "duplicated", "phase": "cold", "host_bytes": 1237438040, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.94917678833008}
+{"seconds": 252.562, "layout": "duplicated", "phase": "cold", "host_bytes": 1371360976, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.82054138183594}
+{"seconds": 253.562, "layout": "duplicated", "phase": "cold", "host_bytes": 1522945840, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.7288703918457}
+{"seconds": 254.566, "layout": "duplicated", "phase": "cold", "host_bytes": 1661030456, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.55298233032227}
+{"seconds": 255.571, "layout": "duplicated", "phase": "cold", "host_bytes": 1646645376, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43342971801758}
+{"seconds": 256.573, "layout": "duplicated", "phase": "cold", "host_bytes": 1701335168, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43333053588867}
+{"seconds": 257.615, "layout": "duplicated", "phase": "cold", "host_bytes": 1710788736, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43313980102539}
+{"seconds": 258.589, "layout": "duplicated", "phase": "cold", "host_bytes": 1736216704, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43313980102539}
+{"seconds": 259.591, "layout": "duplicated", "phase": "cold", "host_bytes": 1849102560, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43305206298828}
+{"seconds": 260.609, "layout": "duplicated", "phase": "cold", "host_bytes": 1849364704, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43302154541016}
+{"seconds": 261.599, "layout": "duplicated", "phase": "cold", "host_bytes": 1757679792, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.43228530883789}
+{"seconds": 262.608, "layout": "duplicated", "phase": "cold", "host_bytes": 1889374576, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.39215850830078}
+{"seconds": 263.626, "layout": "duplicated", "phase": "cold", "host_bytes": 1914655304, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.38084030151367}
+{"seconds": 264.611, "layout": "duplicated", "phase": "cold", "host_bytes": 1955009144, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.37951278686523}
+{"seconds": 265.613, "layout": "duplicated", "phase": "cold", "host_bytes": 2142327560, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.37948226928711}
+{"seconds": 266.616, "layout": "duplicated", "phase": "cold", "host_bytes": 2271974608, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.07515716552734}
+{"seconds": 267.625, "layout": "duplicated", "phase": "cold", "host_bytes": 2414138696, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 95.07506561279297}
+{"seconds": 268.628, "layout": "duplicated", "phase": "cold", "host_bytes": 2574145032, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.97572708129883}
+{"seconds": 269.624, "layout": "duplicated", "phase": "cold", "host_bytes": 2754582192, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.86638259887695}
+{"seconds": 270.658, "layout": "duplicated", "phase": "cold", "host_bytes": 2817398544, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.62410736083984}
+{"seconds": 271.651, "layout": "duplicated", "phase": "cold", "host_bytes": 2910508888, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.62409591674805}
+{"seconds": 272.633, "layout": "duplicated", "phase": "cold", "host_bytes": 2914408328, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.38532257080078}
+{"seconds": 273.631, "layout": "duplicated", "phase": "cold", "host_bytes": 2882557832, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.38531875610352}
+{"seconds": 274.635, "layout": "duplicated", "phase": "cold", "host_bytes": 2860029832, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.24444580078125}
+{"seconds": 275.673, "layout": "duplicated", "phase": "cold", "host_bytes": 2852804488, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.18578720092773}
+{"seconds": 276.637, "layout": "duplicated", "phase": "cold", "host_bytes": 2826131336, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 94.02739715576172}
+{"seconds": 277.637, "layout": "duplicated", "phase": "cold", "host_bytes": 2751420296, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.88740539550781}
+{"seconds": 278.644, "layout": "duplicated", "phase": "cold", "host_bytes": 2763708296, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8868637084961}
+{"seconds": 279.647, "layout": "duplicated", "phase": "cold", "host_bytes": 2794051464, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.76207733154297}
+{"seconds": 280.653, "layout": "duplicated", "phase": "cold", "host_bytes": 2809108360, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.62242889404297}
+{"seconds": 281.658, "layout": "duplicated", "phase": "cold", "host_bytes": 2790152072, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5339241027832}
+{"seconds": 282.657, "layout": "duplicated", "phase": "cold", "host_bytes": 2822232160, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.52152252197266}
+{"seconds": 283.683, "layout": "duplicated", "phase": "cold", "host_bytes": 2768050272, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.52003860473633}
+{"seconds": 284.662, "layout": "duplicated", "phase": "cold", "host_bytes": 2771900560, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.51766204833984}
+{"seconds": 285.683, "layout": "duplicated", "phase": "cold", "host_bytes": 2761382032, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.514892578125}
+{"seconds": 286.68, "layout": "duplicated", "phase": "cold", "host_bytes": 2802587912, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.51151275634766}
+{"seconds": 287.701, "layout": "duplicated", "phase": "cold", "host_bytes": 2803767560, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50922775268555}
+{"seconds": 288.689, "layout": "duplicated", "phase": "cold", "host_bytes": 2807585056, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50682830810547}
+{"seconds": 289.693, "layout": "duplicated", "phase": "cold", "host_bytes": 2927942112, "probes": 0, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5042610168457}
+{"seconds": 290.708, "layout": "duplicated", "phase": "cold", "host_bytes": 2938673656, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50423431396484}
+{"seconds": 291.946, "layout": "duplicated", "phase": "cold", "host_bytes": 2938935800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50409317016602}
+{"seconds": 292.795, "layout": "duplicated", "phase": "cold", "host_bytes": 2938935800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50418853759766}
+{"seconds": 293.814, "layout": "duplicated", "phase": "cold", "host_bytes": 2941327864, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50308609008789}
+{"seconds": 293.836, "layout": "duplicated", "phase": "cold", "duration": 59.35828154115006}
+{"seconds": 294.555, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2941770232, "container_bytes": 281124864}
+{"seconds": 294.723, "layout": "duplicated", "phase": "warm", "host_bytes": 2941786616, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50302124023438}
+{"seconds": 295.792, "layout": "duplicated", "phase": "warm", "host_bytes": 2941786616, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50296783447266}
+{"seconds": 296.962, "layout": "duplicated", "phase": "warm", "host_bytes": 2941835768, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50200271606445}
+{"seconds": 297.759, "layout": "duplicated", "phase": "warm", "host_bytes": 2916637200, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50197982788086}
+{"seconds": 298.753, "layout": "duplicated", "phase": "warm", "host_bytes": 2916637200, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50193786621094}
+{"seconds": 299.396, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2914621944, "container_bytes": 274890752}
+{"seconds": 299.757, "layout": "duplicated", "phase": "warm", "host_bytes": 2911918584, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50192260742188}
+{"seconds": 300.778, "layout": "duplicated", "phase": "warm", "host_bytes": 2911918584, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50205612182617}
+{"seconds": 301.954, "layout": "duplicated", "phase": "warm", "host_bytes": 2900908536, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50113296508789}
+{"seconds": 302.79, "layout": "duplicated", "phase": "warm", "host_bytes": 2900941304, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50111770629883}
+{"seconds": 303.782, "layout": "duplicated", "phase": "warm", "host_bytes": 2897369592, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50111389160156}
+{"seconds": 304.373, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2897418744, "container_bytes": 272519168}
+{"seconds": 304.773, "layout": "duplicated", "phase": "warm", "host_bytes": 2897435128, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50110244750977}
+{"seconds": 305.779, "layout": "duplicated", "phase": "warm", "host_bytes": 2897484280, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50109481811523}
+{"seconds": 306.954, "layout": "duplicated", "phase": "warm", "host_bytes": 2897271288, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50105667114258}
+{"seconds": 307.796, "layout": "duplicated", "phase": "warm", "host_bytes": 2828310912, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50104141235352}
+{"seconds": 308.799, "layout": "duplicated", "phase": "warm", "host_bytes": 2828327296, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50103759765625}
+{"seconds": 309.423, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2830506368, "container_bytes": 257421312}
+{"seconds": 309.788, "layout": "duplicated", "phase": "warm", "host_bytes": 2810173800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5009651184082}
+{"seconds": 310.788, "layout": "duplicated", "phase": "warm", "host_bytes": 2810173800, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5012321472168}
+{"seconds": 311.951, "layout": "duplicated", "phase": "warm", "host_bytes": 2810222952, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50113296508789}
+{"seconds": 312.816, "layout": "duplicated", "phase": "warm", "host_bytes": 2810255720, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50112533569336}
+{"seconds": 313.821, "layout": "duplicated", "phase": "warm", "host_bytes": 2801424624, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50285339355469}
+{"seconds": 314.416, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2806339824, "container_bytes": 251408384}
+{"seconds": 314.832, "layout": "duplicated", "phase": "warm", "host_bytes": 2806356208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50292205810547}
+{"seconds": 315.828, "layout": "duplicated", "phase": "warm", "host_bytes": 2799802608, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50226593017578}
+{"seconds": 316.956, "layout": "duplicated", "phase": "warm", "host_bytes": 2800081136, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5022087097168}
+{"seconds": 317.816, "layout": "duplicated", "phase": "warm", "host_bytes": 2796001496, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50220489501953}
+{"seconds": 318.838, "layout": "duplicated", "phase": "warm", "host_bytes": 2796427480, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50185012817383}
+{"seconds": 319.378, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2799671536, "container_bytes": 252764160}
+{"seconds": 319.828, "layout": "duplicated", "phase": "warm", "host_bytes": 2792691952, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50117492675781}
+{"seconds": 320.843, "layout": "duplicated", "phase": "warm", "host_bytes": 2792806640, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50129699707031}
+{"seconds": 321.958, "layout": "duplicated", "phase": "warm", "host_bytes": 2792888560, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50127410888672}
+{"seconds": 322.915, "layout": "duplicated", "phase": "warm", "host_bytes": 2793298184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50127029418945}
+{"seconds": 323.857, "layout": "duplicated", "phase": "warm", "host_bytes": 2793298184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50126647949219}
+{"seconds": 324.377, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2793494792, "container_bytes": 251158528}
+{"seconds": 324.861, "layout": "duplicated", "phase": "warm", "host_bytes": 2793543944, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50126647949219}
+{"seconds": 325.863, "layout": "duplicated", "phase": "warm", "host_bytes": 2793560328, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50126266479492}
+{"seconds": 326.949, "layout": "duplicated", "phase": "warm", "host_bytes": 2793773320, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.501220703125}
+{"seconds": 327.865, "layout": "duplicated", "phase": "warm", "host_bytes": 2785843464, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5012092590332}
+{"seconds": 328.861, "layout": "duplicated", "phase": "warm", "host_bytes": 2785843464, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5011978149414}
+{"seconds": 329.454, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2786187528, "container_bytes": 250028032}
+{"seconds": 329.873, "layout": "duplicated", "phase": "warm", "host_bytes": 2786236704, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50114440917969}
+{"seconds": 330.879, "layout": "duplicated", "phase": "warm", "host_bytes": 2786236704, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50114440917969}
+{"seconds": 331.969, "layout": "duplicated", "phase": "warm", "host_bytes": 2786564384, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.5012321472168}
+{"seconds": 332.922, "layout": "duplicated", "phase": "warm", "host_bytes": 2786613536, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50122451782227}
+{"seconds": 333.895, "layout": "duplicated", "phase": "warm", "host_bytes": 2778667296, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50121307373047}
+{"seconds": 334.381, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2779404576, "container_bytes": 248967168}
+{"seconds": 334.903, "layout": "duplicated", "phase": "warm", "host_bytes": 2779486496, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50121307373047}
+{"seconds": 335.899, "layout": "duplicated", "phase": "warm", "host_bytes": 2779502880, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50120544433594}
+{"seconds": 336.953, "layout": "duplicated", "phase": "warm", "host_bytes": 2779519264, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50120162963867}
+{"seconds": 337.927, "layout": "duplicated", "phase": "warm", "host_bytes": 2779699488, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50120162963867}
+{"seconds": 338.903, "layout": "duplicated", "phase": "warm", "host_bytes": 2779732256, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50120162963867}
+{"seconds": 339.388, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2784319776, "container_bytes": 247271424}
+{"seconds": 339.911, "layout": "duplicated", "phase": "warm", "host_bytes": 2776193312, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50112915039062}
+{"seconds": 340.915, "layout": "duplicated", "phase": "warm", "host_bytes": 2777078048, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50052261352539}
+{"seconds": 341.941, "layout": "duplicated", "phase": "warm", "host_bytes": 2777078048, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50051879882812}
+{"seconds": 342.941, "layout": "duplicated", "phase": "warm", "host_bytes": 2777094432, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50112915039062}
+{"seconds": 343.917, "layout": "duplicated", "phase": "warm", "host_bytes": 2777110816, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50111770629883}
+{"seconds": 344.403, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2777454928, "container_bytes": 245956608}
+{"seconds": 344.936, "layout": "duplicated", "phase": "warm", "host_bytes": 2777471312, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50110244750977}
+{"seconds": 345.927, "layout": "duplicated", "phase": "warm", "host_bytes": 2771212624, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50105667114258}
+{"seconds": 346.941, "layout": "duplicated", "phase": "warm", "host_bytes": 2771212624, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50104522705078}
+{"seconds": 347.942, "layout": "duplicated", "phase": "warm", "host_bytes": 2771212624, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50004959106445}
+{"seconds": 348.925, "layout": "duplicated", "phase": "warm", "host_bytes": 2771212624, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50004196166992}
+{"seconds": 349.392, "layout": "duplicated", "phase": "warm", "containers": 6, "desktop_host_bytes": 2771245392, "container_bytes": 246218752}
+{"seconds": 349.939, "layout": "duplicated", "phase": "warm", "host_bytes": 2771261776, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50000762939453}
+{"seconds": 350.95, "layout": "duplicated", "phase": "warm", "host_bytes": 2771458384, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969482421875}
+{"seconds": 351.952, "layout": "duplicated", "phase": "warm", "host_bytes": 2768394576, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49970626831055}
+{"seconds": 352.95, "layout": "duplicated", "phase": "warm", "host_bytes": 2768542032, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969100952148}
+{"seconds": 353.841, "layout": "duplicated", "phase": "warm", "duration": 60.00533920805901}
+{"seconds": 353.94, "layout": "duplicated", "phase": "single", "host_bytes": 2769852752, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969100952148}
+{"seconds": 354.478, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2769934672, "container_bytes": 250343424}
+{"seconds": 354.96, "layout": "duplicated", "phase": "single", "host_bytes": 2770000208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49971389770508}
+{"seconds": 355.976, "layout": "duplicated", "phase": "single", "host_bytes": 2770000208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49971771240234}
+{"seconds": 356.947, "layout": "duplicated", "phase": "single", "host_bytes": 2770000208, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969100952148}
+{"seconds": 357.953, "layout": "duplicated", "phase": "single", "host_bytes": 2764331344, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969100952148}
+{"seconds": 358.953, "layout": "duplicated", "phase": "single", "host_bytes": 2764495184, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49966049194336}
+{"seconds": 359.391, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2764544336, "container_bytes": 251797504}
+{"seconds": 359.976, "layout": "duplicated", "phase": "single", "host_bytes": 2764544336, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49963760375977}
+{"seconds": 360.981, "layout": "duplicated", "phase": "single", "host_bytes": 2764544336, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49963760375977}
+{"seconds": 361.965, "layout": "duplicated", "phase": "single", "host_bytes": 2764577104, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49970245361328}
+{"seconds": 362.965, "layout": "duplicated", "phase": "single", "host_bytes": 2770884944, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50075912475586}
+{"seconds": 363.966, "layout": "duplicated", "phase": "single", "host_bytes": 2753829200, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.500732421875}
+{"seconds": 364.408, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2753894736, "container_bytes": 249925632}
+{"seconds": 364.991, "layout": "duplicated", "phase": "single", "host_bytes": 2753894736, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.500732421875}
+{"seconds": 365.997, "layout": "duplicated", "phase": "single", "host_bytes": 2753894736, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50072860717773}
+{"seconds": 366.979, "layout": "duplicated", "phase": "single", "host_bytes": 2753976656, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50071334838867}
+{"seconds": 367.979, "layout": "duplicated", "phase": "single", "host_bytes": 2754107728, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50074005126953}
+{"seconds": 368.984, "layout": "duplicated", "phase": "single", "host_bytes": 2754648400, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.50072479248047}
+{"seconds": 369.478, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2754976080, "container_bytes": 249516032}
+{"seconds": 369.994, "layout": "duplicated", "phase": "single", "host_bytes": 2746767696, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49972152709961}
+{"seconds": 371.002, "layout": "duplicated", "phase": "single", "host_bytes": 2746931536, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49971008300781}
+{"seconds": 372.004, "layout": "duplicated", "phase": "single", "host_bytes": 2746947920, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49969863891602}
+{"seconds": 373.004, "layout": "duplicated", "phase": "single", "host_bytes": 2746947920, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.499755859375}
+{"seconds": 374.005, "layout": "duplicated", "phase": "single", "host_bytes": 2746947920, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49973678588867}
+{"seconds": 374.406, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2747078992, "container_bytes": 248508416}
+{"seconds": 375.028, "layout": "duplicated", "phase": "single", "host_bytes": 2747078992, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49971771240234}
+{"seconds": 376.022, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49942398071289}
+{"seconds": 377.015, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49940872192383}
+{"seconds": 378.022, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.4994010925293}
+{"seconds": 379.02, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49908828735352}
+{"seconds": 379.404, "layout": "duplicated", "phase": "single", "containers": 6, "desktop_host_bytes": 2739378512, "container_bytes": 248627200}
+{"seconds": 380.059, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49905776977539}
+{"seconds": 381.056, "layout": "duplicated", "phase": "single", "host_bytes": 2739378512, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49899291992188}
+{"seconds": 382.032, "layout": "duplicated", "phase": "single", "host_bytes": 2731055440, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49897384643555}
+{"seconds": 383.032, "layout": "duplicated", "phase": "single", "host_bytes": 2731055440, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49896621704102}
+{"seconds": 383.845, "layout": "duplicated", "phase": "single", "duration": 30.00314237503335}
+{"seconds": 384.035, "layout": "duplicated", "phase": "letters", "host_bytes": 2731071824, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49896240234375}
+{"seconds": 385.043, "layout": "duplicated", "phase": "letters", "host_bytes": 2769164672, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49658966064453}
+{"seconds": 386.043, "layout": "duplicated", "phase": "letters", "host_bytes": 3006798376, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49475479125977}
+{"seconds": 387.047, "layout": "duplicated", "phase": "letters", "host_bytes": 3037714984, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49300003051758}
+{"seconds": 388.056, "layout": "duplicated", "phase": "letters", "host_bytes": 3040008744, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49309158325195}
+{"seconds": 389.053, "layout": "duplicated", "phase": "letters", "host_bytes": 3204209456, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.49209976196289}
+{"seconds": 390.057, "layout": "duplicated", "phase": "letters", "host_bytes": 3220740960, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.4854965209961}
+{"seconds": 391.073, "layout": "duplicated", "phase": "letters", "host_bytes": 3112393616, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.48300170898438}
+{"seconds": 392.065, "layout": "duplicated", "phase": "letters", "host_bytes": 3137035176, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.48081588745117}
+{"seconds": 393.061, "layout": "duplicated", "phase": "letters", "host_bytes": 3138591656, "probes": 1, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80818557739258}
+{"seconds": 394.108, "layout": "duplicated", "phase": "letters", "host_bytes": 3157515200, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80774688720703}
+{"seconds": 395.109, "layout": "duplicated", "phase": "letters", "host_bytes": 3157547968, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80767822265625}
+{"seconds": 396.415, "layout": "duplicated", "phase": "letters", "host_bytes": 3157580736, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8077621459961}
+{"seconds": 396.434, "layout": "duplicated", "phase": "letters", "duration": 12.58872641576454}
+{"seconds": 397.089, "layout": "duplicated", "phase": "second", "host_bytes": 3138886592, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80763626098633}
+{"seconds": 397.218, "layout": "duplicated", "phase": "second", "containers": 9, "desktop_host_bytes": 3138968512, "container_bytes": 468152320}
+{"seconds": 398.091, "layout": "duplicated", "phase": "second", "host_bytes": 3138984896, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80756759643555}
+{"seconds": 399.117, "layout": "duplicated", "phase": "second", "host_bytes": 3139001280, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.8074722290039}
+{"seconds": 400.125, "layout": "duplicated", "phase": "second", "host_bytes": 3136904128, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80745315551758}
+{"seconds": 401.122, "layout": "duplicated", "phase": "second", "host_bytes": 3136936896, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80751419067383}
+{"seconds": 401.436, "layout": "duplicated", "phase": "second", "duration": 5.001896959263831}
+{"seconds": 402.111, "layout": "duplicated", "phase": "invoices", "host_bytes": 3137018816, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80741119384766}
+{"seconds": 403.116, "layout": "duplicated", "phase": "invoices", "host_bytes": 3121994688, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80714797973633}
+{"seconds": 404.128, "layout": "duplicated", "phase": "invoices", "host_bytes": 3165002736, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.80233764648438}
+{"seconds": 405.161, "layout": "duplicated", "phase": "invoices", "host_bytes": 3414711544, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.799072265625}
+{"seconds": 406.146, "layout": "duplicated", "phase": "invoices", "host_bytes": 3263749368, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.79874038696289}
+{"seconds": 407.146, "layout": "duplicated", "phase": "invoices", "host_bytes": 3573489056, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.79734802246094}
+{"seconds": 408.153, "layout": "duplicated", "phase": "invoices", "host_bytes": 3563347480, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.79143524169922}
+{"seconds": 409.187, "layout": "duplicated", "phase": "invoices", "host_bytes": 3510590976, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78887939453125}
+{"seconds": 410.165, "layout": "duplicated", "phase": "invoices", "host_bytes": 3524713984, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78429794311523}
+{"seconds": 411.192, "layout": "duplicated", "phase": "invoices", "host_bytes": 3550912072, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78231811523438}
+{"seconds": 412.181, "layout": "duplicated", "phase": "invoices", "host_bytes": 3550944840, "probes": 2, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78229522705078}
+{"seconds": 413.203, "layout": "duplicated", "phase": "invoices", "host_bytes": 3555941960, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78131103515625}
+{"seconds": 414.23, "layout": "duplicated", "phase": "invoices", "host_bytes": 3556286024, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78131484985352}
+{"seconds": 415.213, "layout": "duplicated", "phase": "invoices", "host_bytes": 3556335176, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78130722045898}
+{"seconds": 416.225, "layout": "duplicated", "phase": "invoices", "host_bytes": 3556433480, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78132629394531}
+{"seconds": 416.491, "layout": "duplicated", "phase": "invoices", "duration": 15.054717124905437}
+{"seconds": 417.237, "layout": "duplicated", "phase": "settle", "host_bytes": 3557531208, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78132629394531}
+{"seconds": 417.587, "layout": "duplicated", "phase": "settle", "containers": 15, "desktop_host_bytes": 3557645896, "container_bytes": 730066944}
+{"seconds": 418.242, "layout": "duplicated", "phase": "settle", "host_bytes": 3555630664, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78131484985352}
+{"seconds": 419.288, "layout": "duplicated", "phase": "settle", "host_bytes": 3555728968, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78123092651367}
+{"seconds": 420.279, "layout": "duplicated", "phase": "settle", "host_bytes": 3553664608, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78116989135742}
+{"seconds": 421.292, "layout": "duplicated", "phase": "settle", "host_bytes": 3397525088, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.7811508178711}
+{"seconds": 422.435, "layout": "duplicated", "phase": "settle", "host_bytes": 3337248352, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78096389770508}
+{"seconds": 422.442, "layout": "duplicated", "phase": "settle", "containers": 15, "desktop_host_bytes": 3337281120, "container_bytes": 447479808}
+{"seconds": 423.294, "layout": "duplicated", "phase": "settle", "host_bytes": 3214794336, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78097152709961}
+{"seconds": 424.314, "layout": "duplicated", "phase": "settle", "host_bytes": 3204308576, "probes": 3, "pressure": 1, "swap_mib": 4484.69, "disk_gib": 93.78044509887695}
+{"seconds": 425.831, "layout": "duplicated", "phase": "settle", "host_bytes": 3173621344, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7803955078125}
+{"seconds": 426.346, "layout": "duplicated", "phase": "settle", "host_bytes": 3173621344, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.78040313720703}
+{"seconds": 426.501, "layout": "duplicated", "phase": "settle", "duration": 10.009929291903973}
+{"seconds": 427.394, "layout": "duplicated", "phase": "loaded", "host_bytes": 3173621344, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.78034591674805}
+{"seconds": 428.715, "layout": "duplicated", "phase": "loaded", "host_bytes": 3173654112, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77770233154297}
+{"seconds": 428.732, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3173752416, "container_bytes": 456863744}
+{"seconds": 429.332, "layout": "duplicated", "phase": "loaded", "host_bytes": 3173752416, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77616882324219}
+{"seconds": 430.336, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169689184, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77543258666992}
+{"seconds": 431.353, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169721952, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77538299560547}
+{"seconds": 432.61, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169771104, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77560424804688}
+{"seconds": 432.62, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3169853024, "container_bytes": 458190848}
+{"seconds": 433.337, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169967712, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.77557373046875}
+{"seconds": 434.352, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169967712, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7755241394043}
+{"seconds": 435.368, "layout": "duplicated", "phase": "loaded", "host_bytes": 3169967712, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.76828384399414}
+{"seconds": 436.348, "layout": "duplicated", "phase": "loaded", "host_bytes": 3145784928, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.76599502563477}
+{"seconds": 437.616, "layout": "duplicated", "phase": "loaded", "host_bytes": 3145784928, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.76593780517578}
+{"seconds": 437.623, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3145834080, "container_bytes": 464093184}
+{"seconds": 438.38, "layout": "duplicated", "phase": "loaded", "host_bytes": 3137396320, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7626724243164}
+{"seconds": 439.343, "layout": "duplicated", "phase": "loaded", "host_bytes": 3137429088, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75923919677734}
+{"seconds": 440.377, "layout": "duplicated", "phase": "loaded", "host_bytes": 3134119520, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7582893371582}
+{"seconds": 441.386, "layout": "duplicated", "phase": "loaded", "host_bytes": 3134168696, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75805282592773}
+{"seconds": 442.591, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133726352, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75807189941406}
+{"seconds": 442.597, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3133808296, "container_bytes": 464162816}
+{"seconds": 443.373, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133922984, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7579116821289}
+{"seconds": 444.39, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133939368, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75795364379883}
+{"seconds": 445.385, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133955752, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7575569152832}
+{"seconds": 446.41, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133955752, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75769424438477}
+{"seconds": 447.393, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133988520, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75733184814453}
+{"seconds": 447.611, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3134004904, "container_bytes": 465707008}
+{"seconds": 448.409, "layout": "duplicated", "phase": "loaded", "host_bytes": 3134103208, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75723266601562}
+{"seconds": 449.413, "layout": "duplicated", "phase": "loaded", "host_bytes": 3134234280, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75672912597656}
+{"seconds": 450.405, "layout": "duplicated", "phase": "loaded", "host_bytes": 3132989096, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.7572135925293}
+{"seconds": 451.412, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133054632, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75718307495117}
+{"seconds": 452.581, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133120168, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75702667236328}
+{"seconds": 452.587, "layout": "duplicated", "phase": "loaded", "containers": 15, "desktop_host_bytes": 3133202088, "container_bytes": 466685952}
+{"seconds": 453.427, "layout": "duplicated", "phase": "loaded", "host_bytes": 3133267624, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75695419311523}
+{"seconds": 454.416, "layout": "duplicated", "phase": "loaded", "host_bytes": 3126189736, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75691223144531}
+{"seconds": 455.429, "layout": "duplicated", "phase": "loaded", "host_bytes": 3126255272, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75284576416016}
+{"seconds": 456.442, "layout": "duplicated", "phase": "loaded", "host_bytes": 3126320808, "probes": 3, "pressure": 1, "swap_mib": 4476.69, "disk_gib": 93.75149917602539}
+{"seconds": 456.503, "layout": "duplicated", "phase": "loaded", "duration": 30.001667084172368}
+{"seconds": 464.028, "completed": "duplicated", "result": {"smoke": false, "pressure": [1], "containers": {"warm": 6, "single": 6, "second": 9, "settle": 15, "loaded": 15}, "cold_start_s": 59.35828154115006, "warm_s": 60.00533920805901, "cold_peak_mib": 2805.0688400268555, "warm_peak_mib": 2805.5532150268555, "single_mib": 2626.2874298095703, "loaded_mib": 2988.952739715576, "loaded_peak_mib": 3026.7261657714844, "loaded_container_mib": 442.626953125, "peak_mib": 3407.9447326660156, "probes": [166, 63, 44], "min_swap_mib": 4476.69, "max_swap_mib": 4484.69}}
+{"seconds": 464.028, "arms": {"shared": {"smoke": false, "pressure": [1], "containers": {"warm": 6, "single": 6, "second": 7, "settle": 10, "loaded": 10}, "cold_start_s": 61.36494133295491, "warm_s": 60.00419837515801, "cold_peak_mib": 2688.8968963623047, "warm_peak_mib": 2686.4437713623047, "single_mib": 2122.6378479003906, "loaded_mib": 2269.083251953125, "loaded_peak_mib": 2356.1615142822266, "loaded_container_mib": 371.1796875, "peak_mib": 2688.8968963623047, "probes": [158, 58, 43], "min_swap_mib": 4484.69, "max_swap_mib": 4492.69}, "duplicated": {"smoke": false, "pressure": [1], "containers": {"warm": 6, "single": 6, "second": 9, "settle": 15, "loaded": 15}, "cold_start_s": 59.35828154115006, "warm_s": 60.00533920805901, "cold_peak_mib": 2805.0688400268555, "warm_peak_mib": 2805.5532150268555, "single_mib": 2626.2874298095703, "loaded_mib": 2988.952739715576, "loaded_peak_mib": 3026.7261657714844, "loaded_container_mib": 442.626953125, "peak_mib": 3407.9447326660156, "probes": [166, 63, 44], "min_swap_mib": 4476.69, "max_swap_mib": 4484.69}}, "swap_range_mib": 16.0, "peak_saved_mib": 719.0478363037109, "loaded_containers_saved": 5, "above_single_saved_mib": 215.39825439453125, "clean": true, "withheld_for": [], "lower_peak": true}

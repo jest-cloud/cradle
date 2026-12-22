@@ -1,0 +1,578 @@
+{
+  "clean_soak": true,
+  "duplicated": {
+    "cycles": [
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 543.7914199829102,
+          "peak_host_mib": 1711.9564208984375,
+          "peak_working_mib": 110.1328125,
+          "working_mib": 110.099609375
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1692.8548583984375,
+          "peak_host_mib": 1693.1126708984375,
+          "peak_working_mib": 1233.65234375,
+          "working_mib": 1233.53125
+        },
+        "awake_vs_initial_load_mib": -9.742141723632812,
+        "base_host_mib": 546.0726470947266,
+        "before_host_mib": 1702.5970001220703,
+        "cycle": 1,
+        "growth_mib": 1156.5243530273438,
+        "raw_recovery_pct": 100.1972485149876,
+        "released_mib": 1158.8055801391602,
+        "wake_s": 0.391747791
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 547.7523803710938,
+          "peak_host_mib": 1707.4409103393555,
+          "peak_working_mib": 109.98828125,
+          "working_mib": 109.89453125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1704.2768249511719,
+          "peak_host_mib": 1706.6127624511719,
+          "peak_working_mib": 1233.3515625,
+          "working_mib": 1233.28515625
+        },
+        "awake_vs_initial_load_mib": 1.6798248291015625,
+        "base_host_mib": 543.7914199829102,
+        "before_host_mib": 1692.8548583984375,
+        "cycle": 2,
+        "growth_mib": 1149.0634384155273,
+        "raw_recovery_pct": 99.65528792791062,
+        "released_mib": 1145.1024780273438,
+        "wake_s": 0.541002417
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 544.0336074829102,
+          "peak_host_mib": 1721.2222747802734,
+          "peak_working_mib": 110.171875,
+          "working_mib": 109.984375
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1696.4565124511719,
+          "peak_host_mib": 1699.9096145629883,
+          "peak_working_mib": 1234.00390625,
+          "working_mib": 1233.908203125
+        },
+        "awake_vs_initial_load_mib": -6.1404876708984375,
+        "base_host_mib": 547.7523803710938,
+        "before_host_mib": 1704.2768249511719,
+        "cycle": 3,
+        "growth_mib": 1156.5244445800781,
+        "raw_recovery_pct": 100.32154727948996,
+        "released_mib": 1160.2432174682617,
+        "wake_s": 0.368709125
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 551.1274032592773,
+          "peak_host_mib": 1714.831558227539,
+          "peak_working_mib": 109.9765625,
+          "working_mib": 109.8203125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1693.300308227539,
+          "peak_host_mib": 1693.847183227539,
+          "peak_working_mib": 1233.41796875,
+          "working_mib": 1233.3046875
+        },
+        "awake_vs_initial_load_mib": -9.29669189453125,
+        "base_host_mib": 544.0336074829102,
+        "before_host_mib": 1696.4565124511719,
+        "cycle": 4,
+        "growth_mib": 1152.4229049682617,
+        "raw_recovery_pct": 99.38444508992447,
+        "released_mib": 1145.3291091918945,
+        "wake_s": 0.35199975
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 549.9867553710938,
+          "peak_host_mib": 1700.2847518920898,
+          "peak_working_mib": 109.99609375,
+          "working_mib": 109.640625
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1691.5191497802734,
+          "peak_host_mib": 1694.7066497802734,
+          "peak_working_mib": 1233.59375,
+          "working_mib": 1233.375
+        },
+        "awake_vs_initial_load_mib": -11.077850341796875,
+        "base_host_mib": 551.1274032592773,
+        "before_host_mib": 1693.300308227539,
+        "cycle": 5,
+        "growth_mib": 1142.1729049682617,
+        "raw_recovery_pct": 100.09986648109248,
+        "released_mib": 1143.3135528564453,
+        "wake_s": 0.545067542
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 548.7368698120117,
+          "peak_host_mib": 1699.3316955566406,
+          "peak_working_mib": 110.0,
+          "working_mib": 109.6328125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1693.0034103393555,
+          "peak_host_mib": 1693.0815353393555,
+          "peak_working_mib": 1233.48828125,
+          "working_mib": 1233.20703125
+        },
+        "awake_vs_initial_load_mib": -9.593589782714844,
+        "base_host_mib": 549.9867553710938,
+        "before_host_mib": 1691.5191497802734,
+        "cycle": 6,
+        "growth_mib": 1141.5323944091797,
+        "raw_recovery_pct": 100.10949190449641,
+        "released_mib": 1142.7822799682617,
+        "wake_s": 0.524395042
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 542.7524261474609,
+          "peak_host_mib": 1707.5972061157227,
+          "peak_working_mib": 109.85546875,
+          "working_mib": 109.8125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1685.7300872802734,
+          "peak_host_mib": 1685.9878997802734,
+          "peak_working_mib": 1233.30078125,
+          "working_mib": 1233.265625
+        },
+        "awake_vs_initial_load_mib": -16.866912841796875,
+        "base_host_mib": 548.7368698120117,
+        "before_host_mib": 1693.0034103393555,
+        "cycle": 7,
+        "growth_mib": 1144.2665405273438,
+        "raw_recovery_pct": 100.52299385262046,
+        "released_mib": 1150.2509841918945,
+        "wake_s": 0.577827208
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 545.9555740356445,
+          "peak_host_mib": 1693.5035705566406,
+          "peak_working_mib": 110.05078125,
+          "working_mib": 109.6953125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1691.745620727539,
+          "peak_host_mib": 1694.909683227539,
+          "peak_working_mib": 1233.26171875,
+          "working_mib": 1233.193359375
+        },
+        "awake_vs_initial_load_mib": -10.85137939453125,
+        "base_host_mib": 542.7524261474609,
+        "before_host_mib": 1685.7300872802734,
+        "cycle": 8,
+        "growth_mib": 1142.9776611328125,
+        "raw_recovery_pct": 99.71975411269115,
+        "released_mib": 1139.774513244629,
+        "wake_s": 0.603909166
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 543.8149490356445,
+          "peak_host_mib": 1702.8472518920898,
+          "peak_working_mib": 110.21484375,
+          "working_mib": 109.529296875
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1684.7535018920898,
+          "peak_host_mib": 1690.8785018920898,
+          "peak_working_mib": 1233.53125,
+          "working_mib": 1233.2265625
+        },
+        "awake_vs_initial_load_mib": -17.84349822998047,
+        "base_host_mib": 545.9555740356445,
+        "before_host_mib": 1691.745620727539,
+        "cycle": 9,
+        "growth_mib": 1145.7900466918945,
+        "raw_recovery_pct": 100.18682523959606,
+        "released_mib": 1147.9306716918945,
+        "wake_s": 0.56036925
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 542.8774490356445,
+          "peak_host_mib": 1700.8473892211914,
+          "peak_working_mib": 110.234375,
+          "working_mib": 109.689453125
+        },
+        "awake": {
+          "containers": 4,
+          "host_mib": 1680.8628311157227,
+          "peak_host_mib": 1681.987808227539,
+          "peak_working_mib": 1233.6953125,
+          "working_mib": 1233.599609375
+        },
+        "awake_vs_initial_load_mib": -21.734169006347656,
+        "base_host_mib": 543.8149490356445,
+        "before_host_mib": 1684.7535018920898,
+        "cycle": 10,
+        "growth_mib": 1140.9385528564453,
+        "raw_recovery_pct": 100.08216919286782,
+        "released_mib": 1141.8760528564453,
+        "wake_s": 0.409555625
+      }
+    ],
+    "fixture_recovery_at_least_80_pct": true,
+    "last_minus_first_wake_mib": -11.992027282714844,
+    "loaded": {
+      "containers": 4,
+      "host_mib": 1702.5970001220703,
+      "peak_host_mib": 1719.7220916748047,
+      "peak_working_mib": 1233.19921875,
+      "working_mib": 1233.16015625
+    },
+    "median_recovery_pct": 100.0,
+    "median_wake_s": 0.5326987295,
+    "monitor": {
+      "max_probe_ms": 22.156375,
+      "max_swap_mib": 4436.62,
+      "min_swap_mib": 4412.62,
+      "peak_host_mib": 1721.2222747802734,
+      "pressure_codes": [
+        1
+      ],
+      "probes": 2539
+    },
+    "noise": [],
+    "peak_host_mib": 1721.2222747802734,
+    "peak_working_mib": 1234.00390625,
+    "single": {
+      "containers": 2,
+      "host_mib": 546.0726470947266,
+      "peak_host_mib": 546.4867095947266,
+      "peak_working_mib": 109.8203125,
+      "working_mib": 109.8203125
+    },
+    "warm": {
+      "containers": 2,
+      "host_mib": 544.838249206543,
+      "peak_host_mib": 545.549186706543,
+      "peak_working_mib": 109.58984375,
+      "working_mib": 109.580078125
+    }
+  },
+  "duplicated_minus_shared": {
+    "loaded_containers": 1,
+    "loaded_host_mib": 120.17184066772461,
+    "loaded_working_mib": 96.65625,
+    "median_paired_wake_host_mib": 113.84381866455078,
+    "peak_above_single_mib": 108.71112060546875,
+    "peak_host_mib": 123.51585388183594,
+    "single_host_mib": 14.804733276367188
+  },
+  "pair_swap_range_mib": 56.06999999999971,
+  "shared": {
+    "cycles": [
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 526.3070449829102,
+          "peak_host_mib": 1595.128318786621,
+          "peak_working_mib": 110.26171875,
+          "working_mib": 110.08984375
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1573.3391189575195,
+          "peak_host_mib": 1573.7063064575195,
+          "peak_working_mib": 1137.0234375,
+          "working_mib": 1136.85546875
+        },
+        "awake_vs_initial_load_mib": -9.086040496826172,
+        "base_host_mib": 531.2679138183594,
+        "before_host_mib": 1582.4251594543457,
+        "cycle": 1,
+        "growth_mib": 1051.1572456359863,
+        "raw_recovery_pct": 100.47194355136159,
+        "released_mib": 1056.1181144714355,
+        "wake_s": 0.277524875
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 525.5648574829102,
+          "peak_host_mib": 1586.8782272338867,
+          "peak_working_mib": 110.03125,
+          "working_mib": 109.8828125
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1575.987648010254,
+          "peak_host_mib": 1576.018898010254,
+          "peak_working_mib": 1136.6640625,
+          "working_mib": 1136.427734375
+        },
+        "awake_vs_initial_load_mib": -6.437511444091797,
+        "base_host_mib": 526.3070449829102,
+        "before_host_mib": 1573.3391189575195,
+        "cycle": 2,
+        "growth_mib": 1047.0320739746094,
+        "raw_recovery_pct": 100.07088488676212,
+        "released_mib": 1047.7742614746094,
+        "wake_s": 0.264442542
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 533.4555511474609,
+          "peak_host_mib": 1531.1908874511719,
+          "peak_working_mib": 110.02734375,
+          "working_mib": 109.947265625
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1583.4095458984375,
+          "peak_host_mib": 1585.300148010254,
+          "peak_working_mib": 1136.65625,
+          "working_mib": 1136.484375
+        },
+        "awake_vs_initial_load_mib": 0.9843864440917969,
+        "base_host_mib": 525.5648574829102,
+        "before_host_mib": 1575.987648010254,
+        "cycle": 3,
+        "growth_mib": 1050.4227905273438,
+        "raw_recovery_pct": 99.24880783854762,
+        "released_mib": 1042.532096862793,
+        "wake_s": 0.277664584
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 533.8618240356445,
+          "peak_host_mib": 1592.909568786621,
+          "peak_working_mib": 110.01171875,
+          "working_mib": 109.66015625
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1579.753318786621,
+          "peak_host_mib": 1580.065818786621,
+          "peak_working_mib": 1136.8046875,
+          "working_mib": 1136.712890625
+        },
+        "awake_vs_initial_load_mib": -2.6718406677246094,
+        "base_host_mib": 533.4555511474609,
+        "before_host_mib": 1583.4095458984375,
+        "cycle": 4,
+        "growth_mib": 1049.9539947509766,
+        "raw_recovery_pct": 99.96130564860798,
+        "released_mib": 1049.547721862793,
+        "wake_s": 0.273216625
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 543.2914886474609,
+          "peak_host_mib": 1569.3626022338867,
+          "peak_working_mib": 110.11328125,
+          "working_mib": 110.08203125
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1578.7611083984375,
+          "peak_host_mib": 1580.1282958984375,
+          "peak_working_mib": 1136.7890625,
+          "working_mib": 1136.625
+        },
+        "awake_vs_initial_load_mib": -3.664051055908203,
+        "base_host_mib": 533.8618240356445,
+        "before_host_mib": 1579.753318786621,
+        "cycle": 5,
+        "growth_mib": 1045.8914947509766,
+        "raw_recovery_pct": 99.09840890196152,
+        "released_mib": 1036.4618301391602,
+        "wake_s": 0.256733667
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 533.6586532592773,
+          "peak_host_mib": 1588.1596374511719,
+          "peak_working_mib": 110.03515625,
+          "working_mib": 109.58984375
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1579.7064895629883,
+          "peak_host_mib": 1579.7221145629883,
+          "peak_working_mib": 1136.57421875,
+          "working_mib": 1136.3515625
+        },
+        "awake_vs_initial_load_mib": -2.718669891357422,
+        "base_host_mib": 543.2914886474609,
+        "before_host_mib": 1578.7611083984375,
+        "cycle": 6,
+        "growth_mib": 1035.4696197509766,
+        "raw_recovery_pct": 100.93028662593696,
+        "released_mib": 1045.1024551391602,
+        "wake_s": 0.287782959
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 534.6743011474609,
+          "peak_host_mib": 1565.597023010254,
+          "peak_working_mib": 110.24609375,
+          "working_mib": 109.787109375
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1574.768943786621,
+          "peak_host_mib": 1576.7220458984375,
+          "peak_working_mib": 1136.609375,
+          "working_mib": 1136.60546875
+        },
+        "awake_vs_initial_load_mib": -7.656215667724609,
+        "base_host_mib": 533.6586532592773,
+        "before_host_mib": 1579.7064895629883,
+        "cycle": 7,
+        "growth_mib": 1046.047836303711,
+        "raw_recovery_pct": 99.9029061718848,
+        "released_mib": 1045.0321884155273,
+        "wake_s": 0.291276833
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 539.9868698120117,
+          "peak_host_mib": 1583.815818786621,
+          "peak_working_mib": 110.2578125,
+          "working_mib": 109.88671875
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1576.2612113952637,
+          "peak_host_mib": 1577.3002853393555,
+          "peak_working_mib": 1136.80859375,
+          "working_mib": 1136.494140625
+        },
+        "awake_vs_initial_load_mib": -6.163948059082031,
+        "base_host_mib": 534.6743011474609,
+        "before_host_mib": 1574.768943786621,
+        "cycle": 8,
+        "growth_mib": 1040.0946426391602,
+        "raw_recovery_pct": 99.48922257198916,
+        "released_mib": 1034.7820739746094,
+        "wake_s": 0.324380667
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 538.1430969238281,
+          "peak_host_mib": 1589.1284790039062,
+          "peak_working_mib": 110.20703125,
+          "working_mib": 109.7265625
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1570.6128540039062,
+          "peak_host_mib": 1580.878433227539,
+          "peak_working_mib": 1136.81640625,
+          "working_mib": 1136.703125
+        },
+        "awake_vs_initial_load_mib": -11.812305450439453,
+        "base_host_mib": 539.9868698120117,
+        "before_host_mib": 1576.2612113952637,
+        "cycle": 9,
+        "growth_mib": 1036.274341583252,
+        "raw_recovery_pct": 100.17792324041977,
+        "released_mib": 1038.1181144714355,
+        "wake_s": 0.435537167
+      },
+      {
+        "asleep": {
+          "containers": 2,
+          "host_mib": 522.3852157592773,
+          "peak_host_mib": 1574.7066497802734,
+          "peak_working_mib": 110.2421875,
+          "working_mib": 109.83203125
+        },
+        "awake": {
+          "containers": 3,
+          "host_mib": 1565.1908874511719,
+          "peak_host_mib": 1569.2533874511719,
+          "peak_working_mib": 1136.6796875,
+          "working_mib": 1136.3828125
+        },
+        "awake_vs_initial_load_mib": -17.234272003173828,
+        "base_host_mib": 538.1430969238281,
+        "before_host_mib": 1570.6128540039062,
+        "cycle": 10,
+        "growth_mib": 1032.4697570800781,
+        "raw_recovery_pct": 101.52623174252732,
+        "released_mib": 1048.227638244629,
+        "wake_s": 0.419802125
+      }
+    ],
+    "fixture_recovery_at_least_80_pct": true,
+    "last_minus_first_wake_mib": -8.148231506347656,
+    "loaded": {
+      "containers": 3,
+      "host_mib": 1582.4251594543457,
+      "peak_host_mib": 1597.6751708984375,
+      "peak_working_mib": 1136.80078125,
+      "working_mib": 1136.50390625
+    },
+    "median_recovery_pct": 99.98065282430399,
+    "median_wake_s": 0.2827237715,
+    "monitor": {
+      "max_probe_ms": 80.787667,
+      "max_swap_mib": 4468.69,
+      "min_swap_mib": 4436.62,
+      "peak_host_mib": 1597.7064208984375,
+      "pressure_codes": [
+        1
+      ],
+      "probes": 2537
+    },
+    "noise": [],
+    "peak_host_mib": 1597.7064208984375,
+    "peak_working_mib": 1137.0234375,
+    "single": {
+      "containers": 2,
+      "host_mib": 531.2679138183594,
+      "peak_host_mib": 531.6272888183594,
+      "peak_working_mib": 109.7890625,
+      "working_mib": 109.78515625
+    },
+    "warm": {
+      "containers": 2,
+      "host_mib": 528.9944763183594,
+      "peak_host_mib": 529.4397888183594,
+      "peak_working_mib": 109.8125,
+      "working_mib": 109.57421875
+    }
+  },
+  "smoke": false
+}

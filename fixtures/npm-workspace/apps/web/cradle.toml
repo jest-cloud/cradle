@@ -1,0 +1,5 @@
+version = 1
+
+# Names only. Put the values in .env.cradle next to this file.
+[app]
+env = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]

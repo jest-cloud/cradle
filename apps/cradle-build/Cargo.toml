@@ -1,0 +1,30 @@
+[package]
+name = "cradle-build"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+default-run = "cradle-build"
+
+[dependencies]
+cradle-core.workspace = true
+cradle-engine.workspace = true
+cradle-gateway.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tao.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+wry.workspace = true
+tray-icon = { version = "0.27", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true

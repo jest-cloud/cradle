@@ -1,0 +1,655 @@
+//! Only normalized, approved service placements reach the private engine. Host
+//! paths, published Compose ports and project environment files are never used.
+use super::diagnostics::ServiceFailure;
+use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
+use crate::{
+    compose::{Health, Placement},
+    tenants::Access,
+};
+use anyhow::{Context, Result, ensure};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+async fn check_health<F: Future<Output = bool>>(
+    vm: &Machine,
+    cancelled: impl Fn() -> F,
+    service: &str,
+    id: &str,
+    health: &Health,
+    remaining: &mut Duration,
+) -> Result<()> {
+    let timeout = Health::seconds(&health.timeout, 3)?;
+    let interval = Duration::from_secs(Health::seconds(&health.interval, 1)?);
+    let attempts = health.retries.unwrap_or(10);
+    let mut cmd = vec!["exec", id];
+    cmd.extend(health.test[1..].iter().map(String::as_str));
+    let started = Instant::now();
+    let ready = tokio::time::timeout(*remaining, async {
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                tokio::time::sleep(interval).await;
+            }
+            if cancelled().await {
+                return false;
+            }
+            if vm.engine_timeout(&cmd, timeout).await.is_ok() {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    if !ready {
+        return Err(anyhow::anyhow!("Compose healthcheck failed")
+            .context(ServiceFailure(service.to_owned())));
+    }
+    *remaining = remaining.saturating_sub(started.elapsed());
+    Ok(())
+}
+
+// Probe inside the container. Internal ports never need to be published.
+// Arguments are passed as fixed argv. No project text enters a shell.
+async fn http_ready<F: Future<Output = bool>>(
+    vm: &Machine,
+    cancelled: impl Fn() -> F,
+    id: &str,
+    name: &str,
+    port: u16,
+    path: &str,
+    remaining: &mut Duration,
+) -> Result<()> {
+    let url = format!("http://127.0.0.1:{port}{path}");
+    let started = Instant::now();
+    let probe = async {
+        for _ in 0..15 {
+            for command in [
+                vec![
+                    "exec",
+                    id,
+                    "curl",
+                    "-qfsS",
+                    "--noproxy",
+                    "*",
+                    "--max-time",
+                    "2",
+                    "-o",
+                    "/dev/null",
+                    &url,
+                ],
+                vec!["exec", id, "wget", "-q", "-T", "2", "-O", "/dev/null", &url],
+                vec![
+                    "exec",
+                    id,
+                    "node",
+                    "-e",
+                    "fetch(process.argv[1],{redirect:'error',signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+                    &url,
+                ],
+            ] {
+                if cancelled().await {
+                    return false;
+                }
+                if vm.engine_timeout(&command, 4).await.is_ok() {
+                    return true;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        false
+    };
+    ensure!(
+        tokio::time::timeout(*remaining, probe)
+            .await
+            .unwrap_or(false),
+        "HTTP readiness failed for {name}. Verify the path and curl, wget or Node in the image."
+    );
+    *remaining = remaining.saturating_sub(started.elapsed());
+    Ok(())
+}
+fn private_volume(info: &serde_json::Value, owner: &str) -> bool {
+    info["Labels"]["cradle.owner"] == owner
+        && info["Driver"] == "local"
+        && info.get("Options").is_some_and(|opts| {
+            opts.is_null() || opts.as_object().is_some_and(|map| map.is_empty())
+        })
+}
+
+#[derive(Default)]
+pub(super) struct Graph {
+    grants: BTreeMap<(String, String), crate::tenants::Grant>,
+    // Exact container ID, then the active environment IDs using it.
+    pub(super) nodes: BTreeMap<String, (String, BTreeSet<String>)>,
+    pub(super) networks: BTreeMap<String, (String, Vec<String>)>,
+}
+impl Graph {
+    fn add(&mut self, env: &str, key: &str, id: &str) -> Result<()> {
+        let (existing, clients) = self
+            .nodes
+            .entry(key.into())
+            .or_insert_with(|| (id.into(), BTreeSet::new()));
+        ensure!(
+            existing == id && clients.insert(env.into()),
+            "Compose ownership conflict"
+        );
+        self.networks.get_mut(env).unwrap().1.push(key.into());
+        Ok(())
+    }
+    pub(super) fn restore(
+        &mut self,
+        p: &Project,
+        b: &super::Binding,
+        root: &std::path::Path,
+    ) -> Result<()> {
+        let env = p.env();
+        self.networks
+            .insert(env.clone(), (b.network.clone(), vec![]));
+        let rows = p.compose.as_ref().unwrap().plan(p, &b.private);
+        let access = Access::new(root, p, &rows)?;
+        for row in rows {
+            if let Some(grant) = access
+                .account(&row.service)
+                .and_then(|account| account.grant())
+            {
+                self.grants.insert((env.clone(), row.key.clone()), grant);
+            }
+            self.add(&env, &row.key, &b.containers[&row.key])?;
+        }
+        Ok(())
+    }
+}
+// The engine has forgotten volatile adapter credentials. Reinstall every
+// consumer's scoped grant before bringing project processes back online.
+pub(super) async fn restart(
+    vm: &Machine,
+    root: &std::path::Path,
+    p: &Project,
+    b: &super::Binding,
+    started: &mut BTreeSet<String>,
+) -> Result<()> {
+    let r = p.compose.as_ref().unwrap();
+    let mut rows = r.plan(p, &b.private);
+    if !r.adapters.is_empty() {
+        ensure!(root.join("adapter.key").is_file());
+    }
+    let access = Access::new(root, p, &rows)?;
+    rows.sort_by_key(|r| access.account(&r.service).is_none());
+    let mut remaining = Duration::from_secs(120);
+    let mut pending = BTreeMap::new();
+    for row in rows {
+        for dep in r.health_dependencies(&row.service) {
+            if let Some((id, health)) = pending.remove(dep) {
+                check_health(
+                    vm,
+                    || std::future::ready(false),
+                    dep,
+                    id,
+                    health,
+                    &mut remaining,
+                )
+                .await?;
+            }
+        }
+        let id = b
+            .containers
+            .get(&row.key)
+            .context("Missing service binding")?
+            .as_str();
+        super::restart::start(vm, started, id).await?;
+        if let Some(account) = access.account(&row.service) {
+            account.provision(vm, id).await?;
+        }
+        if let Some((port, path)) = r.probe(&row) {
+            http_ready(
+                vm,
+                || std::future::ready(false),
+                id,
+                &row.service,
+                *port,
+                path,
+                &mut remaining,
+            )
+            .await?;
+        }
+        if let Some(health) = r.health(&row.service) {
+            pending.insert(row.service, (id, health));
+        }
+    }
+    for (name, (id, health)) in pending {
+        check_health(
+            vm,
+            || std::future::ready(false),
+            &name,
+            id,
+            health,
+            &mut remaining,
+        )
+        .await?;
+    }
+    Ok(())
+}
+async fn create(
+    vm: &Machine,
+    p: &Project,
+    row: &Placement,
+    network: &str,
+    access: &Access,
+    provision: &mut Provision<'_, impl StartJournal>,
+) -> Result<String> {
+    let recipe = p.compose.as_ref().unwrap();
+    let (source, cmd) = recipe.command(&row.service);
+    let built;
+    let shared = recipe.catalog_image(row);
+    let stage = if shared.is_some() {
+        None
+    } else {
+        recipe.stage_build(&p.root, &row.service)?
+    };
+    let image = if let Some(stage) = stage {
+        let folder = stage.path().to_str().context("Invalid staged directory")?;
+        built = vm
+            .engine_timeout(&["build", "--network=none", "--quiet", folder], 240)
+            .await
+            .context("Compose build failed")?;
+        ensure!(
+            built.starts_with("sha256:") && built.len() == 71,
+            "Build did not return an image ID"
+        );
+        &built
+    } else {
+        let source = shared.unwrap_or(source);
+        if vm
+            .engine(&["image", "inspect", "--format", "{{.Id}}", source])
+            .await
+            .is_err()
+        {
+            vm.engine_timeout(&["pull", source], 180).await?;
+        }
+        source
+    };
+    if let Some(live) = recipe.live_reload.get(&row.service) {
+        let workdir = vm
+            .engine(&["image", "inspect", "-f", "{{.Config.WorkingDir}}", image])
+            .await?;
+        ensure!(
+            workdir == live.target,
+            "Live reload target must match the image WORKDIR"
+        );
+    }
+    let implicit: serde_json::Value = serde_json::from_str(
+        &vm.engine(&[
+            "image",
+            "inspect",
+            "--format",
+            "{{json .Config.Volumes}}",
+            image,
+        ])
+        .await?,
+    )?;
+    let account = access.account(&row.service);
+    let mut covered: BTreeSet<_> = recipe
+        .mounts(&row.service)
+        .map(|(_, target)| target)
+        .collect();
+    if let Some(tenant) = account {
+        covered.extend(tenant.volumes());
+    }
+    ensure!(
+        implicit.is_null()
+            || implicit
+                .as_object()
+                .is_some_and(|obj| obj.keys().all(|k| covered.contains(k.as_str()))),
+        "Declare private named volumes for each image volume"
+    );
+    let mut mounts = Vec::new();
+    let mut storage: Vec<_> = recipe
+        .mounts(&row.service)
+        .map(|(source, target)| {
+            (
+                format!("cradle-{}-{source}", p.env()),
+                target,
+                p.identity.clone(),
+            )
+        })
+        .collect();
+    if let Some(tenant) = account {
+        for target in tenant.volumes() {
+            let owner = crate::project::hash(format!("adapter-{}-{target}", row.key));
+            storage.push((format!("cradle-data-{}", &owner[..32]), *target, owner));
+        }
+    }
+    for (volume, target, identity) in storage {
+        let owner = format!("cradle.owner={identity}");
+        vm.engine(&["volume", "create", "--label", &owner, &volume])
+            .await?;
+        let info = vm
+            .engine(&["volume", "inspect", "--format", "{{json .}}", &volume])
+            .await?;
+        ensure!(
+            private_volume(&serde_json::from_str(&info)?, &identity),
+            "Unexpected volume ownership, driver or options"
+        );
+        mounts.push(format!("type=volume,source={volume},target={target}"));
+    }
+    let limit = format!("{}m", row.cost);
+    let label = format!("cradle.placement={}", row.key);
+    let mut args = vec![
+        "--label",
+        &label,
+        "--memory",
+        &limit,
+        "--pids-limit",
+        "180",
+        "--security-opt",
+        "no-new-privileges",
+        "--cap-drop",
+        "ALL",
+    ];
+    // The official Mongo entrypoint execs mongod after its private bootstrap.
+    // Keep that process as PID 1 so readiness cannot match the temporary daemon.
+    if account.is_none_or(|a| a.adapter != crate::tenants::Adapter::MongoDatabase) {
+        args.push("--init");
+    }
+    if row.scope == "worktree" {
+        args.extend(["--network", network, "--network-alias", &row.service]);
+    } else {
+        // Docker resolves HostConfig.NetworkMode on every future attach.
+        // A provider can outlive the first checkout's network. Use a stable
+        // mode at create time, then detach the default network BEFORE start.
+        args.extend(["--network", "bridge"]);
+    }
+    let publication;
+    if row.service == recipe.web {
+        publication = cradle_engine::machine::publication(recipe.port)?;
+        args.extend(["--publish", &publication]);
+    }
+    for mount in &mounts {
+        args.extend(["--mount", mount]);
+    }
+    let env = access.env(recipe, &row.service)?;
+    if let Some(env) = &env {
+        args.extend([
+            "--env-file",
+            env.path().to_str().context("Invalid environment path")?,
+        ]);
+    }
+    if let Some(account) = account {
+        args.extend(account.options());
+        args.push(image);
+        args.extend(account.command());
+    } else {
+        args.push(image);
+        args.extend(cmd.iter().map(String::as_str));
+    }
+    provision.container(vm, &row.key, &args).await
+}
+impl super::Pool {
+    pub(super) async fn sync_compose(
+        &self,
+        p: &Project,
+        worker: &Worker,
+        new: &Snapshot,
+    ) -> Result<()> {
+        let recipe = p.compose.as_ref().unwrap();
+        let env = p.env();
+        let mut uploads = Vec::new();
+        // Live reload is only allowed on permanent worktree placements.
+        // Overrides and changes in catalog selection cannot opt a provider in.
+        for row in recipe.plan(p, &[]) {
+            if let Some(stage) =
+                recipe.stage_live(&p.root, &row.service, new, Some(&worker.files))?
+            {
+                ensure!(row.scope == "worktree");
+                uploads.push((row.key, &recipe.live_reload[&row.service].target, stage));
+            }
+        }
+        ensure!(
+            !uploads.is_empty() && &p.sources()? == new,
+            "Source changed during staging"
+        );
+        let guard = self.inner.lock().await;
+        let rt = guard.as_ref().context("VM stopped")?;
+        ensure!(rt.active.get(&env) == Some(&worker.id));
+        for (key, target, stage) in uploads {
+            let (id, users) = rt
+                .compose
+                .nodes
+                .get(&key)
+                .context("Missing private container")?;
+            ensure!(
+                users.len() == 1 && users.contains(&env),
+                "Unexpected source recipient"
+            );
+            super::upload_snapshot(&rt.vm, stage.path(), id, target).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Runtime {
+    pub(super) async fn launch_compose(
+        &mut self,
+        p: &Project,
+        files: Snapshot,
+        private: &[String],
+        root: &std::path::Path,
+        provision: &mut Provision<'_, impl StartJournal>,
+    ) -> Result<Worker> {
+        let r = p.compose.as_ref().unwrap();
+        let env = p.env();
+        ensure!(
+            !self.compose.networks.contains_key(&env),
+            "Environment already present"
+        );
+        let mut rows = r.plan(p, private);
+        let access = Access::new(root, p, &rows)?;
+        // The fresh environment network has no clients during bootstrap.
+        // Adapters are leaves. Authenticate them before starting *any* project
+        // container, including unrelated services on this network.
+        rows.sort_by_key(|row| access.account(&row.service).is_none());
+        let network = provision
+            .network(&self.vm, &["--label", "cradle=compose"])
+            .await?;
+        self.compose
+            .networks
+            .insert(env.clone(), (network.clone(), vec![]));
+        let mut primary = None;
+        let mut pending: BTreeMap<String, (String, &Health)> = BTreeMap::new();
+        let mut remaining = Duration::from_secs(120);
+        for row in rows {
+            ensure!(!provision.cancelled().await, "Start cancelled");
+            // A service_started dependency can require its consumer to be
+            // running before it becomes healthy. Only service_healthy gates
+            // the consumer. All other checks gate the completed environment.
+            for dep in r.health_dependencies(&row.service) {
+                if let Some((id, health)) = pending.remove(dep) {
+                    check_health(
+                        &self.vm,
+                        || provision.cancelled(),
+                        dep,
+                        &id,
+                        health,
+                        &mut remaining,
+                    )
+                    .await?;
+                }
+            }
+            let id = async {
+                let id = if let Some((id, _)) = self.compose.nodes.get(&row.key) {
+                    let id = id.clone();
+                    self.verify_dormant(&row.key, &id).await?;
+                    ensure!(
+                        self.vm
+                            .engine(&["inspect", "-f", "{{.State.Running}}", &id])
+                            .await?
+                            == "true"
+                    );
+                    // A grant can outlive this network. Record its identity and the
+                    // exact borrowed container before making either change.
+                    let account = access.account(&row.service);
+                    let grant = account.and_then(|a| a.grant());
+                    provision.borrow(&row.key, &id, grant.clone()).await?;
+                    self.vm
+                        .engine(&["network", "connect", "--alias", &row.service, &network, &id])
+                        .await?;
+                    self.compose.add(&env, &row.key, &id)?;
+                    // Attachment alone does not grant access. No application has
+                    // started. Arm local cleanup even if provisioning later fails
+                    // after the server installed the user but before verification.
+                    if let Some(grant) = grant {
+                        self.compose
+                            .grants
+                            .insert((env.clone(), row.key.clone()), grant);
+                    }
+                    if let Some(account) = account {
+                        account.provision(&self.vm, &id).await?;
+                    }
+                    id
+                } else {
+                    let id = create(&self.vm, p, &row, &network, &access, provision).await?;
+                    self.compose.add(&env, &row.key, &id)?;
+                    if row.scope != "worktree" {
+                        self.vm
+                            .engine(&["network", "connect", "--alias", &row.service, &network, &id])
+                            .await?;
+                        self.vm
+                            .engine(&["network", "disconnect", "bridge", &id])
+                            .await?;
+                        let nets = self
+                            .vm
+                            .engine(&[
+                                "container",
+                                "inspect",
+                                "-f",
+                                "{{json .NetworkSettings.Networks}}",
+                                &id,
+                            ])
+                            .await?;
+                        let links: BTreeMap<String, serde::de::IgnoredAny> =
+                            serde_json::from_str(&nets)?;
+                        ensure!(
+                            links.len() == 1 && links.contains_key(&env),
+                            "Unexpected shared provider network"
+                        );
+                    }
+                    if let Some(stage) = r.stage_live(&p.root, &row.service, &files, None)? {
+                        ensure!(
+                            row.scope == "worktree" && p.sources()? == files,
+                            "Source changed after planning"
+                        );
+                        super::upload_snapshot(
+                            &self.vm,
+                            stage.path(),
+                            &id,
+                            &r.live_reload[&row.service].target,
+                        )
+                        .await?;
+                    }
+                    self.vm.engine(&["start", &id]).await?;
+                    if let Some(account) = access.account(&row.service) {
+                        account.provision(&self.vm, &id).await?;
+                        if let Some(grant) = account.grant() {
+                            self.compose
+                                .grants
+                                .insert((env.clone(), row.key.clone()), grant);
+                        }
+                    }
+                    id
+                };
+                if let Some((port, path)) = r.probe(&row) {
+                    http_ready(
+                        &self.vm,
+                        || provision.cancelled(),
+                        &id,
+                        &row.service,
+                        *port,
+                        path,
+                        &mut remaining,
+                    )
+                    .await?;
+                }
+                anyhow::Ok(id)
+            }
+            .await
+            .with_context(|| ServiceFailure(row.service.clone()))?;
+
+            if let Some(health) = r.health(&row.service) {
+                pending.insert(row.service.clone(), (id.clone(), health));
+            }
+            if row.service == r.web {
+                primary = Some(id);
+            }
+        }
+        for (name, (id, health)) in pending {
+            check_health(
+                &self.vm,
+                || provision.cancelled(),
+                &name,
+                &id,
+                health,
+                &mut remaining,
+            )
+            .await?;
+        }
+        let id = primary.context("Missing app service")?;
+        let port = self.vm.published_port(&id, r.port).await?;
+        self.active.insert(env, id.clone());
+        Ok(Worker { id, files, port })
+    }
+    pub(super) async fn stop_compose(&mut self, p: &Project) -> Result<()> {
+        let env = p.env();
+        let Some((network, keys)) = self.compose.networks.get_mut(&env) else {
+            return Ok(());
+        };
+        while let Some(key) = keys.last() {
+            let (id, users) = self
+                .compose
+                .nodes
+                .get_mut(key)
+                .context("Missing provider")?;
+            ensure!(users.contains(&env));
+            // Consumer containers leave first. Revoke this identity before
+            // relinquishing a provider that might stay live for another user.
+            let member = (env.clone(), key.clone());
+            if let Some(grant) = self.compose.grants.get(&member) {
+                grant.revoke(&self.vm, id).await?;
+                self.compose.grants.remove(&member);
+            }
+            if users.len() == 1 && !self.grace.providers.contains_key(key) {
+                self.vm.engine(&["stop", "-t", "8", id]).await?;
+                self.vm.engine(&["container", "rm", id]).await?;
+                self.compose.nodes.remove(key);
+            } else {
+                self.vm
+                    .engine(&["network", "disconnect", network, id])
+                    .await?;
+                users.remove(&env);
+            }
+            keys.pop();
+        }
+        self.vm.engine(&["network", "rm", network]).await?;
+        self.compose.networks.remove(&env);
+        self.active.remove(&env);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_volume;
+    use serde_json::json;
+
+    #[test]
+    fn private_volumes_must_be_plain_local_storage() {
+        let mut info =
+            json!({"Labels": {"cradle.owner": "approved"}, "Driver": "local", "Options": null});
+        assert!(private_volume(&info, "approved"));
+        assert!(!private_volume(&info, "other"));
+        info["Options"] = json!({"o": "bind", "device": "/tmp"});
+        assert!(!private_volume(&info, "approved"));
+        info["Options"] = json!({});
+        assert!(private_volume(&info, "approved"));
+        info["Driver"] = json!("plugin");
+        assert!(!private_volume(&info, "approved"));
+    }
+}

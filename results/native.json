@@ -1,0 +1,122 @@
+{
+  "backend": "macOS processes",
+  "port": 55656,
+  "elapsed_ms": 279,
+  "shared": 29440,
+  "private": 29444,
+  "launches": 13,
+  "stopped": 13,
+  "wss": true,
+  "steps": [
+    {
+      "name": "Ledger main",
+      "count": 6,
+      "footprint": 13241200,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442
+      }
+    },
+    {
+      "name": "Letters joins",
+      "count": 7,
+      "footprint": 15502672,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "Private PDF",
+      "count": 10,
+      "footprint": 89363256,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/invoices/api": 29445,
+        "tree/ledger/invoices/pdf": 29444,
+        "tree/ledger/invoices/web": 29446,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "Invoices sleeps",
+      "count": 7,
+      "footprint": 15879504,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "Two requests, one wake",
+      "count": 10,
+      "footprint": 90018640,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/invoices/api": 29449,
+        "tree/ledger/invoices/pdf": 29447,
+        "tree/ledger/invoices/web": 29450,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "Private services stop",
+      "count": 7,
+      "footprint": 16207184,
+      "instances": {
+        "project/ledger/assets": 29437,
+        "provider/cache": 29438,
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/ledger/main/api": 29441,
+        "tree/ledger/main/web": 29442,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "Letters only",
+      "count": 3,
+      "footprint": 6931896,
+      "instances": {
+        "provider/documents": 29439,
+        "provider/pdf-v8": 29440,
+        "tree/letters/main/web": 29443
+      }
+    },
+    {
+      "name": "All asleep",
+      "count": 0,
+      "footprint": 0,
+      "instances": {}
+    }
+  ],
+  "origins": [
+    "https://web-ledger-main.localhost:55656",
+    "https://web-letters-main.localhost:55656",
+    "https://web-ledger-invoices.localhost:55656"
+  ]
+}

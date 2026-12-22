@@ -1,0 +1,536 @@
+//! A reviewed subset of the Compose model. Never invoke Compose on a checkout
+//! to discover it: includes, env files and host interpolation must not run.
+#[path = "compose_bindings.rs"]
+mod bindings;
+#[path = "catalog.rs"]
+pub mod catalog;
+#[path = "compose_inputs.rs"]
+mod inputs;
+#[path = "compose_links.rs"]
+mod links;
+#[path = "compose_live.rs"]
+mod live;
+use crate::project::{Project, hash};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+type Map<T> = BTreeMap<String, T>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    services: Map<serde_yaml_ng::Value>,
+    #[serde(default)]
+    volumes: Map<Option<Map<serde_yaml_ng::Value>>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged, deny_unknown_fields)]
+enum Build {
+    Short(String),
+    Long { context: String },
+}
+impl Build {
+    fn context(&self) -> &str {
+        match self {
+            Self::Short(c) | Self::Long { context: c } => c,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    condition: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Health {
+    pub test: Vec<String>,
+    pub retries: Option<u32>,
+    pub interval: Option<String>,
+    pub timeout: Option<String>,
+}
+impl Health {
+    pub fn seconds(value: &Option<String>, default: u64) -> Result<u64> {
+        let Some(s) = value else { return Ok(default) };
+        let n = s
+            .strip_suffix('s')
+            .and_then(|v| v.parse().ok())
+            .filter(|v| (1..=15).contains(v))
+            .context("Choose healthcheck times from 1s to 15s")?;
+        Ok(n)
+    }
+}
+fn pinned(input: &str) -> bool {
+    input.split_once("@sha256:").is_some_and(|(image, digest)| {
+        digest.len() == 64
+            && digest.bytes().all(|c| c.is_ascii_hexdigit())
+            && image.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && image
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c))
+    })
+}
+fn zero(n: &usize) -> bool {
+    *n == 0
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Service {
+    #[serde(default)]
+    image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build: Option<Build>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inputs: Option<String>,
+    #[serde(default, skip_serializing_if = "zero")]
+    count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    volumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    healthcheck: Option<Health>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    healthy: Vec<String>,
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    ports: Vec<String>,
+    #[serde(default)]
+    expose: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    version: u16,
+    project: String,
+    compose: Vec<String>,
+    entrypoints: Vec<String>,
+    #[serde(default)]
+    services: Map<PolicyRow>,
+    #[serde(default)]
+    checks: Map<catalog::Check>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyRow {
+    live_reload: Option<live::LiveReload>,
+    scope: Option<String>,
+    estimate_mib: Option<u64>,
+    port: Option<u16>,
+    state: Option<String>,
+    provider: Option<String>,
+    ready: Option<String>,
+    route: Option<String>,
+    private_ready: Option<String>,
+    #[serde(default)]
+    private_on: Vec<String>,
+    #[serde(default)]
+    env: Map<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub live_reload: Map<live::LiveReload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<links::Link>,
+    #[serde(default, skip_serializing_if = "catalog::Rules::empty")]
+    pub rules: catalog::Rules,
+    pub web: String,
+    pub port: u16,
+    order: Vec<String>,
+    services: Map<Service>,
+    provider: Map<(String, String)>,
+    cost: Map<u64>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub adapters: Map<crate::tenants::Adapter>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub bindings: Map<Map<String>>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub service: String,
+    pub scope: String,
+    pub key: String,
+    pub cost: u64,
+}
+fn valid(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.as_bytes()[0].is_ascii_lowercase()
+        && s.bytes()
+            .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
+}
+fn parse_port(value: &str) -> Result<u16> {
+    ensure!(
+        value.split(':').count() <= 2
+            && value
+                .split(':')
+                .all(|s| s.parse::<u16>().is_ok_and(|v| v > 0)),
+        "Use a single TCP port or host:container"
+    );
+    Ok(value.rsplit(':').next().unwrap().parse()?)
+}
+impl Recipe {
+    pub fn parse(yaml: &str, policy: Option<&str>, project: &str, repo: &str) -> Result<Self> {
+        Self::with_catalog(yaml, policy, project, repo, None)
+    }
+    pub fn with_catalog(
+        yaml: &str,
+        policy: Option<&str>,
+        project: &str,
+        repo: &str,
+        catalog: Option<&str>,
+    ) -> Result<Self> {
+        ensure!(
+            yaml.len() <= 262144 && !yaml.contains('$'),
+            "Compose interpolation and large manifests are unsupported"
+        );
+        let doc: Document = serde_yaml_ng::from_str(yaml)
+            .context("Review Compose services and remove unsupported top-level fields")?;
+        ensure!(
+            (1..=32).contains(&doc.services.len()),
+            "Choose 1 to 32 services"
+        );
+        let mut services = Map::new();
+        let mut exposed = Vec::new();
+        for (name, options) in &doc.volumes {
+            ensure!(
+                valid(name) && options.as_ref().is_none_or(Map::is_empty),
+                "Volume {name} must be a local named volume without options"
+            );
+        }
+        for (name, mut value) in doc.services {
+            ensure!(valid(&name), "Unsupported service name {name}");
+            for reserved in ["inputs", "count", "healthy"] {
+                ensure!(
+                    value.get(reserved).is_none(),
+                    "Unsupported Compose field in {name}"
+                );
+            }
+            let mut healthy = Vec::new();
+            if value.get("depends_on").is_some_and(|v| v.is_mapping()) {
+                let deps: Map<Dependency> =
+                    serde_yaml_ng::from_value(std::mem::take(&mut value["depends_on"]))?;
+                for (dep, row) in &deps {
+                    ensure!(
+                        matches!(
+                            row.condition.as_str(),
+                            "service_started" | "service_healthy"
+                        ),
+                        "Unsupported dependency condition for {name}"
+                    );
+                    if row.condition == "service_healthy" {
+                        healthy.push(dep.clone());
+                    }
+                }
+                value["depends_on"] =
+                    serde_yaml_ng::to_value(deps.into_keys().collect::<Vec<_>>())?;
+            }
+            let mut svc: Service=serde_yaml_ng::from_value(value).with_context(||format!("Unsupported Compose fields for {name}. Review the service and its dependencies."))?;
+            svc.healthy = healthy;
+            ensure!(
+                (svc.build.is_none() && pinned(&svc.image))
+                    || (svc.build.is_some() && svc.image.is_empty()),
+                "Select one pinned image or local build for {name}"
+            );
+            let mut targets = BTreeSet::new();
+            for item in &svc.volumes {
+                let (source, dest) = item.split_once(':').context("Use volume:/absolute/path")?;
+                ensure!(
+                    doc.volumes.contains_key(source)
+                        && dest.starts_with('/')
+                        && dest.len() > 1
+                        && dest[1..].split('/').all(|p| !p.is_empty()
+                            && p != "."
+                            && p != ".."
+                            && p.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+                        && targets.insert(dest),
+                    "Unsafe or undeclared named volume for {name}"
+                );
+            }
+            if let Some(h) = &svc.healthcheck {
+                ensure!(
+                    h.test.len() >= 2
+                        && h.test[0] == "CMD"
+                        && !h.test[1].is_empty()
+                        && h.test.iter().all(|v| !v.contains('\0'))
+                        && (1..=30).contains(&h.retries.unwrap_or(10)),
+                    "Use a CMD healthcheck with 1 to 30 attempts for {name}"
+                );
+                Health::seconds(&h.interval, 1)?;
+                Health::seconds(&h.timeout, 3)?;
+            }
+            ensure!(
+                svc.command.iter().all(|s| !s.contains('\0')),
+                "Invalid argv for {name}"
+            );
+            for item in &svc.expose {
+                parse_port(item)?;
+            }
+            for item in &svc.ports {
+                exposed.push((name.clone(), parse_port(item)?));
+            }
+            services.insert(name, svc);
+        }
+        let config = policy.map(toml::from_str::<Policy>).transpose()?;
+        let (web, port) = if let Some(conf) = &config {
+            ensure!(
+                conf.version == 1
+                    && conf.project == project
+                    && valid(project)
+                    && conf.compose == ["compose.yaml"]
+                    && conf.entrypoints.len() == 1,
+                "Review project, entrypoint and compose.yaml in cradle.toml"
+            );
+            let web = conf.entrypoints[0].clone();
+            let port = conf
+                .services
+                .get(&web)
+                .and_then(|v| v.port)
+                .or_else(|| exposed.iter().find(|(n, _)| n == &web).map(|v| v.1))
+                .context("Missing HTTP port")?;
+            (web, port)
+        } else {
+            ensure!(
+                exposed.len() == 1,
+                "Choose one HTTP app port in compose.yaml or add a reviewed cradle.toml"
+            );
+            exposed[0].clone()
+        };
+        ensure!(
+            port > 0
+                && services.contains_key(&web)
+                && exposed.iter().all(|(n, v)| n == &web && *v == port),
+            "Only the selected app service may publish a port"
+        );
+        for (name, s) in &services {
+            for dep in &s.healthy {
+                ensure!(
+                    services.get(dep).is_some_and(|v| v.healthcheck.is_some()),
+                    "Service {name} requires a CMD healthcheck on {dep}"
+                );
+            }
+        }
+        let mut order: Vec<String> = Vec::new();
+        while order.len() < services.len() {
+            let (name, _) = services
+                .iter()
+                .find(|(n, s)| !order.contains(n) && s.depends_on.iter().all(|d| order.contains(d)))
+                .context("Missing Compose dependency or dependency cycle")?;
+            order.push(name.clone());
+        }
+        let mut recipe = Self {
+            live_reload: Map::new(),
+            link: None,
+            web,
+            port,
+            services,
+            order,
+            provider: Map::new(),
+            cost: Map::new(),
+            rules: Default::default(),
+            adapters: Map::new(),
+            bindings: Map::new(),
+        };
+        if let Some(conf) = config {
+            recipe.apply_policy(conf, repo, catalog)?;
+        }
+        recipe.validate_bindings()?;
+        Ok(recipe)
+    }
+    pub fn plan(&self, p: &Project, private: &[String]) -> Vec<Placement> {
+        let private = self.expand(private);
+        self.order
+            .iter()
+            .map(|name| {
+                let (scope, key) = self
+                    .provider
+                    .get(name)
+                    .filter(|_| !private.contains(name))
+                    .cloned()
+                    .unwrap_or_else(|| ("worktree".to_owned(), format!("{}-{name}", p.env())));
+                Placement {
+                    service: name.clone(),
+                    scope,
+                    key,
+                    cost: self.cost.get(name).copied().unwrap_or(256),
+                }
+            })
+            .collect()
+    }
+    pub fn describe(&self, p: &Project) -> Vec<serde_json::Value> {
+        self.plan(p,&[]).into_iter().map(|row|{
+            let s=&self.services[&row.service];
+            serde_json::json!({"service":format!("{}.{}",p.name,row.service),"scope":row.scope,
+                "depends_on":s.depends_on.iter().map(|dep|format!("{}.{dep}",p.name)).collect::<Vec<_>>(),
+                "private_available":!self.adapters.contains_key(&row.service),"source_paths":self.source_paths(&row.service)})
+        }).collect()
+    }
+    pub fn review(&self, p: &Project) -> Vec<serde_json::Value> {
+        self.plan(p, &[])
+            .into_iter()
+            .map(|row| {
+                let svc=&self.services[&row.service];
+                serde_json::json!({"service":row.service,"scope":row.scope,
+            "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
+            "files":svc.count,"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
+            "live_reload":self.live_reload.get(&row.service),
+            "adapter":self.adapters.get(&row.service),"link_target":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
+            "link_source":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
+            "dependencies":self.services[&row.service].depends_on})
+            })
+            .collect()
+    }
+    pub fn overrides(&self, p: &Project, requested: &[serde_json::Value]) -> Result<Vec<String>> {
+        let mut names = BTreeSet::new();
+        for request in requested {
+            let name = request
+                .as_str()
+                .and_then(|s| s.strip_prefix(&format!("{}.", p.name)))
+                .context("Unknown service")?;
+            ensure!(self.services.contains_key(name));
+            ensure!(
+                !self.adapters.contains_key(name),
+                "Stateful provider {name} requires a separate data policy"
+            );
+            if self.can_override(name) {
+                names.insert(name.to_owned());
+            }
+        }
+        Ok(self
+            .expand(&names.into_iter().collect::<Vec<_>>())
+            .into_iter()
+            .filter(|n| self.provider.contains_key(n))
+            .collect())
+    }
+    pub fn shares_machine(&self) -> bool {
+        self.provider.values().any(|(scope, _)| scope == "machine")
+    }
+    pub fn persistent(&self) -> bool {
+        !self.adapters.is_empty() || self.services.values().any(|s| !s.volumes.is_empty())
+    }
+    pub fn mounts(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.services[name]
+            .volumes
+            .iter()
+            .map(|s| s.split_once(':').unwrap())
+    }
+    pub fn build_identity(&self, name: &str) -> String {
+        hash(serde_json::to_vec(&self.services[name]).unwrap())
+    }
+    pub fn builds_locally(&self, name: &str) -> bool {
+        self.services[name].build.is_some()
+    }
+    pub fn dependencies(&self, name: &str) -> &[String] {
+        &self.services[name].depends_on
+    }
+    pub fn health(&self, name: &str) -> Option<&Health> {
+        self.services[name].healthcheck.as_ref()
+    }
+    pub fn health_dependencies(&self, name: &str) -> &[String] {
+        &self.services[name].healthy
+    }
+    pub fn command(&self, service: &str) -> (&str, &[String]) {
+        let s = &self.services[service];
+        (&s.image, &s.command)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn manifest() -> String {
+        format!(
+            "services:\n  web:\n    image: example@sha256:{0}\n    ports: ['3000:80']\n    depends_on: [pdf]\n  pdf:\n    image: renderer@sha256:{0}\n",
+            "a".repeat(64)
+        )
+    }
+    #[test]
+    fn untrusted_input_cannot_read_host_files() {
+        let p = |s: &str| Recipe::parse(s, None, "app", "repo");
+        let data = manifest();
+        let r = p(&data).unwrap();
+        assert_eq!(r.port, 80);
+        assert!(r.provider.is_empty());
+        for bad in [
+            "volumes: ['/Users:/host']",
+            "env_file: .env",
+            "privileged: true",
+            "command: ['$HOME']",
+            "build: .",
+            "depends_on: [web]",
+        ] {
+            assert!(p(&format!("{data}    {bad}\n")).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn providers_are_content_addressed() {
+        let input = "version=1\nproject='app'\ncompose=['compose.yaml']\nentrypoints=['web']\n[services.pdf]\nscope='machine'\nstate='stateless'\nprovider='pdf-v1'";
+        let parse = |doc: &str, repo: &str| {
+            Recipe::parse(doc, Some(input), "app", repo)
+                .unwrap()
+                .provider
+        };
+        let shares = |policy: Option<&str>| {
+            Recipe::parse(&manifest(), policy, "app", "a")
+                .unwrap()
+                .shares_machine()
+        };
+        assert!(shares(Some(input)) && !shares(None));
+        assert!(!shares(Some(&input.replace("'machine'", "'project'"))));
+        assert_eq!(parse(&manifest(), "a"), parse(&manifest(), "b"));
+        assert_ne!(
+            parse(&manifest(), "a"),
+            parse(&manifest().replace("renderer@", "renderer-v2@"), "a")
+        );
+        assert!(
+            Recipe::parse(
+                &manifest(),
+                Some(&input.replace("stateless", "database")),
+                "app",
+                "a"
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    #[test]
+    fn reject_unapproved_capabilities() {
+        let img = format!("fixture@sha256:{}", "0".repeat(64));
+        let yaml = format!(
+            "services:\n  web:\n    image: {img}\n    ports: ['80']\n    depends_on:\n      db: {{condition: service_healthy}}\n  db:\n    image: {img}\n    healthcheck: {{test: ['CMD','check'], timeout: 2s}}\n    volumes: ['cache:/data']\nvolumes:\n  cache: {{}}\n"
+        );
+        let read = |s: &str| Recipe::parse(s, None, "app", "repo");
+        let recipe = read(&yaml).unwrap();
+        assert!(recipe.persistent());
+        assert_eq!(recipe.order, ["db", "web"]);
+        assert_eq!(recipe.health_dependencies("web"), ["db"]);
+        let started = read(&yaml.replace("service_healthy", "service_started")).unwrap();
+        assert!(started.health_dependencies("web").is_empty());
+        assert!(started.health("db").is_some());
+        for (old, new) in [
+            ("cache:/data", "/etc:/data"),
+            ("cache:/data", "cache:/a/../b"),
+            ("cache: {}", "cache: {external: true}"),
+            ("CMD", "CMD-SHELL"),
+            ("'check'", "''"),
+            ("2s", "900s"),
+            ("service_healthy", "service_completed_successfully"),
+            ("volumes: ['cache:/data']", "privileged: true"),
+            ("    ports:", "    inputs: injected\n    ports:"),
+        ] {
+            assert!(read(&yaml.replace(old, new)).is_err(), "{new}");
+        }
+        let policy = "version=1\nproject='app'\nentrypoints=['web']\ncompose=['compose.yaml']\n[services.db]\nscope='project'\nstate='stateless'";
+        assert!(Recipe::parse(&yaml, Some(policy), "app", "repo").is_err());
+    }
+}

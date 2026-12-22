@@ -1,0 +1,4 @@
+interface:
+  display_name: "Run a worktree environment"
+  short_description: "Start, check and hand off a private worktree environment"
+  default_prompt: "Use $devstack-worktree to start this worktree, run its approved checks, and give me its app URL."

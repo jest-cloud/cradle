@@ -1,0 +1,99 @@
+{
+  "name": "cradle-ledger",
+  "networks": {
+    "default": {
+      "name": "cradle-ledger_default"
+    }
+  },
+  "services": {
+    "api": {
+      "build": {
+        "context": "./api",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "cache": {
+          "condition": "service_started",
+          "required": true
+        },
+        "mongo": {
+          "condition": "service_started",
+          "required": true
+        },
+        "pdf": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "./bin/ready"
+        ]
+      },
+      "networks": {
+        "default": null
+      }
+    },
+    "assets": {
+      "image": "nginx:alpine",
+      "networks": {
+        "default": null
+      }
+    },
+    "cache": {
+      "image": "redis:7-alpine",
+      "networks": {
+        "default": null
+      }
+    },
+    "mongo": {
+      "image": "mongo:8",
+      "networks": {
+        "default": null
+      }
+    },
+    "pdf": {
+      "build": {
+        "context": "./pdf",
+        "dockerfile": "Dockerfile"
+      },
+      "networks": {
+        "default": null
+      }
+    },
+    "web": {
+      "build": {
+        "context": "./web",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "api": {
+          "condition": "service_started",
+          "required": true
+        },
+        "assets": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "./bin/ready"
+        ]
+      },
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "3000",
+          "target": 3000
+        }
+      ]
+    }
+  }
+}

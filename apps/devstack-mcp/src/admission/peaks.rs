@@ -1,0 +1,67 @@
+//! Only hashes of compatible placements and hourly maximum working sets
+//! survive restart. Purge old hours even if the Mac slept through them.
+use super::{Claims, MAX_WORKLOAD_MIB};
+use crate::{preview::now, project::atomic};
+use std::{collections::BTreeMap, path::Path};
+
+const HOURS: i64 = 24;
+const MAX_KEYS: usize = 2048;
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+pub(super) struct Peaks(BTreeMap<String, BTreeMap<i64, u64>>);
+
+impl Peaks {
+    pub(super) fn read(engine: &Path) -> Self {
+        std::fs::read(engine.parent().unwrap().join("working-sets.json"))
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default()
+    }
+    pub(super) fn record(&mut self, engine: &Path, samples: Claims) {
+        let hour = now().div_euclid(3600);
+        let mut changed = false;
+        self.0.retain(|_, buckets| {
+            let len = buckets.len();
+            buckets.retain(|h, _| (hour - HOURS < *h) && *h <= hour);
+            changed |= buckets.len() != len;
+            !buckets.is_empty()
+        });
+        for (hash, mib) in samples {
+            let peak = self.0.entry(hash).or_default().entry(hour).or_default();
+            if *peak < mib {
+                *peak = mib;
+                changed = true;
+            }
+        }
+        while self.0.len() > MAX_KEYS {
+            let oldest = self
+                .0
+                .iter()
+                .min_by_key(|(_, b)| b.keys().next_back())
+                .unwrap()
+                .0
+                .clone();
+            self.0.remove(&oldest);
+        }
+        if changed
+            && atomic(
+                &engine.parent().unwrap().join("working-sets.json"),
+                &serde_json::to_vec(self).unwrap(),
+            )
+            .is_err()
+        {
+            eprintln!("Unable to save recent memory peaks. Keeping measurements in this manager.");
+        }
+    }
+    pub(super) fn estimate(&self, hash: &str, cold: u64) -> u64 {
+        let hour = now().div_euclid(3600);
+        let peak = self
+            .0
+            .get(hash)
+            .and_then(|b| b.range(hour - HOURS + 1..=hour).map(|(_, v)| *v).max())
+            .unwrap_or_default();
+        // Leave room for short bursts that periodic samples can miss.
+        peak.saturating_add(peak.div_ceil(4))
+            .min(MAX_WORKLOAD_MIB + 1)
+            .max(cold)
+    }
+}

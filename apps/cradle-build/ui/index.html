@@ -1,0 +1,1552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Cradle</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172d2c;--gray:#56706e;--green:#006958;--glow:#c8f587;--line:#d4ded7;--sand:#f4f5ef;--paper:#fdfefb;--orange:#a64516;--mono:'SF Mono',Menlo,monospace}
+body{background:var(--sand);margin:0;color:var(--ink);font:15px/1.45 'Avenir Next',Avenir,'Trebuchet MS',sans-serif;font-variant-numeric:tabular-nums}
+button{font:600 14px 'Avenir Next',Avenir,sans-serif;border:1px solid #c4d2c9;border-radius:9px;cursor:pointer;padding:9px 15px;background:var(--paper);color:var(--ink);white-space:nowrap;transition:background .16s,transform .16s}
+button:hover{background:#e3eee6}button:active{transform:translateY(1px)}button:disabled{pointer-events:none;opacity:.45}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #c78728;outline-offset:3px}
+button.primary{background:var(--ink);color:white;border-color:var(--ink)}button.primary:hover{background:#135347}
+button.bright{background:var(--glow);border-color:var(--glow)}
+header{background:var(--ink);color:var(--sand);height:65px}
+.shell{width:min(100% - 72px,1150px);margin:0 auto}
+.flex,.tools,.center{display:flex;align-items:center}.spread{justify-content:space-between}.tools{gap:9px}
+header .shell{height:100%}.logo{gap:10px;font-size:23px;font-weight:650;letter-spacing:-.8px}
+.logo b{color:var(--glow);font:11px var(--mono);letter-spacing:1px;border:1px solid #78957e;border-radius:5px;padding:3px 5px;margin-left:1px}
+.utilities button{display:flex;align-items:center;gap:8px;padding:7px 11px;color:#eef6f1;background:transparent;border-color:#49635e;font-size:13px}
+.utilities button:hover{background:#2a4743;border-color:#8aa39a}
+.utilities svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#resumeSandbox{color:var(--glow);border-color:transparent}
+#developerTools{width:min(540px,94vw);max-width:none;padding:0}
+#developerTools .flex{padding:20px 24px;background:var(--sand)}
+#developerTools h2{font-size:22px}
+#developerTools .utility{padding:17px 0;margin:0 24px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:22px}
+#developerTools .utility:first-of-type{border:0}
+#developerTools p{margin-top:3px;font-size:13px}
+#developerTools button{font-size:13px;padding:8px 12px}
+#developerTools .utility button{min-width:128px}
+#developerTools .tools{flex-direction:column;gap:6px}
+#developerTools .notice{margin:0;padding:12px 24px}
+#developerTools .close{background:transparent;border:0;font-size:24px;padding:0 6px;line-height:1.1}
+#developerTools .close:hover{background:#dae7da}
+#sampleRun{margin-top:16px}
+main{padding:26px 0 24px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(27px,3vw,36px);line-height:1.22;letter-spacing:-1.2px;font-weight:620}
+h2{letter-spacing:-.45px;font-size:20px;font-weight:630}h3{font-size:15px;font-weight:620}
+p{color:var(--gray);font-size:14px}h1+p,h2+p{margin-top:5px}
+.eyebrow,small{font:500 11px/1.35 var(--mono);letter-spacing:1.1px;text-transform:uppercase;color:var(--gray)}
+.eyebrow{display:flex;gap:8px;align-items:center;color:var(--green);font-weight:bold;margin-bottom:6px}
+.dot{width:8px;height:8px;background:#35a878;border-radius:50%;display:inline-block}.dot.idle{background:#9caaa3}
+.panel{margin-top:20px;background:var(--paper);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 2px 2px #18362d03}
+.stats{background:var(--ink);color:white;display:grid;grid-template-columns:repeat(3,1fr);padding:15px 0}
+.stats>div{padding:0 23px;border-right:1px solid #496057;display:flex;align-items:center;gap:11px}
+.stats>div:last-child{border:0}.stats strong{font:500 27px/1.3 var(--mono);color:var(--glow);letter-spacing:-1px}.stats span{font-size:14px;color:#deebe3}
+.map{padding:17px 24px 20px}
+.key{display:flex;justify-content:space-between;margin-bottom:7px}
+.key small:last-child{width:30%}
+.routes{display:grid;grid-template-columns:44% 26% 30%;align-items:center;min-height:172px}
+.branch{height:57px;display:flex;align-items:center;gap:13px}.branch+ .branch{border-top:1px solid #e1e7e0}
+.branch .label{flex:1}.branch strong,.endpoint strong{font-weight:620}
+.branch span,.endpoint span,.mono,code{font:12px/1.5 var(--mono);color:var(--gray);letter-spacing:-.1px}
+.branch .flag{padding:4px 7px;margin-right:5px;background:#e5f4e9;color:var(--green);border-radius:5px;font-size:11px}
+.tree{color:var(--green);display:flex;align-items:center;background:#e5f3ea;border-radius:8px;height:33px;width:33px;justify-content:center}
+.off{opacity:.52;filter:grayscale(.8)}.branch.off{opacity:1;color:#71837d}.off .tree{background:#ecefe9}.off span{color:#667d77}
+.lines{display:block;width:100%;height:171px;overflow:visible}
+.endpoint{border:1px solid #b2d8c8;border-radius:11px;background:#e8f5ef;display:flex;align-items:center;gap:13px;height:64px;padding-left:16px;color:var(--green)}
+.endpoint.private{background:#fff0e3;border-color:#ebc7a8;color:var(--orange);margin-top:21px}
+.endpoints{padding-top:19px}
+.endpoint span{color:inherit;font-size:11px}
+.steps{padding:17px 22px 18px;border-top:1px solid var(--line);background:#f8faf5}
+.stepbar{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin-top:12px}
+.stepbar button{border:0;background:transparent;border-radius:8px;font:12px var(--mono);color:var(--gray);min-width:0;padding:7px 4px;display:flex;flex-direction:column;gap:6px;align-items:center}
+.stepbar button span{display:block;width:100%;height:6px;background:#dce5dd;border-radius:6px;overflow:hidden}
+.stepbar button i{display:block;height:100%;border-radius:8px;background:#83af9a;min-width:2px}
+.stepbar button.current,.stepbar button:hover{color:var(--ink);background:#dcece2}.stepbar button.current i{background:var(--green)}
+.caption{font-size:13px;min-height:20px;color:var(--gray);margin-top:8px}
+.verified{display:grid;grid-template-columns:1fr 1fr;gap:11px 40px;padding:17px 2px 13px}
+.verify{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.4}
+.verify b{color:var(--green);font-size:16px;line-height:1.1}
+.foot{font-size:12.5px;color:var(--gray);border-top:1px solid var(--line);padding-top:12px}
+.hide,[hidden]{display:none!important}
+.limits .tools{gap:12px 20px;flex-wrap:wrap;align-items:end;margin:16px 0 8px}
+.limits label{display:grid;gap:5px;font-size:14px;font-weight:600}
+.limits input{width:100%;min-width:0;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:7px 10px;border-radius:7px;font:14px var(--mono)}
+.limits input:disabled{background:var(--sand);color:var(--gray)}
+.limits input:invalid{border-color:var(--orange)}
+.limits .tools button{min-height:34px}
+.limits #budgetHint{font-size:13px}
+dialog{max-width:440px;padding:26px;border:1px solid var(--line);border-radius:18px;color:var(--ink);box-shadow:0 22px 80px #16221e30;background:var(--paper)}
+dialog::backdrop{background:#081e1d70}#confirm p{margin:12px 0 20px}#confirm .tools{justify-content:flex-end}
+.status{padding:40px 30px;margin:15% auto 0;text-align:center;max-width:620px}
+.wait{margin:0 auto 22px;width:34px;height:34px;border:3px solid #d6e3db;border-top-color:var(--green);border-radius:50%;animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.sub{margin:18px 0;display:flex;gap:8px;align-items:center}
+.livebox,.pad{padding:20px 23px}.livebox{border-top:1px solid var(--line);background:#f8faf6}
+table{width:100%;border-collapse:collapse;margin-top:12px;font:13px/1.4 var(--mono)}
+th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:right;padding:9px 12px;border-top:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+.tip{padding:15px 0;font-size:14px}.tool{font:600 12px 'Avenir Next',sans-serif;padding:6px 10px}
+.chart{margin-top:15px;width:100%;height:auto;display:block}.axis{font:11px var(--mono);fill:#526b63}
+#failure{overflow-wrap:anywhere;margin:10px 0 24px;color:var(--orange)}
+@media(max-width:940px){.shell{width:calc(100% - 42px)}.branch{gap:9px}.branch .flag{display:none}.stats>div{padding:0 14px}.stats span{font-size:13px}.stepbar{gap:4px}.stepbar button{font-size:11px}h1{font-size:27px}.endpoint{gap:8px;padding-left:10px}.branch .tools{gap:5px}.tool{padding:6px 8px}.verified{gap:10px 22px}.head p{max-width:415px}.endpoint strong{font-size:14px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.connections{margin-top:23px;padding:15px 22px;background:var(--ink);border-radius:13px;color:var(--paper);font-size:14px}
+.connections small,.connections span{color:#c7dad4}.connections span{font-size:12px}.connections .dot:not(.idle){background:var(--glow)}
+.board-head{gap:12px}.board-head h1{font-size:30px}.board-head .mono{font-size:11px}
+.project-picker{position:relative;flex:none;max-width:clamp(168px,22vw,270px)}
+.project-picker svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#projectFilter{display:flex;align-items:center;gap:9px;min-width:158px;max-width:100%;padding:8px 11px;color:var(--green);border-color:#bed2c5;box-shadow:0 1px 2px #172d2c08}
+#projectFilter span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
+#projectFilter .chevron{width:15px;transition:transform .15s}
+#projectFilter:hover{background:#edf5ed;border-color:#92b6a3}
+#projectFilter[aria-expanded=true]{background:var(--paper);border-color:#609f89;box-shadow:0 0 0 3px #00695812}
+#projectFilter[aria-expanded=true] .chevron{transform:rotate(180deg)}
+#projectFilter:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+#projectOptions{position:absolute;top:calc(100% + 7px);left:0;z-index:2;width:max-content;min-width:max(100%,214px);max-width:min(380px,45vw);max-height:min(340px,55vh);overflow-y:auto;overscroll-behavior:contain;padding:5px;background:var(--paper);border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 6px #172d2c0a,0 12px 30px #172d2c1a}
+#projectOptions [role=option]{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:8px;cursor:pointer;font-size:14px;font-weight:500;overflow-wrap:anywhere;user-select:none}
+#projectOptions [role=option]+[role=option]{margin-top:2px}
+#projectOptions svg{color:var(--gray)}
+#projectOptions .current{background:#edf1eb}
+#projectOptions [aria-selected=true]{background:#def1e6;color:var(--green);font-weight:600}
+#projectOptions [aria-selected=true] svg{color:inherit}
+#projectOptions .check{margin-left:auto;stroke-width:2.3}
+#projectFilter:focus-visible+#projectOptions .current{box-shadow:inset 0 0 0 1.5px #52927d}
+.board-head .title{gap:16px;min-width:0}.board-head h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repo{margin-top:20px}.repo h2{font-size:18px;overflow-wrap:anywhere}.repo p{font-size:13px}
+.repo .checkouts{margin-top:8px}.checkouts .state{width:150px}.checkouts .tools{flex-direction:column;align-items:flex-end}
+.checkouts .status-text+.status-text{margin-top:9px}.checkouts .link{white-space:normal;overflow-wrap:anywhere}
+.repo-title{margin:20px 0 8px;color:var(--green);overflow-wrap:anywhere}.repo-title+.project{margin-top:0}
+.switcher{position:sticky;top:0;z-index:1;background:var(--sand);display:flex;align-items:center;gap:24px;border-bottom:1px solid var(--line);margin-top:13px}
+.switcher button{position:relative;padding:10px 0 12px;border-radius:0;background:transparent;border:0;color:var(--gray);font-size:15px}
+.switcher button[aria-pressed=true],.switcher button:hover{color:var(--green)}
+.switcher button[aria-pressed=true]:after{content:'';position:absolute;bottom:-1px;left:0;right:0;height:3px;background:var(--green)}
+.switcher b{margin-left:7px;font:500 12px var(--mono);background:#e3e9e0;border-radius:5px;padding:2px 6px}
+.switcher [aria-pressed=true] b{background:#d8efdf}
+.switcher .stamp{margin-left:auto;font-size:11px;white-space:nowrap}
+#projectNote:empty{display:none}#projectNote{color:var(--green);margin-top:12px;overflow-wrap:anywhere}
+.board{margin-top:16px;border-radius:13px}
+.board table{margin:0;table-layout:fixed;font:14px/1.38 'Avenir Next',Avenir,sans-serif}
+.board th{border:none;background:#ecf0e9;font-weight:600;font-size:12px}
+.board th,.board td{padding:11px 12px;overflow-wrap:anywhere}
+.board :is(th,td):first-child{padding-left:18px}.board :is(th,td):last-child{padding-right:18px}
+.board tbody tr:hover{background:#f8faf6}
+.board .name{gap:12px;text-align:left}.board .tree{flex:none}.board .path{min-width:0}
+.board .mono{display:block;font-size:11px;line-height:1.45;margin-top:3px;overflow-wrap:anywhere}
+.board .path .mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board .tools{gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.board .tool{padding:5px 10px;border-radius:7px}
+.board .link{padding-inline:3px;font-size:13px;border-color:transparent;background:transparent;color:var(--green)}
+.board .link:hover{text-decoration:underline}.board .read{color:var(--gray);font-size:12px}
+.board .idle .tree{background:#edf0eb;color:#647774}
+.board .state{text-align:left;width:132px}.board .count{width:92px}
+.board .status-text{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--green);font-weight:600}
+.board .idle .status-text{font-weight:500;color:var(--gray)}.board .status-text .dot{flex:none;width:7px;height:7px}
+.board .amount{width:111px;white-space:nowrap}
+.board td.amount,.board td.count{font:12px var(--mono)}
+.board .actions{width:234px}.board .muted{color:#8b9c92}
+.board .amount i{display:block;width:100%;height:4px;background:#e6eee8;border-radius:4px;margin-top:6px;overflow:hidden}
+.board .amount i::before{content:'';display:block;background:var(--green);width:var(--share);height:100%;border-radius:inherit}
+.board .amount.disk i::before{background:#b97439}
+.board tfoot td{background:#f2f6f0;font-size:13px;font-weight:600}
+.board .scope{width:17%;text-align:left}.board .owner{text-align:left;width:19%}.board .manage{width:104px}
+.usage .state{width:114px}
+.board .idle .dot{background:transparent;border:1.5px solid #879790}
+.board .idle .sleeping{color:#506986}
+.board .sleeping .dot{border:0;box-shadow:-3px 1px 0 1px #7188a4;transform:translate(2px,-1px)}
+.inventory-tools{margin-top:16px;gap:14px}.inventory-tools p{font-size:13px;text-align:right}
+.inventory-filter{display:flex;gap:2px;padding:3px;border-radius:10px;background:#e3e9e0}
+.inventory-filter button{border:0;border-radius:7px;padding:6px 12px;font-size:13px;color:var(--gray);background:transparent}
+.inventory-filter button:hover{color:var(--green)}
+.inventory-filter [aria-pressed=true]{color:var(--ink);background:var(--paper);box-shadow:0 1px 3px #18362d21}
+.inventory-filter b{margin-left:7px;font:500 12px var(--mono);color:var(--green)}
+.board .sort{border:none;background:transparent;color:var(--gray);border-radius:0;font:inherit;padding:0}
+.board .sort:hover,.board .sort.active{color:var(--green);text-decoration:underline}
+.board .instance{font-size:13px;font-weight:600}
+.legend{margin:11px 2px 0;font-size:13px}.legend summary{cursor:pointer;color:var(--green)}
+.legend p{margin-top:5px;font-size:13px}.notice{margin-top:12px;color:var(--orange);overflow-wrap:anywhere}
+.group{margin:18px 0 10px;gap:16px;overflow-wrap:anywhere}.group h2{font-size:18px}
+.group+.panel,.group+.project{margin-top:0}
+.environment-group{scroll-margin-top:62px}.environment-group:focus,.environment-group .project:focus{outline:2px solid var(--green);outline-offset:3px;border-radius:14px}
+.environment-group .project,.limits{scroll-margin-top:62px}
+.connections{display:grid;gap:12px}
+.connections .tools{border-top:1px solid #45625d;padding-top:12px}.connections strong{margin-right:auto}
+@media(max-width:1000px){
+ .board th,.board td{padding:10px 7px}.board .name{gap:8px}
+ .board :is(th,td):first-child{padding-left:12px}.board :is(th,td):last-child{padding-right:12px}
+ .board .tool{padding:5px 7px}.board .tools{gap:3px}.board .actions{width:199px}
+ .board .state{width:114px}.board .name .tree{display:none}.board .status-text{font-size:12px}.board .tools .link{padding-inline:1px}.board .count{width:79px}.board .amount{width:92px}.board .manage{width:85px}
+ .usage .state{width:94px}.board .owner{width:18%}.switcher{gap:19px}
+}
+.project{overflow-wrap:anywhere}.project .eyebrow{margin:0}
+.environment-group .project{border-radius:13px;margin-top:12px}
+.environment-group .group+.project,.environment-group .repo-title+.project{margin-top:0}
+.project>.pad{padding:14px 18px}.project .spread+.spread{margin-top:6px}
+.project .tools{gap:6px;flex-wrap:wrap;justify-content:flex-end}.project .pad .tools{max-width:52%}
+.project .path{min-width:0;flex:1;margin-right:14px}.project .path p{margin-top:2px;font-size:11px}
+.project h2{font-size:19px;line-height:1.3}
+.project .pad button{font-size:13px;padding:7px 10px;border-radius:8px}
+.project .pad button.tool{font-size:12px;padding:6px 9px}
+.project .address{margin-top:10px;border-radius:7px;background:var(--sand);color:var(--gray);font:12px/1.5 var(--mono);padding:8px 11px}
+.project .verified-url{background:#e6f5ed;color:var(--green)}.project .livebox{padding-block:10px}.review{justify-content:flex-end;margin-top:16px}
+.protection{display:grid;grid-template-columns:1.35fr 1fr;gap:22px;margin:12px 0;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.protection h3{margin-bottom:7px}.protection ul{margin:0;padding:0;list-style:none}
+.protection li{display:grid;grid-template-columns:30% 1fr auto;align-items:center;gap:9px;min-height:29px;font-size:14px}
+.protection li+li{border-top:1px solid #e7ece6}.protection li span{color:var(--gray)}
+.protection .tool{padding:4px 9px;margin:3px 0}.protection .when{border-left:1px solid var(--line);padding-left:22px}
+.when strong{font-weight:600;color:var(--green)}.when p+p{margin-top:4px}.when button{margin-top:10px}
+.project .activity{gap:12px;margin-top:10px}.project .activity p,.project .activity summary{font-size:13px}
+.project .activity summary{cursor:pointer;color:var(--green)}.project .activity details p{margin-top:5px}
+.project .activity>div:first-child{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:4px 18px}
+.project .activity details[open]{width:100%}.project .activity .tools:empty{display:none}
+.project .preferences{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+.project .preferences small{font:13px/1.4 'Avenir Next',Avenir,sans-serif;text-transform:none;letter-spacing:0}
+.project .preferences button{flex:none;font-size:12px;padding:5px 9px}
+.empty-projects{gap:24px}.empty-projects .tree{flex:none}.empty-projects .copy{flex:1}
+#sample{width:min(950px,96%);max-width:none;margin:max(3vh,50vh - 370px) auto auto;max-height:94vh;background:var(--sand);padding:21px}
+#sample .scenarios{margin-top:15px}#sample .project{margin-top:12px}#sample .project .eyebrow{color:var(--orange)}
+#sample .scenarios button{transition:none}
+#sample button:disabled{opacity:.65}#sample .scenarios [aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+@media(max-width:940px){.project>.pad{padding:12px 14px}.project h2{font-size:17px}.project .pad button{padding:6px 8px}}
+</style>
+</head>
+<body>
+<header>
+<div class="shell flex spread"><div class="logo flex">
+<svg width="28" height="28" viewBox="0 0 16 16" fill="var(--glow)" aria-hidden="true">
+  <path id="cradle-blade" d="M6 8.948C3.029 8.875 1 7.187 1 4.8V3.7A2.7 2.7 0 0 1 3.7 1h1.14Q6.92 1 8.02 1.7C6.68 2.59 6 3.97 6 5.68Z"/>
+  <use href="#cradle-blade" transform="rotate(90 8 8)"/>
+  <use href="#cradle-blade" transform="rotate(180 8 8)"/>
+  <use href="#cradle-blade" transform="rotate(270 8 8)"/>
+</svg>Cradle <b>LAB</b></div>
+<div class="tools utilities" id="utilities" hidden>
+ <button id="resumeSandbox" hidden></button>
+ <button id="quickStop" hidden>Stop sandbox</button>
+ <button id="backProjects" hidden>← Back to projects</button>
+ <button id="openTools" aria-haspopup="dialog" aria-controls="developerTools">
+  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 5 1 10l5 5M14 5l5 5-5 5M12 3 8 17"/></svg>Developer tools
+ </button>
+ <button id="offlineReport" hidden>View sample run</button>
+ <button id="offlineMemory" hidden>View memory study</button>
+</div>
+</div>
+</header>
+<main class="shell" id="main" aria-live="polite"></main>
+<dialog id="developerTools" aria-labelledby="toolsTitle">
+ <div class="flex spread"><h2 id="toolsTitle">Developer tools</h2><button id="closeTools" class="close" aria-label="Close developer tools" autofocus>×</button></div>
+ <section class="utility">
+  <div><h3>Ledger and Letters</h3><p>Explore a sample checkout and a recorded run without starting services.</p></div>
+  <button id="toolSample">View sample</button>
+ </section>
+ <section class="utility">
+  <div><h3>Local sandbox</h3><p>Try sleep, wake and HTTPS probes on three disposable environments.</p></div>
+  <button id="startSandbox">Start sandbox</button>
+ </section>
+ <section class="utility">
+  <div><h3>Lifecycle tests</h3><p>Check sharing and cleanup with local processes or a temporary VM.</p></div>
+  <div class="tools"><button id="runLocal">Run local test</button><button id="runVM">Test in Lighter</button><button id="lastReport" hidden>View last run</button></div>
+ </section>
+ <section class="utility" id="memoryTool">
+  <div><h3>Memory diagnostics</h3><p>Review five recorded trials of memory recovery after sleep.</p></div>
+  <button id="viewStudy">View study</button>
+ </section>
+ <p id="sandboxNotice" class="notice" hidden>Stop the sandbox before running tests or repeating the study.</p>
+</dialog>
+<dialog id="runtimeReview" aria-labelledby="runtimeTitle">
+ <h2 id="runtimeTitle">Set up Lighter?</h2><p id="runtimeSource"></p>
+ <p>Cradle checks the archive and Apple signatures, then starts and stops an empty test VM. Existing Docker contexts, running services and Keychain trust stay unchanged.</p>
+ <div class="tools"><button id="skipRuntime" autofocus>Cancel</button><button id="acceptRuntime" class="primary">Install and check</button></div>
+</dialog>
+<dialog id="quitReview" aria-labelledby="quitTitle">
+ <h2 id="quitTitle">Quit Cradle?</h2><p id="quitEffects"></p>
+ <ul id="quitActive"></ul><p id="quitBlocker" class="notice"></p>
+ <div class="tools"><button id="cancelQuit" autofocus>Keep Cradle open</button><button id="confirmQuit" class="primary">Quit Cradle</button></div>
+</dialog>
+<dialog id="sample" aria-labelledby="sampleTitle">
+ <div class="flex spread">
+  <div><h2 id="sampleTitle">Sample environment · Read only</h2>
+   <p>Explore what keeps an environment awake. These examples use sample data and start no services.</p></div>
+  <button id="closeSample" autofocus>Close</button>
+ </div>
+ <div class="tools scenarios" role="group" aria-label="Sample scenarios">
+  <button aria-pressed="true">Multiple holds</button><button>Review only</button><button>Idle</button><button>Older manager</button>
+ </div>
+ <div id="sampleCard" aria-live="polite"></div>
+ <button id="sampleRun" hidden>View recorded run</button>
+</dialog>
+<dialog id="cancelStartReview" aria-labelledby="cancelStartTitle">
+<h2 id="cancelStartTitle">Cancel this startup?</h2>
+<p class="mono" id="cancelStartPath"></p>
+<p>Cradle will finish the current engine operation, then remove the services created for this start. Other environments, saved data and checkout approval stay in place.</p>
+<div class="tools"><button id="keepStarting" autofocus>Keep starting</button><button class="primary" id="cancelStart">Cancel start</button></div>
+</dialog>
+<dialog id="retireConfirm" aria-labelledby="retireTitle">
+<h2 id="retireTitle">Retire this environment?</h2>
+<p class="mono" id="retirePath"></p>
+<p>Cradle will stop private services and forget the approval, URL and local certificate. Your files, Git history and persistent data will stay in place. This manual action skips the merge and clean checkout checks.</p>
+<div class="tools"><button id="cancelRetire">Cancel</button><button class="primary" id="doRetire">Retire environment</button></div>
+</dialog>
+<dialog id="confirm">
+<h2>Test in a temporary VM?</h2>
+<p>Cradle downloads the signed Lighter 0.13.11 release (130 MB), verifies it, and runs the fixtures in isolated containers. The temporary VM and download are removed afterward. Your Docker context stays unchanged.</p>
+<p id="studyInfo" hidden>Each of the five trials holds 1 GiB of memory. Allow about 18 minutes. The new results are shown for this session only.</p>
+<p>Keep this window open during the test. The temporary VM is removed when the test finishes.</p>
+<div class="tools"><button id="cancel">Cancel</button><button class="primary" id="accept">Run container test</button></div>
+</dialog>
+<script>
+let MEMORY=/*MEMORY*/null;
+const ARCHIVE=/*ARCHIVE*/null;
+const EXAMPLE=/*EXAMPLE*/null;
+const AUTOMATED=/*AUTOTEST*/false;
+const $=id=>document.getElementById(id);
+const el=$('main'), isStatic=!!ARCHIVE;
+/*CONTROLS*/
+const tree='<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 4v12m0 0c1-6 12-1 12-9"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/></svg>';
+const doc='<svg width="24" height="26" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 2h10l6 6v16H4zM14 2v7h6M8 14h8M8 18h6"/></svg>';
+const labels=['Ledger','Letters','Ledger'],trees=['main','main','invoices'];
+const keys=['tree/ledger/main/web','tree/letters/main/web','tree/ledger/invoices/web'];
+const actionNames=['Main','Letters','Private','Sleep','Wake','Sleep','Last app','Idle'];
+const explanations=[
+'Ledger starts six services, including a PDF renderer, a database and a cache.',
+'Letters starts only its web service. It reuses the renderer and database from Ledger.',
+'The invoices branch changes the renderer. Its web service, API and PDF renderer run privately.',
+'Once review time expires, three private services exit. Both other environments keep their original instances.',
+'Two simultaneous HTTPS requests wake the branch once. Both see the same new renderer.',
+'The branch goes quiet again. Its three private services exit together.',
+'Ledger goes to sleep. After the grace period, Letters still has its renderer and database.',
+'The last environment goes to sleep. Every test service has stopped.'
+];
+let pending="containers";
+let report=ARCHIVE,lastReport=null,live=null,tab='projects',index=2,busy=false,stage=0;
+const mib=n=>(n/1048576).toFixed(1)+' MiB';
+const btn=(id,label,cls='')=>'<button id="'+id+'" class="'+cls+'">'+label+'</button>';
+function toolbar(){
+ const active=!!live&&tab!=='live';
+ $('utilities').hidden=false;
+ $('openTools').hidden=isStatic;
+ $('backProjects').hidden=isStatic||tab==='projects';
+ $('resumeSandbox').hidden=$('quickStop').hidden=!active;
+ if(active)$('resumeSandbox').textContent='Sandbox · '+Object.keys(live.instances).length+' services';
+ $('offlineReport').hidden=!isStatic||tab==='report';
+ $('offlineMemory').hidden=!isStatic||!MEMORY||tab==='memory';
+ for(const b of $('utilities').querySelectorAll('button'))b.disabled=busy;
+}
+function tabs(next){
+ if(tab!==next)window.scrollTo(0,0);
+ tab=next;
+ clearTimeout(refreshTimer);
+ toolbar();
+}
+function developerTools(){
+ if(busy||isStatic)return;
+ $('startSandbox').textContent=live?'Open sandbox':'Start sandbox';
+ $('runLocal').disabled=$('runVM').disabled=!!live;
+ $('sandboxNotice').hidden=!live;
+ $('lastReport').hidden=!lastReport;
+ $('memoryTool').hidden=!MEMORY;
+ $('developerTools').showModal();
+}
+$('openTools').onclick=developerTools;
+$('closeTools').onclick=()=>$('developerTools').close();
+function toolAction(id,action){
+ $(id).onclick=()=>{
+  $('developerTools').close();
+  if(!busy&&!isStatic)action();
+ };
+}
+toolAction('toolSample',showSample);
+toolAction('runLocal',()=>send('run'));
+toolAction('runVM',()=>confirmTest('containers'));
+toolAction('lastReport',()=>{report=lastReport;index=2;showReport()});
+toolAction('startSandbox',()=>live?showLive():send('all'));
+toolAction('viewStudy',memory);
+$('backProjects').onclick=()=>send('project-list');
+$('resumeSandbox').onclick=showLive;
+$('quickStop').onclick=()=>send('stop');
+$('offlineReport').onclick=showReport;
+$('offlineMemory').onclick=memory;
+function send(action){
+ if(isStatic||busy||(live&&['study','run','containers'].includes(action)))return;
+ busy=true;
+ if(action==='project-approve'){projectView='environments';selectedRepo=''}
+ if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
+ if(action==='study'){
+  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Measuring Lighter</h2><p id="sampleCount" style="margin:14px auto 20px">Preparing the temporary VM…</p>'+btn('interrupt','Cancel and clean up')+'</section>';
+  $('interrupt').onclick=()=>{window.ipc.postMessage('cancel');$('interrupt').disabled=true;$('sampleCount').textContent='Stopping the temporary VM…'};
+ }
+ if(['run','containers','all'].includes(action)){
+  const vm=action==='containers';
+  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>'+(vm?'Testing Lighter in an isolated VM':action==='all'?'Starting three environments':'Checking the full lifecycle')+'</h2><p>'+(vm?'Downloading and verifying Lighter, running the test, then removing the VM.':'Checking routes, service identities and HTTPS on this Mac.')+'</p></section>';
+ }
+ if(action==='stop')toolbar();
+ else{
+  tabs(tab);
+  document.querySelectorAll('main button:not(#interrupt)').forEach(b=>b.disabled=true);
+ }
+ window.ipc.postMessage(action);
+}
+function heading(tag,title,message,actions){
+ return '<div class="flex spread head"><div><div class="eyebrow"><i class="dot"></i>'+tag+'</div><h1>'+title+'</h1><p>'+message+'</p></div><div class="tools">'+actions+'</div></div>';
+}
+function stats(values){
+ return '<div class="stats">'+values.map(([n,k])=>'<div><strong>'+n+'</strong><span>'+k+'</span></div>').join('')+'</div>';
+}
+function topology(snapshot,interactive){
+ const ids=snapshot.instances,active=keys.map(k=>!!ids[k]);
+ const common=ids['provider/pdf-v8'],own=ids['tree/ledger/invoices/pdf'];
+ const pidLabel=interactive||report.wss?'PID ':'ID ';
+ const line=(d,color,on)=>'<path d="'+d+'" stroke="'+(on?color:'#ccd7d1')+'" stroke-width="2.2" stroke-linecap="round" '+(on?'':'stroke-dasharray="3 6"')+' fill="none"/>';
+ const trace='<svg class="lines" viewBox="0 0 200 171" preserveAspectRatio="none" aria-hidden="true">'+
+ line('M8 28H62C98 28 91 56 128 56H200','#239571',active[0])+
+ line('M8 85H62C98 85 91 56 128 56H200','#239571',active[1])+
+ (active[0]||active[1]?line('M127 56H200','#239571',true):'')+
+ line('M8 142H200','#d07a42',active[2])+'</svg>';
+ const branches=active.map((on,i)=>'<div class="branch '+(on?'':'off')+'"><div class="tree">'+tree+'</div><div class="label"><strong>'+labels[i]+'</strong><br><span>'+trees[i]+'</span></div>'+
+ (interactive?'<div class="tools">'+(on?btn('check-'+i,'Probe','tool'):'')+btn((on?'sleep-':'wake-')+i,on?'Sleep':'Wake','tool')+'</div>':'<span class="flag">'+(on?'HTTPS':'Asleep')+'</span>')+'</div>').join('');
+ const endpoint=(id,kind,name)=>'<div class="endpoint '+kind+(!id?' off':'')+'">'+doc+'<div><strong>'+name+'</strong><br><span>'+(id?pidLabel+id:'Stopped')+'</span></div></div>';
+ return '<div class="map"><div class="key"><small>Environment</small><small>PDF service</small></div><div class="routes"><div>'+branches+'</div>'+trace+'<div class="endpoints">'+endpoint(common,'','Shared PDF')+endpoint(own,'private','Private PDF')+'</div></div></div>';
+}
+function showReport(){
+ if(!report)return;
+ tabs('report');
+ const s=report.steps[index],kind=report.wss?'Local Rust test':'Lighter container test';
+ const recorded=isStatic||report===EXAMPLE;
+ el.innerHTML=heading(recorded?'Recorded sample · '+kind:kind+' passed','Three environments, two renderers','Ledger and Letters share a renderer. Invoices gets its own.','')+
+ '<section class="panel">'+stats([[s.count,'running at this step'],[Object.keys(s.instances).filter(k=>k.startsWith('provider/')||k.startsWith('project/')).length,'shared services'],[s.footprint===null?report.stopped+'/'+report.launches:mib(s.footprint),s.footprint===null?'stopped by end':'worker footprint']])+
+ topology(s,false)+'<div class="steps"><div class="flex spread"><h3>'+s.name+'</h3><small>Step '+(index+1)+' of 8</small></div><div class="stepbar">'+
+ report.steps.map((v,i)=>'<button id="step'+i+'" aria-label="Step '+(i+1)+' '+v.name+', '+v.count+' services" class="'+(index===i?'current':'')+'" aria-pressed="'+(index===i)+'"><span><i style="width:'+v.count*10+'%"></i></span>'+actionNames[i]+' · '+v.count+'</button>').join('')+'</div><p class="caption">'+explanations[index]+'</p></div></section>'+
+ '<div class="verified">'+['Ten concurrent starts reused one environment.','Two requests triggered just one wake.',report.wss?'Secure WebSockets survived certificate rotation.':'The private volume survived sleep and wake.','All '+report.stopped+' test service instances stopped.'].map(text=>'<div class="verify"><b>✓</b>'+text+'</div>').join('')+'</div>'+
+ '<p class="foot">Recorded test · '+report.backend+' · Rust fixtures stand in for application services. HTTPS uses private test trust. Idle timers are accelerated.</p>';
+ report.steps.forEach((_,i)=>$('step'+i).onclick=()=>{index=i;showReport();$('step'+i).focus()});
+}
+function showLive(){
+ if(!live||busy)return;
+ tabs('live');
+ const count=Object.keys(live.instances).length;
+ const d=live.detail;
+ el.innerHTML=heading('Sample projects · Local Rust processes','Live sandbox','Sleep an environment or send an HTTPS probe to see its dependencies.',btn('all','Wake all')+btn('stop','Stop all','primary'))+
+ '<section class="panel">'+stats([[count,'services running'],[live.active.filter(Boolean).length,'environments awake'],[mib(live.footprint),'worker footprint']])+topology(live,true)+
+ '<div class="livebox">'+(d?'<div class="eyebrow">Verified HTTPS response</div><code>'+d.url+'</code><table><thead><tr><th>Service</th><th>Process ID</th></tr></thead><tbody>'+Object.entries(d.ids).map(([k,id])=>'<tr><td>'+k+'</td><td>'+id+'</td></tr>').join('')+'</tbody></table>':
+ '<h3>Try sleeping Invoices</h3><p>The private PDF renderer should disappear. Probe either remaining environment to check which shared process answers.</p>')+'</div></section>'+
+ '<p class="tip">Private services stop immediately on sleep. Unused shared services wait five minutes. Idle environments sleep after 15 minutes.</p>'+
+ '<p class="foot">Probes use a private HTTPS client in Cradle. These test identities are valid only inside this app. Stop all or close the window to end the local sandbox.</p>';
+ $('all').onclick=()=>send('all');$('stop').onclick=()=>send('stop');
+ el.querySelectorAll('.tool').forEach(b=>b.onclick=()=>send(b.id));
+}
+function confirmTest(action){
+ pending=action;
+ $('studyInfo').hidden=action!=='study';
+ $('accept').textContent=action==='study'?'Start study':'Run container test';
+ $('confirm').showModal();
+}
+function memory(){
+ tabs('memory');
+ const trials=MEMORY.trials;
+ const svg='<svg class="chart" viewBox="0 0 900 121" role="img" aria-label="Host physical footprint during each recovery period">'+
+ trials.map((r,i)=>{
+ const x=i*178+7,points=r.curve.map((v,j)=>(x+7+152*j/(r.curve.length-1))+','+(90-80*v/1700)).join(' ');
+ return '<g><path d="M'+(x+7)+' 90h152" stroke="#bfcec4"/><polyline fill="none" points="'+points+'" stroke="#14755e" stroke-width="2.7" stroke-linejoin="round"/><text x="'+(x+7)+'" y="111" class="axis">Run '+(i+1)+' · 120s</text></g>';
+ }).join('')+'</svg>';
+ el.innerHTML=heading('Recorded on this Mac','Memory after sleep','Five trials with a 1 GiB workload. A second environment kept using the same provider.',isStatic?'':btn('repeat','Repeat study','primary'))+
+ '<section class="panel">'+stats([[MEMORY.recovery.toFixed(1)+'%','median recovered'],[MEMORY.probes,'successful probes'],[MEMORY.seconds+' s','observation window']])+
+ '<div class="pad"><h3>Host footprint during recovery</h3><p>Each trace starts when the memory-heavy container exits. The VM stays running.</p>'+svg+
+ '<table><thead><tr><th>Trial</th><th>Before</th><th>Loaded</th><th>After</th><th>Recovered</th></tr></thead><tbody>'+
+ trials.map((r,i)=>'<tr><td>0'+(i+1)+'</td>'+[r.base,r.loaded,r.after].map(v=>'<td>'+Math.round(v)+' MiB</td>').join('')+'<td>'+r.recovery.toFixed(1)+'%</td></tr>').join('')+'</tbody></table></div></section>'+
+ '<p class="tip">'+MEMORY.note+'</p><p class="foot">Lighter 0.13.11 · Cooperative mode · 3 vCPUs · 4 GiB ceiling · Measured on this Mac. This study is separate from the short, repeatable routing test.</p>';
+ if(!isStatic){
+  $('repeat').disabled=!!live;
+  if(live)$('repeat').title='Stop the sandbox before repeating the study';
+  $('repeat').onclick=()=>confirmTest('study');
+ }
+}
+let refreshTimer=0,projectsData=null;
+function escapeText(s){
+ const node=document.createElement('span');
+ node.textContent=s??'';
+ return node.innerHTML;
+}
+function projectButton(id,label,style=''){
+ return btn('project-'+id,label,style);
+}
+function projectActions(){
+ configureRuntime();
+ configureLimits();
+ el.querySelectorAll('[data-limits]').forEach(button=>button.onclick=()=>showPage('settings','resourceLimits'));
+ document.querySelectorAll('main button[id^="project-"]').forEach(b=>b.onclick=()=>{
+  const cancel=/(?:project-|:)canceljob_[a-f0-9]{40}-env_[a-f0-9]{16}$/.test(b.id);
+  if(!cancel&&!/(?:project-|:)retire-env_[a-f0-9]{16}$/.test(b.id))return send(b.id);
+  const group=b.closest('.environment-group');
+  const manager=group.id==='group-local'?projectsData.development||projectsData.primary?.root||'Host':
+   projectsData.labs.find(l=>'group-'+l.id===group.id).root;
+  const path='Manager · '+manager+' / Checkout · '+b.closest('.project').querySelector('.path p').textContent;
+  if(cancel)return reviewCancelStart(path,b.id);
+  $('retirePath').textContent=path;
+  $('cancelRetire').onclick=()=>$('retireConfirm').close();
+  $('doRetire').onclick=()=>{$('retireConfirm').close();send(b.id)};
+  $('retireConfirm').showModal();
+ });
+}
+// IDs in action attributes are always native worktree IDs or project IDs.
+// A project ID alone isn't unique across managers.
+function scopePrefix(id){
+ if(id==null)return '';
+ if(!/^[a-f0-9]+-[a-f0-9]+$/.test(id))throw Error('Invalid Cradle worktree');
+ return 'scope-'+id+':';
+}
+function bytes(n){
+ if(!Number.isSafeInteger(n)||n<0)return '—';
+ if(n<1024)return n+' B';
+ const unit=n>=2**30?3:n>=2**20?2:1;
+ return (n/1024**unit).toFixed(1)+' '+['B','KiB','MiB','GiB'][unit];
+}
+const sum=(values)=>values.every(Number.isSafeInteger)?values.reduce((a,b)=>a+b,0):null;
+function amount(n,all,style=''){
+ const share=n>0&&all>0?'<i aria-hidden="true" style="--share:'+Math.max(2,n*100/all)+'%"></i>':'';
+ return '<td class="amount '+style+(n==null?' muted':'')+'">'+bytes(n)+share+'</td>';
+}
+const isRunning=s=>s.state==='running';
+function snapshot(m){
+ const local={...m.primary,root:m.development||m.primary?.root,local:true,manager:true,state:'running',
+  projects:m.projects,retained:m.retained,updated:m.updated,resources:m.resources,unavailable:m.unavailable};
+ const labs=[local,...(m.labs||[])];
+ const managers=labs.filter(l=>l.manager);
+ return {labs,managers,...measurements(managers)};
+}
+function measurements(managers,filter){
+ const containers=managers.flatMap(l=>{
+  const services=l.resources?.services||[];
+  return (filter?services.filter(filter(l)):services).map(s=>({...s,lab:l}));
+ });
+ const running=containers.filter(isRunning);
+ const partial=managers.some(l=>!l.resources||l.resources.unavailable||l.unavailable);
+ const memory=partial?null:sum(running.map(s=>s.bytes));
+ const disk=partial?null:sum(running.map(s=>s.disk));
+ const footprints=managers.filter(l=>l.resources?.services.some(s=>s.container)||l.resources?.host_bytes!=null);
+ const host=filter||partial||!footprints.length?null:sum(footprints.map(l=>l.resources.host_bytes));
+ return {containers,running,partial,memory,disk,host};
+}
+function labName(l){
+ return escapeText(l.branch||l.root?.split('/').pop()||'Cradle')+(l.local?' · Host':'');
+}
+let selectedRepo='';
+function projectScope(m,data){
+ const groups=(m.repositories||[]).map(rows=>{
+  const root=rows[0].root;
+  return {root,name:root.split('/').pop(),rows};
+ });
+ const byRoot=new Map();
+ for(const group of groups){
+  if(groups.some(other=>other!==group&&other.name===group.name))group.label=group.root;
+  else group.label=group.name;
+  for(const row of group.rows)byRoot.set(row.root,group);
+ }
+ const selected=groups.find(group=>group.root===selectedRepo);
+ if(!selected)selectedRepo='';
+ const matches=p=>!selected||(!p.missing&&byRoot.get(p.root)===selected);
+ const visible=selected?[selected]:groups;
+ const environments=data.managers.flatMap(l=>l.projects.filter(matches));
+ const inventory=selected?measurements(data.managers.filter(l=>l.unavailable||l.projects.some(matches)),l=>{
+  const ids=new Set(l.projects.filter(matches).map(p=>p.id));
+  return s=>ids.has(s.owner)||s.consumers?.some(id=>ids.has(id));
+ }):data;
+ return {groups,visible,selected,byRoot,matches,environments,inventory};
+}
+function projectFilter({groups,selected}){
+ if(!groups.length)return '';
+ const icon=(drawing,style='')=>'<svg class="'+style+'" aria-hidden="true" viewBox="0 0 24 24">'+drawing+'</svg>';
+ const folder=icon('<path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 10h18"/>');
+ const grid=icon([3,14].flatMap(x=>[3,14].map(y=>'<rect x="'+x+'" y="'+y+'" width="7" height="7" rx="1.5"/>')).join(''));
+ const label=group=>(group?folder:grid)+'<span>'+escapeText(group?.label||'All projects')+'</span>';
+ const options=[undefined,...groups].map((group,i)=>{
+  const chosen=group===selected;
+  return '<div role="option" id="repoOption'+i+'" aria-selected="'+chosen+'">'+label(group)+
+   (chosen?icon('<path d="m5 12 4.5 4.5L19 7"/>','check'):'')+'</div>';
+ });
+ return '<div class="project-picker"><button id="projectFilter" role="combobox" aria-label="Filter by project" aria-controls="projectOptions" aria-expanded="false">'+
+  label(selected)+icon('<path d="m6 9 6 6 6-6"/>','chevron')+'</button>'+
+  '<div hidden id="projectOptions" role="listbox" aria-label="Projects">'+options.join('')+'</div></div>';
+}
+function bindProjectFilter({groups,selected},m){
+ const picker=$('projectFilter'),list=$('projectOptions');
+ if(!picker)return;
+ const options=[...list.children],chosen=groups.indexOf(selected)+1;
+ let active=chosen,search='',lastKey=0;
+ function highlight(index){
+  options[active].classList.remove('current');
+  active=Math.max(0,Math.min(index,options.length-1));
+  const option=options[active];
+  option.classList.add('current');
+  picker.setAttribute('aria-activedescendant',option.id);
+  option.scrollIntoView({block:'nearest'});
+ }
+ function open(){
+  picker.focus({preventScroll:true});
+  picker.setAttribute('aria-expanded','true');
+  list.hidden=false;
+  highlight(chosen);
+ }
+ function close(){
+  list.hidden=true;
+  picker.setAttribute('aria-expanded','false');
+  picker.removeAttribute('aria-activedescendant');
+  search='';
+ }
+ function choose(index){
+  close();
+  if(index===chosen)return;
+  selectedRepo=groups[index-1]?.root||'';
+  projects(m);
+  window.scrollTo(0,0);
+ }
+ picker.onclick=()=>list.hidden?open():close();
+ picker.onblur=close;
+ // Keep focus on the combobox while the user clicks or scrolls the list.
+ list.onmousedown=e=>e.preventDefault();
+ options.forEach((option,i)=>{
+  option.onpointermove=()=>{if(i!==active)highlight(i)};
+  option.onclick=()=>choose(i);
+ });
+ picker.onkeydown=e=>{
+  const key=e.key;
+  if(e.metaKey||e.ctrlKey||e.isComposing)return;
+  if(key==='Escape'||key==='Tab'){close();return}
+  if(key==='Enter'||key===' '){
+   e.preventDefault();
+   if(!e.repeat)list.hidden?open():choose(active);
+   return;
+  }
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(key)&&key.length!==1)return;
+  e.preventDefault();
+  if(list.hidden)open();
+  if(key==='Home')highlight(0);
+  else if(key==='End')highlight(options.length-1);
+  else if(key==='ArrowDown'||key==='ArrowUp')highlight(active+(key==='ArrowDown'?1:-1));
+  else{
+   search=(e.timeStamp-lastKey<650?search:'')+key.toLowerCase();
+   lastKey=e.timeStamp;
+   const match=options.findIndex(o=>o.textContent.toLowerCase().startsWith(search));
+   if(match>=0)highlight(match);
+  }
+ };
+}
+function statusText(state){
+ if(!state)state='unknown';
+ const text=state[0].toUpperCase()+state.slice(1);
+ return '<span class="status-text'+(state==='sleeping'?' sleeping':'')+'"><i class="dot"></i>'+escapeText(text)+'</span>';
+}
+function manageEnvironment(l,p,label='Manage'){
+ return '<button class="tool link" data-jump="environment-'+(l.id||'local')+'-'+p.id+'">'+label+'</button>';
+}
+function worktreesPanel(m,data,scope){
+ const enrolled=new Map();
+ for(const lab of data.managers)for(const p of lab.projects){
+  if(p.missing)continue;
+  if(!enrolled.has(p.root))enrolled.set(p.root,[]);
+  enrolled.get(p.root).push({lab,p});
+ }
+ const sharedCounts=new Map();
+ for(const service of data.containers){
+  if(service.owner!=='shared')continue;
+  const consumers=service.lab.projects.filter(p=>service.consumers?.includes(p.id));
+  for(const group of new Set(consumers.map(p=>scope.byRoot.get(p.root)))){
+   sharedCounts.set(group,(sharedCounts.get(group)||0)+1);
+  }
+ }
+ const row=({root,branch})=>{
+  const entries=enrolled.get(root)||[];
+  const multiple=entries.length>1;
+  const active=entries.some(({p})=>p.state==='ready');
+  const statuses=entries.map(({p})=>statusText(p.state)).join('');
+  const actions=entries.map(({lab,p})=>manageEnvironment(lab,p,multiple?labName(lab):'Manage')).join('');
+  const services=entries.flatMap(({lab,p})=>(lab.resources?.services||[]).filter(s=>s.owner===p.id));
+  const measured=services.filter(s=>s.container);
+  const complete=entries.length&&entries.every(({lab})=>lab.resources&&!lab.resources.unavailable);
+  const total=key=>complete&&measured.length?sum(measured.map(s=>s[key])):null;
+  return '<tr class="'+(active?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
+   '<div class="path"><b>'+escapeText(branch)+'</b><span class="mono">'+escapeText(root)+'</span></div></div></td>'+
+   '<td class="state">'+(statuses||'<span class="read">Not added</span>')+'</td>'+
+   '<td class="count">'+(complete?services.length:'—')+'</td>'+amount(total('bytes'))+amount(total('disk'))+
+   '<td><div class="tools">'+(actions||'<span class="read">Read only</span>')+'</div></td></tr>';
+ };
+ if(!scope.groups.length)return buildsPanel(data);
+ return scope.visible.map(group=>{
+  const count=scope.environments.filter(p=>!p.missing&&scope.byRoot.get(p.root)===group).length;
+  const shared=sharedCounts.get(group)||0;
+  const builds=group.root===m.primary?.root?'<details id="builds" class="legend"><summary>Cradle builds · '+data.managers.length+' running</summary>'+
+   '<p>These controls manage Cradle itself. Usage includes all projects on each manager.</p>'+buildsPanel(data)+'</details>':'';
+  return '<section class="repo"><div class="flex spread"><h2>'+escapeText(group.label)+'</h2><p>'+
+   group.rows.length+' worktree'+(group.rows.length===1?'':'s')+' · '+count+' environment'+(count===1?'':'s')+
+   (shared?' · '+shared+' shared service'+(shared===1?'':'s'):'')+'</p></div>'+
+   '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="state">Environment</th>'+
+   '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="manage">Actions</th></tr></thead>'+
+   '<tbody>'+group.rows.map(row).join('')+'</tbody></table></div>'+builds+'</section>';
+ }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Choose Add checkout to review a read-only worktree.</p>';
+}
+function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
+ const rows=labs.map(l=>{
+  const running=l.manager, state=l.unavailable?'Unavailable':l.state==='not approved'?'Unapproved':l.state[0].toUpperCase()+l.state.slice(1);
+  const action=(op,label,style='')=>projectButton('lab-'+op+'-'+l.id,label,'tool '+style);
+  const services=l.resources?.unavailable?null:l.resources?.services.filter(isRunning);
+  let controls='';
+  if(running&&!l.unavailable)controls='<button class="tool link" data-jump="group-'+(l.id||'local')+'">All environments</button>';
+  if(!l.local){
+   if(!l.id)controls='<span class="read">Read only</span>';
+   else if(l.state==='stopped')controls=action('start','Start','primary');
+   else if(l.state!=='busy'&&!l.unavailable){
+    const active=l.projects?.some(p=>p.held||p.requests||!['sleeping','stopped','failed'].includes(p.state));
+    controls+=active?'<span class="read">Sleep to stop build</span>':action('restart','Restart')+action('stop','Stop');
+   }
+  }
+  return '<tr class="'+(running&&!l.unavailable?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
+   '<div class="path"><b>'+labName(l)+'</b><span class="mono">'+escapeText(l.root)+'</span></div></div></td>'+
+   '<td class="state"><span class="status-text"><i class="dot '+(running&&!l.unavailable?'':'idle')+'"></i>'+escapeText(state)+'</span></td>'+
+   '<td class="count">'+(services?.length??'—')+'</td>'+amount(l.resources?.container_bytes,memory)+amount(l.resources?.disk_bytes,disk,'disk')+
+   '<td><div class="tools">'+controls+'</div></td></tr>';
+ });
+ return '<section class="panel board labs"><table aria-label="Cradle builds"><thead><tr><th>Cradle build</th><th class="state">Status</th>'+
+  '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="actions">Actions</th></tr></thead><tbody>'+
+  rows.join('')+'</tbody><tfoot><tr><td colspan="2">Running containers</td><td class="count">'+(partial?'—':runningContainers.length)+'</td>'+
+  amount(memory)+amount(disk)+'<td></td></tr></tfoot></table></section>'+
+  (labs.some(l=>!l.id&&!l.local)?'<details class="legend" id="readOnly"><summary>Why are some builds read only?</summary>'+
+   '<p>Cradle lists Git worktrees without running their code. In a checkout you trust, run <code>tools/build-mac.sh</code> and then <code>tools/worktree start</code> to enable controls. Refresh to see the change.</p></details>':'');
+}
+let sortBy='bytes',ascending=false,runningOnly=false;
+function containersPanel({containers,running,partial,memory},development){
+ const visible=runningOnly?running:containers;
+ const filter=(label,active,count)=>'<button id="filter'+label+'" aria-pressed="'+active+'">'+label+'<b>'+count+(partial?'+':'')+'</b></button>';
+ const filters='<div class="flex spread inventory-tools"><div class="inventory-filter" role="group" aria-label="Container status">'+
+  filter('All',!runningOnly,containers.length)+filter('Running',runningOnly,running.length)+'</div>'+
+  (visible.some(s=>!s.container)?'<p>Sleeping and stopped environments show their configured services.</p>':'')+'</div>';
+ if(!visible.length){
+  const title=partial?'No container readings':runningOnly?'No running containers':'No containers';
+  const help=partial?'Refresh to retry unavailable engines.':containers.length?'Choose All to see inactive services.':'Add a checkout in Environments to see its services here.';
+  return filters+'<section class="panel pad"><h2>'+title+'</h2><p>'+help+'</p></section>';
+ }
+ const disk=partial?null:sum(visible.filter(s=>s.container).map(s=>s.disk));
+ function column(key,label){
+  const active=key===sortBy;
+  return '<th class="amount"'+(active?' aria-sort="'+(ascending?'ascending':'descending')+'"':'')+'><button class="sort '+(active?'active':'')+'" data-sort="'+key+'">'+label+(active?(ascending?' ↑':' ↓'):'')+'</button></th>';
+ }
+ const sorted=[...visible].sort((a,b)=>{
+  const x=a[sortBy],y=b[sortBy];
+  if(x==null||y==null)return Number(x==null)-Number(y==null);
+  return ascending?x-y:y-x;
+ });
+ const rows=sorted.map(s=>{
+  const l=s.lab,p=l.projects.find(p=>p.id===s.owner),shared=s.owner==='shared';
+  const owner=p?escapeText(p.root.split('/').pop())+(p.branch?'<span class="mono">'+escapeText(p.branch)+'</span>':''):shared?'Shared':'Unassigned';
+  const control=p?manageEnvironment(l,p):'<span class="read">Read only</span>';
+  const idle=isRunning(s)?'':'idle',state=s.state||'unknown';
+  return '<tr class="'+idle+'"><td class="instance">'+escapeText(s.name||s.container)+(s.name&&s.container?'<span class="mono">'+escapeText(s.container)+'</span>':'')+'</td>'+
+   '<td class="state">'+statusText(state)+'</td>'+
+   '<td class="scope">'+(development?escapeText(development.split('/').pop()):labName(l))+'</td><td class="owner">'+owner+'</td>'+
+   amount(s.bytes,memory)+amount(s.disk,disk,'disk')+'<td>'+control+'</td></tr>';
+ });
+ return filters+'<section class="panel board usage"><table aria-label="'+(runningOnly?'Running containers':'All containers')+'"><thead><tr><th>Container</th><th class="state">Status</th><th class="scope">Manager</th><th class="owner">Environment</th>'+
+  column('bytes','Memory')+column('disk','Disk')+'<th class="manage">Actions</th></tr></thead><tbody>'+rows.join('')+
+  '</tbody><tfoot><tr><td colspan="4">Total usage</td>'+amount(memory)+amount(disk)+'<td></td></tr></tfoot></table></section>'+
+  '<p class="legend">Manage private containers through their environment. Shared services count once and stay available while other environments use them.</p>';
+}
+function usageLegend({containers,host}){
+ if(!containers.some(s=>s.container))return '';
+ return '<p class="legend">Memory shows the working set. Disk covers writable layers only, excluding images and volumes. A dash means a reading is unavailable.'+
+  (host==null?'':' Lighter uses '+bytes(host)+' on macOS, including these workloads.')+'</p>';
+}
+// The manager reports holds and requests separately. A deadline is a snapshot,
+// never permission to clear a hold locally or to stop an environment.
+function protection(p,updated,action,now){
+ function time(date){
+  const clock=date.toLocaleTimeString();
+  return date.toDateString()===now.toDateString()?clock:date.toLocaleDateString()+' '+clock;
+ }
+ const parse=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(value):null;
+ const count=n=>Number.isSafeInteger(n)&&n>=0;
+ const reasons=[];
+ function add(label,detail,button=''){
+  reasons.push('<li><b>'+escapeText(label)+'</b><span>'+escapeText(detail)+'</span>'+button+'</li>');
+ }
+ let lastExpiry=0,unknownExpiry=false;
+ function deadline(value){
+  const date=parse(value);
+  if(!date||date<=now)unknownExpiry=true;
+  if(!date)return 'Expiry unavailable';
+  lastExpiry=Math.max(lastExpiry,date.getTime());
+  return date<=now?'Reported until '+time(date)+' · Refresh':'Until '+time(date);
+ }
+ if(p.review_until!=null)add('Review',deadline(p.review_until),action('end','End review','tool'));
+ if(p.pinned)add('Pinned',p.pin_until?deadline(p.pin_until):'Until you unpin',updated?action('unpin','Unpin','tool'):'');
+ const holders=Array.isArray(p.holders)?p.holders:[];
+ for(const holder of holders){
+  const client=holder?.client;
+  const name=client==='codex'?'Codex':client==='claude'?'Claude':client||'Unknown client';
+  add(name+' lease',deadline(holder?.until));
+ }
+ const missing=count(p.leases)?p.leases-holders.length:0;
+ if(missing>0)add(missing+(holders.length?' other':'')+' lease'+(missing===1?'':'s'),'Holder and expiry unavailable');
+ if(p.job)add(p.job==='check'?'Managed check':'Managed job · '+p.job,'Until it finishes');
+ if(p.held&&!reasons.length)add('Active hold','Reason unavailable from this manager');
+ const held=reasons.length>0;
+ if(p.requests>0)add(p.requests+' request'+(p.requests===1?'':'s'),'In flight');
+ const ready=p.state==='ready',running=ready||['starting','waking'].includes(p.state);
+ if(!running&&!reasons.length)return '';
+ const known=typeof p.held==='boolean'&&count(p.requests);
+ const idle=parse(p.idle_at);
+ const clear=ready&&known&&!reasons.length;
+ // Older managers can report held=false without a request count. Keep
+ // their manual Sleep command, but don't claim the environment is idle.
+ const legacySleep=ready&&!updated&&p.held===false&&!reasons.length&&p.requests==null;
+ // Only timed holds can be combined with the idle threshold. Pins, jobs
+ // and requests have no known end, and releasing a lease can change the result.
+ const timed=updated&&p.held===true&&(!p.pinned||p.pin_until)&&!p.job&&!missing&&!unknownExpiry&&lastExpiry>0&&p.requests===0;
+ let when,detail='';
+ if(!ready){
+  when=p.state==='stopping'?'Already stopping.':'Sleep is unavailable while '+p.state+'.';
+ }else if(timed&&idle){
+  when='Eligible for auto-sleep at '+time(new Date(Math.max(lastExpiry,idle.getTime())))+' if nothing changes.';
+ }else if(held){
+  when=p.requests>0?'After all holds end and requests finish.':'After all holds end.';
+ }else if(p.requests>0){
+  when='After all requests finish.';
+ }else if(clear){
+  when='You can put it to sleep now.';
+ }else{
+  when=legacySleep?'Use Sleep to ask the manager.':'Sleep eligibility is unknown.';
+ }
+ if(ready){
+  if(!idle)detail='Idle time unavailable.';
+  else if(clear)detail=idle>now?'Eligible for auto-sleep at '+time(idle)+' if it stays idle.':'Eligible for auto-sleep since '+time(idle)+' if still idle.';
+  else{
+   detail=(idle<=now?'15-minute idle threshold reached at ':'15-minute idle threshold at ')+time(idle)+'.';
+   detail+=p.job?' Finishing the job resets the timer.':' New activity resets the timer.';
+  }
+  if(reasons.length&&!count(p.requests))detail+=' Request count unavailable.';
+  if(reasons.length&&typeof p.held!=='boolean')detail+=' Hold status unavailable.';
+ }
+ let why='<ul>'+reasons.join('')+'</ul>';
+ if(!reasons.length){
+  if(!ready)why='<p>Environment '+escapeText(p.state)+'.</p>';
+  else if(!known)why='<p>'+(p.held===false?'No holds reported. Request count unavailable.':'This manager didn’t report the hold status.')+'</p>';
+  else why='<p>No active holds or requests.</p>'+(idle&&idle>now?'<p>Waiting for 15 idle minutes.</p>':'');
+ }
+ return '<div class="protection"><div><h3>'+(running?'Why is this running?':'Environment protection')+'</h3>'+why+'</div>'+
+  '<div class="when"><h3>When can it sleep?</h3><p><strong>'+escapeText(when)+'</strong></p><p>'+escapeText(detail)+'</p>'+
+  (clear||legacySleep?action('sleep','Sleep'):'')+'</div></div>';
+}
+function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample=false){
+ const state=escapeText(p.state),id=p.id;
+ if(!sample&&!/^env_[a-f0-9]{16}$/.test(id))throw Error('Invalid checkout identifier');
+ const action=(verb,label,style='')=>sample?'<button disabled class="'+style+'">'+label+'</button>':projectButton(scopePrefix(scope)+verb+'-'+id,label,style);
+ const pending=['starting','waking','stopping','retiring'].includes(state);
+ const title=escapeText(p.root.split('/').pop()+(p.branch?' · '+p.branch:''));
+ const status=sample?'Sample · '+state:p.url?'Verified HTTPS':state==='ready'?'Verification pending':state;
+ const leases=Number.isSafeInteger(p.leases)&&p.leases>0?p.leases+' active lease'+(p.leases===1?'':'s')+' · ':'';
+ let controls='';
+ if(p.url)controls+=action('open','Open site')+action('copyurl','Copy URL');
+ if(['sleeping','stopped','failed'].includes(state)&&!p.blocker&&!p.job)controls+=action('start',state==='sleeping'?'Wake environment':'Start environment','primary');
+ if(!scope&&!sample&&p.blocker&&p.additional_mib>p.headroom_mib)controls+='<button data-limits>Review limits</button>';
+ if(updated&&state==='starting'&&p.job==='start'&&/^job_[a-f0-9]{40}$/.test(p.cancel_start))controls+=action('cancel'+p.cancel_start,'Cancel start…');
+ if(updated&&state==='ready'&&!p.pinned){
+  controls+=action('pin','Pin');
+  if(!sample&&p.timed_pins)controls+='<details><summary>Pin for…</summary><div class="tools">'+action('pin30','30 minutes')+action('pin60','1 hour')+action('pin240','4 hours')+'</div></details>';
+ }
+ if(updated&&p.diagnostics&&!pending)controls+=action('diagnose','Diagnose');
+ if(updated&&p.url&&!p.job&&p.review_until==null)controls+=action('review','Review 30 min');
+ if(updated&&!pending&&!p.url)controls+=action('repair','Repair HTTPS');
+ if(p.missing)controls='';
+ if(p.can_retire&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire',p.missing?'Clean up':'Retire environment','tool');
+ const settings=!p.missing&&p.settings?.length?'<div class="flex spread"><small>App settings '+(p.settings_on?'enabled':'off')+' · '+(pending||state==='ready'?'Sleep to change':'Reads '+escapeText(p.settings.join(', '))+' from '+escapeText((p.app?p.app+'/':'')+'.env.cradle'))+'</small>'+(!pending&&state!=='ready'?action(p.settings_on?'disablesettings':'enablesettings',p.settings_on?'Disable settings':'Enable settings'):'')+'</div>':'';
+ const cost=p.blocker||(p.additional_mib!=null?'+'+p.additional_mib+' MiB estimated'+(p.headroom_mib!=null?' · '+p.headroom_mib+' MiB available':''):'');
+ const checks=updated&&p.url&&!p.job&&!p.missing?(p.checks||[]).map((check,i)=>action('check'+i,'Run '+escapeText(check))).join(''):'';
+ const info='<div class="flex spread activity"><div>'+(cost?'<p>'+escapeText(cost)+'</p>':'')+'<details><summary>'+escapeText(p.latest_event||'Placements and recent activity')+'</summary>'+
+  (p.placements||[]).map(s=>'<p>'+escapeText(s.service+' · '+s.scope+' · '+s.action+' · +'+s.additional_mib+' MiB'+(s.reason?' · '+s.reason:''))+'</p>').join('')+
+  (p.events||[]).map(s=>'<p class="mono">'+escapeText(s)+'</p>').join('')+'</details></div><div class="tools">'+checks+'</div></div>';
+ const changes=p.changed_inputs?.length?'<div class="notice"><b>Changed since the latest plan</b>'+p.changed_inputs.map(path=>'<p class="mono">'+escapeText(path)+'</p>').join('')+'<p>Review these inputs, then plan again.</p></div>':'';
+ const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
+ const detail=p.missing?'The folder is gone or has been replaced. Reconnect it, or clean up this environment. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Stopping private services and removing the environment…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
+ const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
+ const preferences=settings?'<div class="preferences">'+settings+'</div>':'';
+ const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
+ return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
+ '<div class="flex spread"><div class="path"><h2>'+title+' <span class="mono">/ '+escapeText(p.compose?'Compose':p.app||'.')+'</span></h2><p class="mono">'+escapeText(p.root)+'</p></div><div class="tools">'+controls+'</div></div>'+
+ address+changes+failure+protection(p,updated,action,asOf)+privateOptions(p,action,updated,pending)+info+preferences+'</div></section>';
+}
+// Render the real card in a separate dialog. Samples have no checkout ID,
+// action handlers, refresh timer or entry in projectsData.
+function showSample(){
+ const now=Date.now();
+ const inMinutes=n=>new Date(now+n*60000).toISOString();
+ const environment={state:'ready',root:'/Sample/ledger',branch:'invoices',service:'Ledger',app:'web',
+  url:'https://ledger-invoices.example',checks:['smoke'],events:['Sample environment ready.']};
+ const idle={held:false,leases:0,holders:[],requests:0,pinned:false,job:null,idle_at:inMinutes(8)};
+ const review={...idle,held:true,review_until:inMinutes(21)};
+ const legacy={held:true,leases:2};
+ const scenarios=[
+  {...review,pinned:true,job:'check',requests:2,leases:3,idle_at:inMinutes(14),holders:[
+   {client:'codex',until:inMinutes(4)},{client:'claude',until:inMinutes(6)},{client:'codex',until:inMinutes(9)}]},
+  review,idle,legacy
+ ];
+ const buttons=$('sample').querySelectorAll('.scenarios button');
+ buttons.forEach((button,i)=>button.onclick=()=>{
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  $('sampleCard').innerHTML=projectCard({...environment,...scenarios[i]},{updated:scenarios[i]!==legacy,development:true,asOf:new Date(now)},true);
+ });
+ buttons[0].click();
+ $('sampleRun').hidden=!EXAMPLE;
+ $('sample').showModal();
+}
+$('sampleRun').onclick=()=>{
+ $('sample').close();
+ report=EXAMPLE;index=2;showReport();
+};
+$('closeSample').onclick=()=>$('sample').close();
+$('sample').onclose=()=>$('sampleCard').replaceChildren();
+function emptyProjects(development){
+ if(!development)return '<section class="panel pad"><h2>Add your first checkout</h2><p>Add a checkout to start its development environment. Choose a Compose project, or a Next.js or TanStack Start app with an npm lockfile. Review it before granting access. A connected agent can also add the checkout it works in.</p></section>';
+ return '<section class="panel pad flex empty-projects"><div class="tree center">'+tree+'</div>'+
+  '<div class="copy"><h2>No checkouts approved in this build</h2><p>Use <b>Add checkout</b> to bring a project here. Your host projects stay separate. The sample is read-only.</p></div>'+
+  btn('viewSample','View sample')+'</section>';
+}
+function datasetOptions(p,l){
+ if(!Array.isArray(p.datasets)||!l.updated)return '';
+ return p.datasets.map(d=>{
+  if(!/^[0-9a-f]{64}$/.test(d.token)||!Array.isArray(d.members)||d.members.length!==2||d.members[0]!==p.id)return '';
+  const rows=d.members.map(id=>l.projects.find(q=>q.id===id));
+  if(rows.some(q=>!q||(!d.active&&q.missing)))return '';
+  const idle=rows.every(q=>q.can_retire&&!q.job&&!q.requests&&!q.held&&['sleeping','stopped','failed'].includes(q.state));
+  const names=String(d.summary).split('\n').map(v=>'<p class="mono">'+escapeText(v)+'</p>').join('');
+  const action=idle?projectButton(scopePrefix(l.id)+'dataset-'+d.token,d.active?'End shared access…':'Review access…','tool'):'<p>Sleep both environments and release all holds before changing access.</p>';
+  if(d.active)return '<section class="livebox"><h3>Shared mutable data</h3><p class="notice">Both checkouts can change the same records. Automated checks are disabled.</p>'+names+action+'</section>';
+  return '<details class="livebox"><summary>Share data between checkouts</summary><p>By default the data is isolated. Both consumers would have read and write access to a new common dataset.</p>'+names+action+'</details>';
+ }).join('');
+}
+function linkOptions(p,l){
+ if(!Array.isArray(p.compose)||p.missing||!p.can_retire||!l.updated)return '';
+ const prefix=scopePrefix(l.id)+'link-'+p.id;
+ const idle=['stopped','sleeping'].includes(p.state)&&!p.held&&!p.job&&!p.requests;
+ const current=p.compose.find(s=>s.linked)?.linked;
+ if(current)return '<div class="livebox"><h3>Linked dependency</h3><p class="mono">'+escapeText(current.slot+' ← '+current.root+' / '+current.source)+'</p>'+(idle?projectButton(prefix,'Review unlink'):'Sleep to change the link.')+'</div>';
+ if(!idle)return '';
+ const options=[];
+ for(const slot of p.compose.filter(s=>s.link_target)){
+  for(const other of l.projects.filter(q=>q.id!==p.id&&Array.isArray(q.compose)&&!q.missing&&q.state!=='retiring'&&/^env_[a-f0-9]{16}$/.test(q.id))){
+   for(const source of other.compose.filter(v=>v.link_source)){
+    if(![slot.service,source.service].every(v=>/^[a-z][a-z0-9-]{0,31}$/.test(v)))continue;
+    const action=prefix+'~'+slot.service+'~'+other.id+'~'+source.service;
+    options.push('<div class="flex spread"><p class="mono">'+escapeText(slot.service+' ← '+other.root+' / '+source.service)+'</p>'+projectButton(action,'Review link')+'</div>');
+   }
+  }
+ }
+ return options.length?'<details class="livebox" id="links-'+(l.id||'local')+'-'+p.id+'"><summary>Link a service from another checkout</summary><p>Choose a replacement that listens on the port your app expects. Cradle starts a private copy behind the existing service name.</p>'+options.join('')+'</details>':'';
+}
+function environmentGroup(l,m,scope){
+ // Filter the cards only. Holds, updates, data sharing and links must still
+ // consider every environment on the manager.
+ const visible=l.projects.filter(scope.matches);
+ if(scope.selected&&!visible.length)return '';
+ const key=l.id||'local',prefix=scopePrefix(l.id);
+ const title=scope.selected?escapeText(scope.selected.label):labName(l);
+ const detail=scope.selected?'Managed by '+labName(l):escapeText(l.root);
+ const heading=m.development?'':'<div class="group flex spread"><div><h2>'+title+'</h2><p class="mono">'+detail+'</p></div>'+
+  (l.id&&l.updated?projectButton(prefix+'choose','Add checkout','tool'):'')+'</div>';
+ const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
+ const waiting=l.projects.some(p=>p.held||!['stopped','sleeping'].includes(p.state));
+ const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
+ const card=p=>projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+datasetOptions(p,l);
+ const leftovers=visible.filter(p=>p.missing);
+ const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
+  return '<section class="panel pad"><h3>'+escapeText(r.branch||'Retired checkout')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
+ }).join('');
+ const grouped=new Map();
+ for(const p of visible.filter(p=>!p.missing)){
+  const group=scope.byRoot.get(p.root);
+  if(!grouped.has(group))grouped.set(group,[]);
+  grouped.get(group).push(p);
+ }
+ const cards=[...grouped].map(([group,items])=>{
+  const title=grouped.size>1?'<h3 class="repo-title">'+escapeText(group?.label||'Other checkouts')+'</h3>':'';
+  return title+items.map(card).join('');
+ }).join('')+(leftovers.length||kept?'<h2>Leftovers</h2>'+leftovers.map(card).join('')+kept:'');
+ const empty=l.local?emptyProjects(m.development):'<p>No checkouts approved in this worktree.</p>';
+ return '<section class="environment-group" id="group-'+key+'" tabindex="-1">'+heading+unavailable+update+(cards||(unavailable?'':empty))+'</section>';
+}
+function runtimePanel(m){
+ const status=m.readiness;
+ if(!status)return '';
+ const check=(ok,label,info)=>'<div class="flex spread"><b><i class="dot '+(ok?'':'idle')+'"></i> '+label+'</b><span class="mono">'+escapeText(info)+'</span></div>';
+ return '<section class="panel pad"><h2>Local runtime</h2>'+
+  check(status.platform,'Platform',status.platform?'Apple silicon · macOS':'Requires Apple silicon and macOS')+
+  check(status.docker,'Docker CLI',status.docker||'Included during setup')+
+  check(status.mkcert,'Certificate tool',status.mkcert||'Included during setup')+
+  runtimeChoice(status)+'</section>';
+}
+function resourcePanel(m){
+ const count=m.limits?.environments??4,mb=m.limits?.workload_mib??5120,engine=m.limits?.engine_mib??7168;
+ const heading='<section class="panel pad limits" id="resourceLimits" tabindex="-1"><h2>Resource limits</h2>';
+ if(!m.updated||typeof m.engine_active!=='boolean')return heading+'<p>Refresh or update this manager to edit its limits.</p></section>';
+ return heading+'<p>Cradle reserves 2,048 MiB for the engine. The workload budget covers environments and builds on this manager.</p>'+
+ (m.limits===null?'<p class="notice">Could not read saved limits. Save valid limits to replace them. The defaults are shown below.</p>':'')+
+ '<div class="tools"><label>Engine memory (MiB)<input type="number" id="engineLimit" min="4096" max="16384" required value="'+Number(engine)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>'+
+ '<label>Workload budget (MiB)<input type="number" id="memoryLimit" min="256" required value="'+Number(mb)+'" aria-describedby="budgetHint"></label>'+
+ '<label>Active environments<input type="number" id="countLimit" min="1" max="16" required value="'+Number(count)+'"></label>'+
+ btn('saveLimits','Save limits','primary')+'</div><p id="budgetHint" role="status"></p>'+
+ '<p id="engineHint">'+(m.engine_active?'Engine memory is locked while the engine is in use. Sleep all environments, wait for the engine to stop, then refresh. You can still edit the budget and environment count.':'Choose 4,096–16,384 MiB for the next engine start. Running environments keep their resources.')+'</p></section>';
+}
+function providerCatalog(m){
+ const rows=new Map();
+ for(const p of m.projects||[])for(const slot of p.missing?[]:p.instances||[]){
+  if(slot.scope==='worktree'||!slot.key)continue;
+  const consumers=rows.get(slot.key)||[];
+  consumers.push({name:slot.name,scope:slot.scope,root:p.root});
+  rows.set(slot.key,consumers);
+ }
+ if(!rows.size)return '';
+ return '<section class="panel pad"><h2>Approved shared services</h2><p>These checkouts can reuse the same service when their approved definitions match.</p>'+[...rows.values()].map(items=>'<div class="livebox"><b>'+escapeText(items[0].name+' · '+items[0].scope)+'</b>'+items.map(i=>'<p class="mono">'+escapeText(i.root)+'</p>').join('')+'</div>').join('')+'</section>';
+}
+// Older managers don't report this setting, so show no control for them.
+function agentsPanel(m){
+ const on=m.agents_can_add;
+ if(typeof on!=='boolean'||!m.updated)return '';
+ return '<section class="panel pad"><div class="flex spread"><h3>Agents can add checkouts</h3><div class="tools"><small>'+(on?'On':'Off')+'</small>'+
+  projectButton(on?'agents-off':'agents-on',on?'Turn off':'Turn on','tool')+'</div></div><p>'+
+  (on?'Connected agents can add the checkout they work in and start its environment.':'Add each checkout yourself before an agent can use it.')+
+  ' Linked services, HTTPS trust and new machine-wide sharing always need you.</p></section>';
+}
+/*CONFIGURATION*/
+function appPanel(m){
+ const app=m.app;
+ if(!app?.installed)return '';
+ const update=!app.updates?'':app.available?projectButton('update-install','Update to '+escapeText(app.available),'primary'):projectButton('update-check','Check for updates','tool');
+ return '<section class="panel pad"><div class="flex spread"><h3>Cradle '+escapeText(app.version)+'</h3><div class="tools">'+update+projectButton('uninstall','Uninstall','tool')+'</div></div>'+
+  (app.available?'<p>Cradle reopens after the update. Running environments stay up.</p>':'')+'</section>';
+}
+function settingsPanel(m){
+ const trust=m.trust==='conflict'?'<p class="tip">Local signing identity changed. Check Keychain Access before enabling new environments.</p>':
+  '<div class="panel pad flex spread"><h3>Local HTTPS</h3>'+(m.trust==='existing'?'<p>Existing trusted authority</p>':m.trust==='owned'?projectButton('untrust','Remove Cradle trust'):projectButton('trust',m.trust==='repair'?'Repair trust':'Set up HTTPS','primary')+
+  (m.trust==='repair'?projectButton('untrust','Remove Cradle trust'):'') )+'</div>';
+ const client=(key,label)=>'<div class="tools"><i class="dot '+(m[key]?'':'idle')+'"></i><strong>'+label+'</strong>'+(m[key]?projectButton('disconnect-'+key,'Disconnect','tool'):projectButton(key,'Connect','tool'))+projectButton('skills-'+key,'Install skills','tool')+projectButton('remove-'+key,'Remove skills','tool')+'</div>';
+ return runtimePanel(m)+trust+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
+  '<p class="tip">Paste a copied prompt into Codex or Claude Desktop’s Code tab in the approved checkout. Connected agents use the host manager.</p>'+appPanel(m);
+}
+let projectView='';
+function showPage(view,jump){
+ projectView=view;
+ el.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+ el.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==view);
+ if(jump){
+  const dest=$(jump);
+  dest.focus({preventScroll:true});
+  dest.scrollIntoView({block:'start'});
+ }
+}
+function projects(m){
+ const expanded=new Set([...el.querySelectorAll('details[open]')].map(d=>d.id||d.closest('.project')?.id));
+ const focused=document.activeElement?.id;
+ // Preserve unsaved edits while a running job refreshes the dashboard.
+ const edits=projectsData?.development===m.development?[...el.querySelectorAll('.limits input')].filter(input=>input.value!==input.defaultValue):[];
+ tabs('projects');
+ projectsData=m;
+ const data=snapshot(m),{labs,managers}=data;
+ const scope=projectScope(m,data),{inventory,environments}=scope;
+ const {containers,partial}=inventory;
+ for(const lab of labs)scopePrefix(lab.id);
+
+ const development=m.development;
+ const sample=development&&m.projects.length?btn('viewSample','View sample'):'';
+ const controls=sample+projectButton('list','Refresh')+(m.updated?projectButton('choose',managers.length>1?'Add checkout to host':'Add checkout','primary'):'');
+ const pages=[];
+ const legend=usageLegend(inventory);
+ const cards=managers.map(l=>environmentGroup(l,m,scope)).join('')||
+  '<section class="panel pad"><h2>No environments for this project</h2><p>Choose Add checkout to review a worktree.</p></section>';
+ const count=scope.groups.length?scope.visible.reduce((n,group)=>n+group.rows.length,0):labs.length;
+ if(!development||scope.groups.length)pages.push(['worktrees','Worktrees',count,worktreesPanel(m,data,scope)]);
+ pages.push(['containers','Containers',containers.length+(partial?'+':''),containersPanel(inventory,development)+legend]);
+ const tip=development?'Use the host for agent registration, skills and HTTPS trust.':'';
+ pages.push(['environments','Environments',environments.length,cards+(tip?'<p class="tip">'+tip+'</p>':'')]);
+ if(!development)pages.push(['settings','Settings',null,settingsPanel(m)+configurationPanel()]);
+ else if(m.readiness)pages.push(['settings','Settings',null,runtimePanel(m)+resourcePanel(m)+providerCatalog(m)+configurationPanel()]);
+ const stamp=(m.asOf||new Date()).toLocaleTimeString();
+ const setup=m.readiness&&(!m.readiness.runtime_cached||!m.readiness.docker||!m.readiness.mkcert||!m.readiness.platform||!['existing','owned'].includes(m.trust))?'<p class="notice">Open Settings to check runtime requirements and local HTTPS before adding your first checkout.</p>':'';
+ const notices=managers.map(l=>{
+  const issue=l.unavailable?'Manager unavailable':!l.resources||l.resources.unavailable?'Container list unavailable':'';
+  return issue?'<p class="notice">'+issue+' for '+labName(l)+'. Refresh to retry.</p>':'';
+ }).join('');
+ el.innerHTML='<div class="flex spread board-head"><div class="flex title"><h1>'+(development?escapeText(development.split('/').pop()):'Projects')+'</h1>'+projectFilter(scope)+'</div><div class="tools">'+controls+'</div></div>'+
+  '<div class="switcher" role="group" aria-label="Projects">'+pages.map(([key,title,n])=>'<button data-view="'+key+'">'+title+(n==null?'':'<b>'+n+'</b>')+'</button>').join('')+
+  '<span class="mono stamp" id="stamp">Updated '+escapeText(stamp)+'</span></div>'+
+  '<p id="projectNote" role="status"></p>'+setup+(m.discovery_error?'<p class="notice">Could not list linked Git worktrees. Refresh to retry.</p>':'')+notices+
+  pages.map(([key,,,body])=>'<div hidden data-page="'+key+'">'+body+'</div>').join('');
+ bindProjectFilter(scope,m);
+ el.querySelectorAll('.board .path .mono').forEach(path=>{path.title=path.textContent;path.textContent=path.title.split('/').pop()});
+ el.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{showPage(b.dataset.view);window.scrollTo(0,0)});
+ el.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
+  // The build's manager can host environments from unrelated projects.
+  if(scope.selected&&b.closest('.labs')){
+   selectedRepo='';
+   projects(m);
+  }
+  showPage('environments',b.dataset.jump);
+ });
+ for(const id of ['filterAll','filterRunning'])$(id).onclick=()=>{
+  runningOnly=id==='filterRunning';
+  projects(m);
+  $(id).focus({preventScroll:true});
+ };
+ el.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{
+  ascending=sortBy===b.dataset.sort&&!ascending;sortBy=b.dataset.sort;
+  projects(m);
+  el.querySelector('.sort.active').focus({preventScroll:true});
+ });
+ if($('viewSample'))$('viewSample').onclick=showSample;
+ for(const input of edits){
+  const next=$(input.id);
+  if(next&&!next.disabled&&next.defaultValue===input.defaultValue)next.value=input.value;
+ }
+ el.querySelectorAll('details').forEach(d=>{d.open=expanded.has(d.id||d.closest('.project')?.id)});
+ const initial=!m.projects?.length&&m.readiness&&!m.readiness.runtime_cached?'settings':development||(!m.primary&&!m.labs?.length)?'environments':'worktrees';
+ showPage(pages.some(([key])=>key===projectView)?projectView:initial);
+ if(focused)$(focused)?.focus({preventScroll:true});
+ $('projectNote').textContent=m.note||'';
+ projectActions();
+ if(managers.some(l=>l.projects.some(p=>p.job||['starting','waking','stopping','retiring'].includes(p.state))))refreshTimer=setTimeout(function refresh(){
+  if(busy||tab!=='projects')return;
+  // Avoid interrupting a project choice or a confirmation with a refresh.
+  if(document.querySelector('dialog[open],#projectFilter[aria-expanded=true]'))refreshTimer=setTimeout(refresh,2500);
+  else send('project-list');
+ },2500);
+}
+function reviewProject(p,manager){
+ tabs('projects');
+ el.innerHTML=heading('Local approval','Review checkout','Approve only projects whose application and test code you trust.','')+
+ '<p class="mono tip">Manager · '+escapeText(manager||projectsData?.development||'Host')+'</p>'+
+ '<section class="panel pad project"><h2>'+escapeText(p.service)+'</h2><p class="mono">'+escapeText(p.root)+' / '+escapeText(p.app||'.')+'</p>'+
+ (p.compose?'<h3>Approve these placements</h3><p>Only the app exposes a port on this Mac. A shared service joins every approved consumer network. Verify that it is stateless and that you trust those projects together.</p>'+p.compose.map(v=>'<div class="livebox"><strong>'+escapeText(v.service+' · '+v.scope+' · '+v.estimate_mib+' MiB')+'</strong><p class="mono">'+escapeText(v.build?'Build '+v.build+' / Dockerfile · '+v.files+' tracked files · network disabled during build':v.image)+'</p>'+
+ (v.reason?'<p class="notice">'+escapeText(v.reason)+'</p>':'')+(v.linked?'<p class="mono">Linked from '+escapeText(v.linked.root+' / '+v.linked.source)+'</p>':'')+
+ (v.live_reload?'<p class="notice">Allow live reload into <strong>'+escapeText(v.live_reload.target)+'</strong> on this private service. Future edits to these files can run without another review. Cradle copies them after the build, before startup and on save.</p><p class="mono">'+escapeText(v.live_reload.files.join(' · '))+'</p>':'')+
+ (v.volumes?.length?'<p>Persistent private volumes · '+escapeText(v.volumes.join(', '))+'</p>':'')+
+ (v.healthy?.length?'<p>Wait for healthy services · '+escapeText(v.healthy.join(', '))+'</p>':'')+'<p>'+escapeText(v.dependencies.length?'Depends on '+v.dependencies.join(', '):'No dependencies')+'</p></div>').join(''):'<p class="tip">Cradle will copy '+Number(p.source_files)+' selected files for this '+(p.tanstack?'private TanStack Start environment with Vite':'environment')+'. Cradle syncs edits from this folder, including eligible new files. Local .env files, dependency folders and Git history stay on your Mac.</p>'+
+ (p.linked?.length?'<p>Linked workspace folders · <span class="mono">'+escapeText(p.linked.join(', '))+'</span></p>':'')+
+ (p.settings?.length?'<p>Settings this app asks for · <span class="mono">'+escapeText(p.settings.join(', '))+'</span>. They stay off until you choose Enable settings. App code can then read the values and send them anywhere, so use test credentials.</p>':''))+
+ '<h3>'+(manager||projectsData?.development?'What this worktree can do':'What connected agents can do')+'</h3><p>Start the environment, read lifecycle events, run '+p.checks.map(escapeText).join(' and ')+', and keep the environment awake for 30 minutes after Cradle verifies HTTPS. App code runs with network access. Cradle uses your trusted local certificate authority for this hostname.</p>'+
+ '<p class="address">'+escapeText(p.host)+'</p></section><div class="tools review">'+projectButton('list','Cancel')+projectButton('approve','Approve checkout','primary')+'</div>';
+ projectActions();
+}
+
+
+window.receive=message=>{
+ if(message.kind==='quit-review'){reviewQuit(message);return}
+ if(message.kind==='progress'){
+   if($('sampleCount'))$('sampleCount').textContent=message.samples<31?'Warming the steady service…':'Trial '+Math.min(5,1+Math.floor((message.samples-31)/100))+' of 5 · '+message.samples+' of 531 probes';
+   return;
+ }
+ if(message.automatic && busy){live=message;return}
+ busy=false;
+ if(message.kind==='projects')projects({...message,asOf:new Date()});
+ if(message.kind==='configuration')showConfiguration(message);
+ if(message.kind==='placement'||message.kind==='diagnosis')reviewControl(message);
+ if(message.kind==='candidate')reviewProject(message.project,message.manager);
+ if(message.kind==='project-note')projects({...projectsData,note:message.note});
+ if(message.kind==='project-error'){
+   tabs('projects');
+   el.innerHTML='<div class="panel status"><h2>Project action paused</h2><p id="failure"></p>'+projectButton('list','Back to projects','primary')+'</div>';
+   $('failure').textContent=message.error;projectActions();
+ }
+ if(message.kind==='cancelled'){live=null;memory();return}
+ if(message.kind==='study'){live=null;MEMORY=message.data;memory();return}
+ if(message.kind==='report'){lastReport=report=message.report;live=null;index=2;showReport()}
+ if(message.kind==='live'){live=message;if(!message.automatic||tab==='live')showLive();else toolbar()}
+ if(message.kind==='stopped'){
+  live=null;
+  if(tab==='live'){send('project-list');return}
+  toolbar();
+  if($('repeat')){$('repeat').disabled=false;$('repeat').removeAttribute('title')}
+ }
+ if(message.kind==='error'){
+  live=null;tabs('report');el.innerHTML='<div class="panel status"><h2>Test stopped</h2><p id="failure"></p>'+btn('retry','Run local test','primary')+'</div>';
+  $('failure').textContent=message.error;$('retry').onclick=()=>send('run');
+ }
+ if(AUTOMATED)setTimeout(()=>selfTest(message),30);
+};
+$('cancel').onclick=()=>$('confirm').close();
+$('accept').onclick=()=>{$('confirm').close();send(pending)};
+function testProjectCards(){
+ const check=(ok,description)=>{if(!ok)throw Error('Projects · '+description)};
+ const empty={projects:[],updated:true,trust:'existing',labs:[]};
+ projects(empty);
+ check(!$('viewSample')&&$('project-choose')&&$('project-codex'),'host controls');
+ const dev={...empty,development:'/sample/cradle-desktop'};
+ projects(dev);
+ check(!el.querySelector('.project')&&!el.textContent.includes('Test results')&&$('viewSample'),'empty development build');
+ $('viewSample').click();
+ const sample=$('sampleCard'),scenarios=$('sample').querySelectorAll('.scenarios button');
+ check($('sample').open&&sample.querySelectorAll('li').length===7,'sample holds');
+ for(const button of scenarios){
+  button.click();
+  check(sample.querySelector('.protection')&&!sample.querySelector('button:enabled,[id^="project-"]'),'sample actions disabled');
+  check(sample.scrollWidth<=sample.clientWidth,'sample width');
+ }
+ $('closeSample').click();
+ check(!$('sample').open&&projectsData===dev&&!dev.projects.length&&!el.querySelector('.project')&&!busy,'isolated sample');
+
+ const id='env_1234567890abcdef',base={id,root:'/sample/app',service:'app',state:'ready',checks:['smoke'],url:'https://app.example'};
+ const card=document.createElement('div');
+ const render=(fields,updated=true)=>{card.innerHTML=projectCard({...base,...fields},{updated})};
+ const has=verb=>!!card.querySelector('#project-'+verb+'-'+id);
+ const says=text=>card.textContent.includes(text);
+ const after=n=>new Date(Date.now()+n*60000).toISOString();
+ const idle=after(12),review=after(24),lease=after(6);
+ const clear={held:false,requests:0,idle_at:idle};
+ render({...clear,timed_pins:true});
+ check(has('pin30')&&has('pin60')&&has('pin240'),'timed pin durations');
+ render({...clear,held:true,pinned:true,pin_until:review});
+ check(has('unpin')&&!has('sleep')&&says('Eligible for auto-sleep at'),'timed pin expiry');
+ render({...clear,changed_inputs:['Changed · src/page.tsx','Added · src/<img>.tsx']});
+ check(says('Changed since the latest plan')&&says('src/page.tsx')&&!card.querySelector('img'),'stale source review');
+ const populated={...dev,projects:[{...base,...clear}]};
+ projects(populated);
+ const sleep=$('project-sleep-'+id);
+ $('viewSample').click();
+ $('closeSample').click();
+ check(sleep&&$('project-sleep-'+id)===sleep&&projectsData===populated&&!busy,'sample leaves existing cards intact');
+ render({...clear,missing:true,url:null,can_retire:true});
+ check(has('retire')&&has('sleep')&&!has('start')&&!has('repair')&&!has('copy')&&says('folder is gone'),'leftover controls');
+ render({...clear,missing:true,url:null,can_retire:true,pinned:true,held:true});
+ check(has('unpin')&&!has('retire'),'pinned leftover');
+ projects({...dev,projects:[{...base,...clear,url:null,can_retire:true,missing:true}]});
+ $('project-retire-'+id).click();
+ check($('retireConfirm').open&&$('retirePath').textContent.includes('/sample/app'),'manual cleanup confirmation');
+ $('cancelRetire').click();
+ const ticket='job_'+'a'.repeat(40);
+ projects({...dev,projects:[],retained:[{ticket,root:'/sample/removed',branch:'feat/item',last_activity:idle}]});
+ check(el.textContent.includes('Leftovers')&&el.textContent.includes('/sample/removed')&&el.textContent.includes('volumes kept'),'retained data');
+ check(!$('retireConfirm').open&&!busy,'cancel retirement');
+ projects(populated);
+ render({...clear,state:'sleeping',url:null,app:'apps/web',settings:['API_KEY','<b>']});
+ check(!has('copy')&&!card.querySelector('.address')&&!card.querySelector('.project>.livebox'),'idle card omits prompt and empty address');
+ check(has('enablesettings')&&!has('disablesettings')&&says('API_KEY, <b> from apps/web/.env.cradle'),'settings off');
+ render({...clear,state:'sleeping',url:null,settings:['API_KEY'],settings_on:true});
+ check(has('disablesettings')&&says('App settings enabled'),'settings on');
+ render({...clear,settings:['API_KEY'],settings_on:true});
+ check(!has('disablesettings')&&says('Sleep to change'),'settings locked while running');
+ render(clear);
+ check(!says('App settings'),'no declared settings');
+ check(has('sleep')&&has('pin')&&has('review')&&has('check0')&&has('copyurl')&&has('open')&&!has('copy')&&says(base.url),'ready controls');
+ check(says('No active holds')&&says('if it stays idle'),'conditional idle time');
+ render({...clear,idle_at:after(-1)});
+ check(has('sleep')&&says('Eligible for auto-sleep since'),'past idle threshold');
+ render({...clear,requests:1});
+ check(says('1 request')&&!says('1 requests')&&!has('sleep'),'request alone blocks sleep');
+ render({...clear,held:true,job:'check'});
+ check(!has('review')&&!has('check0')&&!has('retire'),'busy checkout');
+ render({...clear,held:true,review_until:review,pinned:true,leases:2,holders:[
+  {client:'codex',until:lease},{client:'codex',until:after(9)}],job:'check',requests:2});
+ check(card.querySelectorAll('li').length===6&&card.textContent.match(/Codex lease/g)?.length===2,'independent leases');
+ check(says('Managed check')&&says('2 requests')&&says(new Date(lease).toLocaleTimeString()),'job, requests and expiry');
+ check(card.querySelector('li #project-end-'+id)&&card.querySelector('li #project-unpin-'+id)&&!has('sleep')&&!has('check0')&&!says('Eligible for auto-sleep'),'protected actions');
+ for(const [until,expected] of [[review,review],[lease,idle]]){
+  render({...clear,held:true,review_until:until});
+  check(card.querySelector('.when strong').textContent.includes(new Date(expected).toLocaleTimeString())&&!has('sleep'),'overlapping timers');
+ }
+ render({...clear,held:true,holders:[{client:'claude',until:after(-1)}]});
+ check(says('Refresh')&&!has('sleep')&&!says('Eligible for auto-sleep'),'stale expiry does not release a hold');
+ render({held:true},false);
+ check(says('Reason unavailable')&&says('Idle time unavailable')&&!has('sleep')&&!has('pin'),'unspecified legacy hold');
+ render({held:true,leases:2,review_until:review},false);
+ check(says('2 leases')&&says('Holder and expiry unavailable')&&has('end')&&!has('sleep'),'legacy lease count and review');
+ render({held:false},false);
+ check(has('sleep')&&says('Request count unavailable')&&!says('now.'),'legacy manual sleep');
+ render({});
+ check(says('unknown')&&!has('sleep')&&!says('No active holds'),'missing status');
+ render({...clear,leases:2,holders:[{client:'<img>',until:'bad'}],idle_at:'bad'});
+ check(says('1 other lease')&&says('Expiry unavailable')&&says('<img>')&&!card.querySelector('img')&&!says('Invalid Date')&&!has('sleep'),'partial holder data');
+ render({state:'starting',url:null,job:'start',held:true});
+ check(says('Managed job')&&says('Waiting for the private container')&&!has('sleep')&&!has('start'),'startup');
+ render({state:'sleeping',url:null});
+ check(has('start')&&!has('sleep')&&!card.querySelector('.address,.protection'),'sleeping checkout');
+ render({state:'sleeping',url:null,blocker:'Insufficient memory'});
+ check(!has('start')&&says('Insufficient memory'),'blocked wake');
+}
+function testDashboard(){
+ const check=(ok,desc)=>{if(!ok)throw Error('Dashboard · '+desc)};
+ const id='env_abcdef1234567890',scope='abc-345',prefix='project-scope-'+scope+':';
+ const p={id,root:'/sample/store',branch:'main',service:'store',state:'ready',
+  url:'https://store.localhost',checks:['smoke'],held:false,requests:0};
+ const local={projects:[p],updated:true,trust:'existing',primary:{root:'/sample/cradle',branch:'main'},
+  resources:{services:[{state:'running',container:'store',owner:id,bytes:1024,disk:100}],container_bytes:1024,disk_bytes:100}};
+ const linked={id:scope,branch:'feat/sales',root:'/sample/sales',manager:true,state:'manager only',updated:true,
+  projects:[{...p,pinned:true,held:true}],resources:{services:[
+   {state:'running',owner:id,name:'Web',container:'other',bytes:500,disk:0},{state:'running',owner:'shared',container:'db',bytes:999,disk:null},
+   {state:'exited',owner:null,container:'<img>',bytes:null,disk:500}]}};
+ const m={...local,labs:[linked,{id:'ab-f',state:'stopped',branch:'main'},{state:'unbuilt',branch:'<img>'},{state:'not approved',branch:'draft'}]};
+ projectView='';
+ projects(m);
+ check(projectView==='worktrees'&&el.querySelectorAll('.labs tbody tr').length===5,'include primary and all Git rows');
+ check(el.querySelector('[data-view="environments"]').textContent.startsWith('Environments'),'environment tab label');
+ check($('project-lab-start-ab-f')&&!$('project-lab-stop-'+scope)&&!el.querySelector('.labs tr:nth-child(4) button, .labs tr:nth-child(5) button'),'stopped, active and read-only actions');
+ check($(prefix+'choose')&&$(prefix+'unpin-'+id)&&$(prefix+'check0-'+id)&&$(prefix+'copyurl-'+id),'scoped controls');
+ check($('project-sleep-'+id)&&!$(prefix+'sleep-'+id)&&!$(prefix+'copy-'+id),'same project, independent holds');
+ el.querySelector('[data-view="containers"]').click();
+ check(!el.querySelector('img,script')&&el.querySelectorAll('.usage tbody tr').length===4,'include shared and unmatched safely');
+ check($('filterAll').getAttribute('aria-pressed')==='true'&&$('filterRunning').querySelector('b').textContent==='3','show all by default');
+ check(el.querySelectorAll('.usage [data-jump]').length===2&&snapshot(m).disk===null&&snapshot(m).memory===2523,'read-only rows and running totals');
+ check(el.querySelector('.labs tfoot .count').textContent==='3'&&el.querySelector('.usage .idle .state').textContent==='Exited','worktrees count running containers only');
+ el.querySelector('[data-sort="disk"]').click();
+ check(el.querySelector('.usage tbody td').textContent==='<img>'&&el.textContent.includes('0 B'),'sort available disk readings including real zero');
+ check(document.documentElement.scrollWidth<=window.innerWidth,'container width');
+ $('filterRunning').click();
+ projects(m);
+ check(el.querySelectorAll('.usage tbody tr').length===3&&!el.querySelector('.usage .idle')&&el.querySelector('.usage tbody td').textContent==='store','keep filter and disk sort on refresh');
+ const asleep={...local,projects:[{...p,state:'sleeping',url:null}],resources:{services:[{state:'sleeping',owner:id,name:'Web'},{state:'stopped',owner:'shared',name:'DB'}]}};
+ projects(asleep);
+ check(el.querySelector('[data-page="containers"]').textContent.includes('No running containers')&&$('filterAll').querySelector('b').textContent==='2','empty filtered list can be reset');
+ $('filterAll').click();
+ check(el.querySelectorAll('.usage tbody tr').length===2&&el.querySelectorAll('.usage .muted').length===4&&el.querySelector('.usage [data-jump]').dataset.jump==='environment-local-'+id,'inactive services have no measurements and link to their environment');
+ const partial={...local,labs:[{...linked,resources:null}]};
+ projects(partial);
+ check($('filterAll').querySelector('b').textContent==='1+'&&snapshot(partial).memory===null,'partial inventory stays marked');
+ projects(m);
+ const target='environment-'+scope+'-'+id;
+ el.querySelector('[data-jump="'+target+'"]').click();
+ check(projectView==='environments'&&document.activeElement===$(target),'manage the correct environment');
+ projects(m);
+ check(projectView==='environments'&&document.documentElement.scrollWidth<=window.innerWidth,'keep page on refresh');
+ const offline={...linked,unavailable:true,updated:false,projects:[]};
+ projects({...local,labs:[offline]});
+ check(!$('project-lab-stop-'+scope)&&!$('project-lab-restart-'+scope)&&!$(prefix+'activate'),'unavailable manager controls');
+ const ticket='job_'+'b'.repeat(40);
+ const starting={...p,url:null,state:'starting',held:true,job:'start',cancel_start:ticket};
+ projects({...local,labs:[{...linked,projects:[starting]}]});
+ const cancelId=prefix+'cancel'+ticket+'-'+id;
+ $(cancelId).click();
+ check($('cancelStartReview').open&&$('cancelStartPath').textContent.includes(linked.root)&&$('cancelStartPath').textContent.includes(p.root),'confirm the exact pending startup');
+ $('keepStarting').click();
+ check(!$('cancelStartReview').open&&!busy,'dismiss cancellation');
+ const sent=[];
+ reviewCancelStart(p.root,cancelId,command=>sent.push(command));
+ $('cancelStart').click();
+ check(sent.length===1&&sent[0]===cancelId,'send only the confirmed manager, checkout and job');
+ projects({...local,labs:[{...linked,projects:[{...starting,cancel_start:null}]}]});
+ check(!$(cancelId),'joined startup has no cancellation action');
+ const leftover={...p,url:null,missing:true,can_retire:true};
+ projects({...local,labs:[{...linked,projects:[leftover],retained:[{ticket,root:'/sample/kept',last_activity:new Date()}]}]});
+ $(prefix+'retire-'+id).click();
+ check($('retireConfirm').open&&$('retirePath').textContent.includes(linked.root)&&$('retirePath').textContent.includes(p.root),'confirm manager and checkout');
+ $('cancelRetire').click();
+ check($('group-'+scope).textContent.includes('/sample/kept')&&!$('group-local').textContent.includes('/sample/kept')&&!$(prefix+'start-'+id),'scoped leftovers');
+}
+function testProjectFilter(){
+ const check=(ok,desc)=>{if(!ok)throw Error('Project filter · '+desc)};
+ const id='env_0123456789abcdef',second='env_0000000000000000';
+ const app={id,root:'/repos/app',branch:'main',state:'sleeping',service:'web'};
+ const shop={...app,id:second,root:'/elsewhere/branch',branch:'feat/shop'};
+ const linked={id:'a-b',branch:'dev',root:'/repos/dev',state:'running',manager:true,updated:true,
+  projects:[{...shop,id,can_retire:true}],resources:{services:[{owner:id,name:'Web',state:'stopped'}]}};
+ const first=[{root:app.root,branch:app.branch},{root:linked.root,branch:'dev'}];
+ const other=[{root:'/other/app',branch:'master'},shop,{root:'/unapproved/item',branch:'<img>'}];
+ const m={primary:first[0],projects:[app,shop],updated:true,trust:'existing',labs:[linked],
+  repositories:[first,other],resources:{services:[
+   {owner:id,name:'App',state:'running',container:'app',bytes:900,disk:0},
+   {owner:second,name:'Web',state:'sleeping'},
+   {owner:'shared',name:'DB',state:'running',container:'db',consumers:[second],bytes:100,disk:20}]}};
+ const select=index=>{
+  $('projectFilter').click();
+  $('projectOptions').children[index].click();
+ };
+ const key=key=>$('projectFilter').dispatchEvent(new KeyboardEvent('keydown',{key,cancelable:true}));
+ const count=view=>el.querySelector('[data-view="'+view+'"] b').textContent;
+ projectView='worktrees';
+ projects(m);
+ check(count('worktrees')==='5'&&count('environments')==='3'&&count('containers')==='4','all projects and distinct worktrees');
+ check($('repoOption2').textContent==='/other/app','disambiguate repositories with the same name');
+ $('projectFilter').click();
+ key('ArrowDown');
+ check(!$('projectOptions').hidden&&$('projectFilter').getAttribute('aria-activedescendant')==='repoOption1','highlight next project');
+ key('Escape');
+ check($('projectOptions').hidden&&$('repoOption0').getAttribute('aria-selected')==='true','escape cancels selection');
+ key('End');
+ key('Enter');
+ check(count('worktrees')==='3'&&count('environments')==='2'&&count('containers')==='3','scope all tab counts including shared rows');
+ check(!el.querySelector('img,.labs,.checkouts tr:last-child button')&&el.querySelectorAll('.checkouts tbody tr').length===3,'no build authority from Git rows');
+ check(el.querySelectorAll('.usage tbody tr').length===3&&el.querySelector('.usage tfoot .amount').textContent==='100 B','filtered usage');
+ check(!$('environment-local-'+id)&&$('environment-local-'+second),'filter by checkout across managers');
+ check(el.querySelector('#group-local h2').textContent==='/other/app'&&el.querySelector('.repo p').textContent.includes('1 shared service'),'project heading and shared count');
+ el.querySelector('.checkouts [data-jump="environment-a-b-'+id+'"]').click();
+ check(projectView==='environments'&&document.activeElement===$('environment-a-b-'+id),'jump to selected manager');
+ $('project-scope-a-b:retire-'+id).click();
+ check($('retirePath').textContent.includes(linked.root)&&$('retirePath').textContent.includes(shop.root),'filtered confirmation preserves exact manager and checkout paths');
+ $('cancelRetire').click();
+ projects({...m,repositories:[other,first]});
+ check($('repoOption1').getAttribute('aria-selected')==='true'&&count('environments')==='2','selection survives refresh and reordering');
+ el.querySelector('[data-view="containers"]').click();
+ $('filterRunning').click();
+ check(el.querySelectorAll('.usage tbody tr').length===1&&!el.querySelector('.usage button[data-jump]'),'shared stays read only');
+ $('filterAll').click();
+ select(2);
+ check(!el.querySelector('#group-a-b')&&count('environments')==='1'&&count('containers')==='1','hide empty manager and unrelated services');
+ select(0);
+ check(count('worktrees')==='5'&&count('environments')==='3','reset project filter');
+ select(1);
+ projects({...m,repositories:[first],labs:[],projects:[app]});
+ check($('repoOption0').getAttribute('aria-selected')==='true'&&count('environments')==='1','removed selection returns to all projects');
+}
+function testSettingsAndLinks(){
+ const check=(ok,desc)=>{if(!ok)throw Error('Settings and links · '+desc)};
+ const scope='abc-345',prefix='project-scope-'+scope+':';
+ const app={id:'env_1234567890abcdef',root:'/sample/store',state:'sleeping',can_retire:true,
+  compose:[{service:'pdf',link_target:true}],instances:[{name:'pdf',scope:'project',key:'shared'},{name:'secret',scope:'worktree',key:'private'}]};
+ const peer={id:'env_abcdef1234567890',root:'/sample/<img>',state:'stopped',can_retire:true,
+  compose:[{service:'renderer',link_source:true}]};
+ const linked={id:scope,branch:'feature',root:'/sample/feature',manager:true,state:'running',updated:true,projects:[app,peer]};
+ const m={projects:[app,peer],labs:[linked],updated:true,trust:'owned',engine_active:false,limits:{environments:3,workload_mib:2048,engine_mib:7168},
+  readiness:{platform:true,docker:'/bin/docker',mkcert:'/bin/mkcert',runtime_cached:true}};
+ projects(m);
+ el.querySelector('[data-view="settings"]').click();
+ const settings=el.querySelector('[data-page="settings"]');
+ const packaged={version:'0.1.8',installed:true,updates:true,available:null};
+ check(!appPanel({})&&!appPanel({app:{version:'0.1.0',installed:false}})&&appPanel({app:packaged}).includes('project-update-check')&&appPanel({app:{...packaged,available:'0.1.9'}}).includes('project-update-install'),'updates only in an installed app');
+ check(!settings.hidden&&$('project-untrust')&&$('saveLimits')&&settings.textContent.includes('pdf · project')&&!settings.textContent.includes('secret'),'host settings and shared services');
+ check($('countLimit').valueAsNumber===3&&$('memoryLimit').valueAsNumber===2048,'saved limits');
+ for(const [field,min,max] of [['countLimit',1,16],['memoryLimit',256,5120],['engineLimit',4096,16384]]){
+  for(const n of [min-1,min,min+0.5,max,max+1]){
+   $(field).value=n;
+   check($(field).validity.valid===(n===min||n===max),field+' range');
+  }
+ }
+ for(const input of settings.querySelectorAll('.limits input'))input.value=input.defaultValue;
+ const resize=value=>{$('engineLimit').value=value;$('engineLimit').dispatchEvent(new Event('input'))};
+ resize(8192);
+ check($('memoryLimit').value==='2048'&&$('memoryLimit').max==='6144','resize respects a custom budget');
+ $('memoryLimit').value='6144';
+ resize(1024);
+ check(!$('engineLimit').validity.valid,'small engines rejected');
+ resize(9216);
+ check($('memoryLimit').value==='7168','full budget follows the engine limit');
+ projects(m);
+ check($('engineLimit').value==='9216'&&$('memoryLimit').max==='7168'&&$('memoryLimit').value==='7168','preserve pending resize on refresh');
+ let command;
+ configureLimits(value=>{command=value});
+ $('saveLimits').click();
+ check(command==='project-limits-3-7168-9216','separate engine and workload command');
+ projects({...m,engine_active:true});
+ check($('engineLimit').disabled&&$('engineLimit').value==='7168'&&!$('memoryLimit').disabled&&!$('memoryLimit').validity.valid,'live VM retains its size and revalidates edits');
+ $('memoryLimit').value='2048';
+ const blocked={...app,blocker:'Short by 54 MiB.',headroom_mib:2162,additional_mib:2216,
+  placements:[{service:'store.web',action:'wake',scope:'worktree',additional_mib:1262,reason:'Includes 512 MiB temporary build allowance <img>'}]};
+ projects({...m,projects:[blocked],labs:[{...linked,projects:[blocked]}]});
+ check(el.querySelectorAll('[data-limits]').length===1&&el.textContent.includes('temporary build allowance <img>')&&!el.querySelector('img'),'scoped limits and escaped build costs');
+ el.querySelector('[data-limits]').click();
+ check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'blocked environment links to local limits');
+ check(!settings.textContent.includes('Agents can add checkouts'),'no agent control from an older manager');
+ for(const [on,shown,hidden] of [[true,'agents-off','agents-on'],[false,'agents-on','agents-off']]){
+  projects({...m,agents_can_add:on});
+  const page=el.querySelector('[data-page="settings"]');
+  check($('project-'+shown)&&!$('project-'+hidden)&&page.textContent.includes('Agents can add checkouts'),'agent control '+(on?'on':'off'));
+  check(document.documentElement.scrollWidth<=window.innerWidth,'agent control width');
+ }
+ projects({...m,agents_can_add:true,updated:false});
+ check(!$('saveLimits'),'no engine adjustments on an outdated manager');
+ check(!$('project-agents-off')&&!$('project-agents-on'),'agent control waits for the manager update');
+ projects(m);
+ $('countLimit').value='5';
+ projects(m);
+ check($('countLimit').value==='5' &&projectView==='settings','limits survive a refresh');
+ check($('project-config-machine')&&$('project-config-project'),'separate policy editors');
+ const draft={kind:'configuration',path:'/private/machine.toml',machine:true,original:'old',draft:'<img src=x>',approval:'preview'};
+ showConfiguration(draft);
+ check(!$('policyText')&&$('project-config-save')&&el.querySelector('.policy-diff').textContent.includes('<img src=x>')&&!el.querySelector('.policy-diff img'),'escaped policy diff and explicit approval');
+ showConfiguration({...draft,machine:false,approval:null});
+ check($('policyText').value===draft.draft&&!$('project-config-save'),'editing cannot save without a review');
+ reviewProject({...app,checks:[],compose:[{service:'web',scope:'worktree',build:'./web',files:3,dependencies:[],
+   live_reload:{target:'/app',files:['src/title.ts','src/<img>.css']}}]});
+ check($('project-approve')&&el.textContent.includes('Allow live reload into /app')&&el.textContent.includes('src/title.ts · src/<img>.css')&&!el.querySelector('img'),'review exact live files and destination');
+ projects({...m,asOf:new Date()});
+
+ el.querySelector('[data-view="environments"]').click();
+ const pair={token:'d'.repeat(64),members:[app.id,peer.id],summary:app.root+' · web → mongo\n'+peer.root+' · web → mongo'};
+ const datasets=active=>[{...app,datasets:[{...pair,active}]},{...peer,datasets:[{...pair,active}]}];
+ projects({...m,projects:datasets(false)});
+ const dataAction='project-dataset-'+pair.token;
+ check($(dataAction)&&$(dataAction).closest('details').textContent.includes(peer.root)&&!el.querySelector('img'),'show both data consumers safely');
+ projects({...m,labs:[{...linked,projects:datasets(true)}]});
+ check($(prefix+'dataset-'+pair.token)&&el.textContent.includes('Automated checks are disabled.'),'shared data and end access');
+ projects({...m,projects:[datasets(false)[0],{...peer,held:true}]});
+ check(!$(dataAction),'hold prevents dataset change');
+ projects(m);
+ const link='link-'+app.id+'~pdf~'+peer.id+'~renderer';
+ check($(prefix+link)&&$('project-'+link)&&!el.querySelector('img'),'scoped link choices');
+ $(prefix+link).closest('details').open=true;
+ projects(m);
+ check($(prefix+link).closest('details').open&&!$('project-'+link).closest('details').open,'expanded link stays scoped');
+ const bound={...app,compose:[{service:'pdf',linked:{slot:'pdf',root:peer.root,source:'renderer'}}]};
+ projects({...m,projects:[app,{...peer,missing:true}],labs:[{...linked,projects:[bound,peer]}]});
+ check(!$('project-'+link)&&$(prefix+'link-'+app.id)?.textContent==='Review unlink','missing peer and linked dependency');
+ check(!linkOptions({...bound,state:'ready'},linked).includes('<button')&&!linkOptions(app,{...linked,updated:false}),'no edits while running or awaiting update');
+ projects({...m,development:'/sample/feature',labs:[],limits:null});
+ check(!$('project-untrust')&&!$('project-codex')&&!$('project-copy-'+app.id)&&$('saveLimits')&&el.textContent.includes('Could not read saved limits'),'development settings and unreadable limits');
+}
+function selfTest(m){
+ try{
+  if(m.kind==='error')throw Error(m.error);
+  if(document.documentElement.scrollWidth>window.innerWidth)throw Error('horizontal overflow');
+  const assert=(x)=>{if(!x)throw Error('check '+stage)};
+  switch(stage++){
+   case 0:
+    assert(m.kind==='projects'&&tab==='projects'&&!live&&!report&&!busy);
+    $('openTools').click();
+    assert($('developerTools').open&&!busy);
+    $('toolSample').click();
+    assert($('sample').open&&!busy&&!live&&!$('sampleRun').hidden);
+    $('sampleRun').click();
+    assert(report===EXAMPLE&&tab==='report'&&!busy&&!live);
+    $('step3').click();assert(index===3);
+    $('openTools').click();$('runVM').click();
+    assert($('confirm').open&&!busy);$('cancel').click();
+    $('openTools').click();$('runLocal').click();break;
+   case 1:
+    assert(report.launches===13&&report===lastReport&&report!==EXAMPLE);
+    $('openTools').click();$('startSandbox').click();break;
+   case 2: assert(Object.keys(live.instances).length===10);$('sleep-2').click();break;
+   case 3: assert(Object.keys(live.instances).length===7);$('check-1').click();break;
+   case 4: assert(live.detail.ids['provider/pdf-v8']);$('wake-2').click();break;
+   case 5: assert(live.detail.ids['tree/ledger/invoices/pdf']);$('backProjects').click();break;
+   case 6:
+    assert(tab==='projects'&&!$('quickStop').hidden&&!$('resumeSandbox').hidden);
+    $('openTools').click();
+    assert($('runLocal').disabled&&$('runVM').disabled&&$('startSandbox').textContent==='Open sandbox');
+    $('closeTools').click();$('resumeSandbox').click();
+    assert(!busy&&tab==='live');$('stop').click();break;
+   case 7:
+    assert(!live&&$('quickStop').hidden);
+    $('openTools').click();$('lastReport').click();
+    assert(report===lastReport);
+    if(MEMORY){
+     $('openTools').click();$('viewStudy').click();
+     assert(!busy&&document.querySelectorAll('tbody tr').length===5);
+     $('repeat').click();assert($('confirm').open&&!busy);$('cancel').click();
+    }
+    $('backProjects').click();break;
+   case 8:
+    assert(m.kind==='projects'&&!m.unavailable&&(!m.updated||$('project-choose')));
+    assert(document.querySelectorAll('.project').length===snapshot(m).managers.flatMap(l=>l.projects).length);
+    assert(document.querySelectorAll('.labs .path').length===(m.development||(!m.primary&&m.repositories.length)?0:1+m.labs.length));
+    assert(document.querySelectorAll('.checkouts .path').length===m.repositories.flat().length);
+    if(m.updated)assert(typeof m.agents_can_add==='boolean');
+    if(m.development)assert(!$('project-codex')&&!$('project-trust')&&!m.labs.length);
+    assert(document.querySelectorAll('.usage tbody tr').length===snapshot(m).containers.length);
+    testProjectCards();
+    testDashboard();
+    testProjectFilter();
+    testSettingsAndLinks();
+    testControls();
+    window.ipc.postMessage('test-end passed');
+  }
+ }catch(e){window.ipc.postMessage('test-end '+String(e).slice(0,160))}
+}
+if(isStatic)showReport();else send('project-list');
+</script>
+</body>
+</html>

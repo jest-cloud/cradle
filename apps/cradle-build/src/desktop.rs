@@ -1,0 +1,383 @@
+//! Local, non-navigating WebKit view. Only fixed commands and project IDs
+//! cross the bridge. The view cannot provide paths, executables or origins.
+use crate::{
+    pilot::Session,
+    supervisor::{HOSTS, Supervisor},
+    update,
+    worktrees::{self, Controls},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::{Window, WindowBuilder},
+};
+use tokio::sync::mpsc;
+
+#[derive(Debug)]
+enum Ui {
+    Reply(Value),
+    Menu(String),
+    MenuResult(Result<Vec<menu::Host>, String>),
+    Exit,
+    Failure(String),
+}
+
+mod menu;
+
+async fn close(sandbox: &mut Option<Session>) -> Result<()> {
+    if let Some(s) = sandbox.take() {
+        s.owner.lock().await.shutdown().await?;
+    }
+    Ok(())
+}
+async fn state(s: &Session, detail: Option<Value>) -> Result<Value> {
+    let ctrl = s.owner.lock().await;
+    let active: Vec<_> = (0..3).map(|i| ctrl.active(i)).collect();
+    Ok(
+        json!({"kind":"live","active":active,"instances":ctrl.snapshot(),"footprint":ctrl.bytes()?,
+         "port":s.gateway.port,"detail":detail}),
+    )
+}
+
+async fn command(action: &str, sandbox: &mut Option<Session>) -> Result<Value> {
+    match action {
+        "run" | "containers" => {
+            close(sandbox).await?;
+            let report = if action == "run" {
+                crate::proof(Supervisor::new()?).await?
+            } else {
+                crate::vm_proof(None).await?
+            };
+            Ok(json!({"kind":"report","report":report}))
+        }
+        "all" => {
+            if sandbox.is_none() {
+                *sandbox = Some(Session::start(Supervisor::new()?).await?)
+            }
+            let s = sandbox.as_ref().unwrap();
+            for i in 0..3 {
+                s.check(i).await?;
+            }
+            state(s, None).await
+        }
+        "stop" => {
+            close(sandbox).await?;
+            Ok(json!({"kind":"stopped"}))
+        }
+        _ => {
+            let (action, index) = action.split_once('-').context("Unknown action")?;
+            let i: usize = index.parse()?;
+            ensure!(i < HOSTS.len());
+            let s = sandbox.as_ref().context("Open the sandbox first")?;
+            let info = match action {
+                "check" | "wake" => {
+                    let marker = s.check(i).await?;
+                    Some(
+                        json!({"index":i,"url":format!("https://{}:{}",HOSTS[i],s.gateway.port),
+                        "ids":crate::pilot::ids(&marker)?}),
+                    )
+                }
+                "sleep" => {
+                    s.owner.lock().await.sleep_now(i).await?;
+                    None
+                }
+                _ => anyhow::bail!("Unknown action"),
+            };
+            state(s, info).await
+        }
+    }
+}
+
+async fn controller(
+    mut commands: mpsc::Receiver<String>,
+    menu_commands: Option<mpsc::Receiver<menu::Request>>,
+    proxy: EventLoopProxy<Ui>,
+    test: bool,
+) -> Result<()> {
+    if let Some(requests) = menu_commands {
+        tokio::spawn(menu::run(requests, proxy.clone()));
+    }
+    let mut live = None;
+    let controls = Controls::bind(test).await?;
+    let mut projects = crate::projects::Projects::default();
+    let mut last = Instant::now();
+    let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    if update::enabled() && !test {
+        tokio::spawn(async {
+            // Offline Macs retry the next day. Installing is always the user's choice.
+            let mut day = tokio::time::interval(Duration::from_secs(86400));
+            loop {
+                day.tick().await;
+                let _ = update::check().await;
+            }
+        });
+    }
+    loop {
+        tokio::select! {
+            stream=Controls::accept(&controls)=>{
+                if worktrees::handle(stream?, || {
+                    let _ = proxy.send_event(Ui::Menu("show".into()));
+                }).await {break}
+            }
+            msg=commands.recv()=>{
+                let Some(action)=msg else{break};
+                if let Some(decision) = action.strip_prefix("review-quit-") {
+                    let projects = crate::projects::call_at(&crate::projects::bridge()?, &["--list"]).await.ok();
+                    let _ = proxy.send_event(Ui::Reply(json!({"kind":"quit-review","stop_manager":decision=="shutdown",
+                        "sandbox":live.is_some(),"items":projects.and_then(|value|value["data"]["projects"].as_array().cloned())})));
+                    continue
+                }
+                if action=="quit"{break}
+                if action=="hide"{if live.is_some(){close(&mut live).await?;let _=proxy.send_event(Ui::Reply(json!({"kind":"stopped"})));}continue}
+                if action=="shutdown"{
+                    match crate::projects::shutdown().await{
+                        Ok(())=>break,
+                        Err(_)=>{let _=proxy.send_event(Ui::Reply(json!({"kind":"project-error","error":"Active environments are still protected. Review holders in Projects and sleep each environment before quitting the manager."})));}
+                    }
+                    continue
+                }
+                if let Some(cmd) = action.strip_prefix("project-"){
+                    let reply=match projects.handle(cmd).await{
+                        Ok(data) if data["kind"]=="exit"=>break,
+                        Ok(data)=>data,
+                        Err(e)=>json!({"kind":"project-error","error":format!("{e:#}")})
+                    };
+                    if proxy.send_event(Ui::Reply(reply)).is_err(){break}
+                    continue;
+                }
+                if test && action.starts_with("test-end"){
+                    println!("{action}");
+                    ensure!(action=="test-end passed","{action}");
+                    break
+                }
+                if action=="study"{
+                    close(&mut live).await?;
+                    let result=tokio::select!{
+                        samples=crate::study::collect(None,false,|n|{
+                            let _=proxy.send_event(Ui::Reply(json!({"kind":"progress","samples":n})));
+                        })=>Some(samples.and_then(|s|crate::study::summarize(&s))),
+                        next=commands.recv()=>{
+                            if next.is_none() || next.as_deref()==Some("quit"){break}
+                            None
+                        }
+                    };
+                    let message=match result{
+                         Some(Ok(memory))=>json!({"kind":"study","data":memory}),
+                         Some(Err(err))=>json!({"kind":"error","error":format!("{err:#}")}),
+                         None=>json!({"kind":"cancelled"}),
+                    };
+                    let _=proxy.send_event(Ui::Reply(message));
+                    continue;
+                }
+                let initializing=live.is_none();
+                let reply=match command(&action,&mut live).await{
+                    Ok(r)=>r,
+                    Err(e)=>{
+                        close(&mut live).await?;
+                        json!({"kind":"error","error":format!("{e:#}")})
+                    }
+                };
+                if initializing{last=Instant::now();}
+                if proxy.send_event(Ui::Reply(reply)).is_err(){break}
+            }
+            _=ticker.tick()=>{
+                if let Some(s)=&live{
+                    let elapsed=last.elapsed().as_secs();
+                    last+=Duration::from_secs(elapsed);
+                    let mut ctrl=s.owner.lock().await;
+                    let before=ctrl.count();
+                    ctrl.advance(elapsed).await?;
+                    if ctrl.count()!=before{
+                        drop(ctrl);
+                        let mut value=state(s,None).await?;
+                        value["automatic"]=json!(true);
+                        let _=proxy.send_event(Ui::Reply(value));
+                    }
+                }
+            }
+        }
+    }
+    close(&mut live).await
+}
+
+fn make_view(
+    window: &Window,
+    bridge: mpsc::Sender<String>,
+    test: bool,
+) -> wry::Result<wry::WebView> {
+    let html = include_str!("../ui/index.html")
+        .replace(
+            "/*MEMORY*/null",
+            include_str!("../../../results/memory.json"),
+        )
+        .replace(
+            "/*EXAMPLE*/null",
+            include_str!("../../../results/native.json"),
+        )
+        .replace("/*CONFIGURATION*/", include_str!("../ui/configuration.js"))
+        .replace("/*CONTROLS*/", include_str!("../ui/controls.js"))
+        .replace("/*AUTOTEST*/false", if test { "true" } else { "false" });
+    wry::WebViewBuilder::new()
+        .with_html(html)
+        .with_incognito(true)
+        .with_navigation_handler(|url| url == "about:blank" || url.is_empty())
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(move |req| {
+            if req.body().len() <= 240
+                || (req.body().starts_with("project-config-preview-") && req.body().len() <= 65560)
+            {
+                let _ = bridge.try_send(req.body().clone());
+            }
+        })
+        .build(window)
+}
+
+pub fn launch(test: bool) -> Result<()> {
+    if update::misplaced() && !test {
+        std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", r#"display dialog "Move Cradle to your Applications folder, then open it from there. Codex and Claude need it to stay in one place." with title "Cradle" buttons {"OK"} default button "OK""#])
+            .status()?;
+        return Ok(());
+    }
+    let label = worktrees::development().and_then(|root| {
+        Some(
+            root.file_name()?
+                .to_string_lossy()
+                .trim_start_matches("cradle-")
+                .to_owned(),
+        )
+    });
+    let title = label
+        .as_ref()
+        .map_or_else(|| "Cradle".to_owned(), |name| format!("Cradle · {name}"));
+    let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
+    // Only the primary app owns a status item. Linked builds stay in the
+    // background until a developer explicitly uses tools/worktree show.
+    #[cfg(target_os = "macos")]
+    if !test {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        events.set_activation_policy(ActivationPolicy::Accessory);
+        events.set_activate_ignoring_other_apps(false);
+    }
+    let window = WindowBuilder::new()
+        .with_title(title)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(1060., 790.))
+        .with_min_inner_size(LogicalSize::new(825., 640.))
+        .build(&events)?;
+    let (tx, rx) = mpsc::channel::<String>(8);
+    let (menu, menu_rx) = if label.is_none() && !test {
+        let (menu_tx, menu_rx) = mpsc::channel(8);
+        (
+            Some(menu::StatusMenu::install(events.create_proxy(), menu_tx)?),
+            Some(menu_rx),
+        )
+    } else {
+        (None, None)
+    };
+    // Background worktrees do not need a WebKit process.
+    let mut webview = if label.is_none() || test {
+        Some(make_view(&window, tx.clone(), test)?)
+    } else {
+        None
+    };
+    let proxy = events.create_proxy();
+    std::thread::spawn(move || {
+        let result = crate::runtime()
+            .and_then(|rt| rt.block_on(controller(rx, menu_rx, proxy.clone(), test)));
+        let _ = proxy.send_event(match result {
+            Ok(()) => Ui::Exit,
+            Err(e) => Ui::Failure(format!("{e:#}")),
+        });
+    });
+    if test {
+        menu::ui_test()?;
+        let timeout = events.create_proxy();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            let _ = timeout.send_event(Ui::Failure("UI test timeout".into()));
+        });
+    }
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(Ui::Menu(action)) => match action.as_str() {
+                "show" | "update" => {
+                    if webview.is_none() {
+                        match make_view(&window, tx.clone(), test) {
+                            Ok(view) => webview = Some(view),
+                            Err(e) => {
+                                eprintln!("Could not open the development view: {e}");
+                                return;
+                            }
+                        }
+                    }
+                    window.set_minimized(false);
+                    window.set_visible(true);
+                    window.set_focus();
+                    // Refresh a stale project list without dismissing a pending
+                    // approval, switching tabs or interrupting an in-flight test.
+                    if let Some(view) = &webview {
+                        let _ = view.evaluate_script(if action == "update" {
+                            "projectView='settings';send('project-update-check')"
+                        } else {
+                            "if (document.getElementById('projectNote')) send('project-list')"
+                        });
+                    }
+                }
+                "close" | "shutdown" => {
+                    // Only the host has this menu, and its view already exists.
+                    window.set_minimized(false);
+                    window.set_visible(true);
+                    window.set_focus();
+                    let _ = tx.try_send(format!("review-quit-{action}"));
+                }
+                _ => {
+                    if let Some(menu) = &menu {
+                        menu.request(menu::Request::Action(action));
+                    }
+                }
+            },
+            Event::UserEvent(Ui::MenuResult(result)) => {
+                if let Some(menu) = &menu {
+                    menu.update(result);
+                }
+            }
+            Event::UserEvent(Ui::Reply(value)) => {
+                if let Some(view) = &webview
+                    && let Err(e) = view.evaluate_script(&format!("window.receive({value})"))
+                {
+                    eprintln!("View error {e}");
+                }
+                if let Some(menu) = &menu {
+                    match value["kind"].as_str() {
+                        Some("projects") => menu.request(menu::Request::Dashboard(value)),
+                        Some("project-error") => menu.error(
+                            value["error"]
+                                .as_str()
+                                .unwrap_or("Show Cradle for details."),
+                        ),
+                        _ => (),
+                    }
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                window.set_visible(false);
+                let _ = tx.try_send("hide".to_owned());
+            }
+            Event::UserEvent(Ui::Failure(e)) => {
+                eprintln!("{e}");
+                *flow = ControlFlow::ExitWithCode(1);
+            }
+            Event::UserEvent(Ui::Exit) => *flow = ControlFlow::Exit,
+            _ => (),
+        }
+    })
+}

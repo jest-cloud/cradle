@@ -1,0 +1,14 @@
+# Runnable project. Register a copy in a local Git repository using the example catalog.
+services:
+  web:
+    build: ./web
+    ports: ["3000:3000"]
+    depends_on: [pdf, mongo]
+    healthcheck:
+      test: ["CMD", "node", "/srv/bin/ready"]
+      retries: 15
+      timeout: 8s
+  pdf:
+    image: gotenberg/gotenberg@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
+  mongo:
+    image: mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208

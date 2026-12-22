@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+fetch("http://127.0.0.1:3000/invoice/42.pdf").then(async res => {
+  if (!res.ok || !Buffer.from(await res.arrayBuffer()).subarray(0, 5).equals(Buffer.from('%PDF-'))) process.exit(1);
+}).catch(() => process.exit(1));
