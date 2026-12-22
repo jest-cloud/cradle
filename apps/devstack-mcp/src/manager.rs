@@ -1992,7 +1992,9 @@ fn start_failure(reason: &str) -> &'static str {
         "Restart the manager to verify an interrupted startup."
     } else if reason.contains("Choose Lighter") {
         "Open Cradle Settings and set up the private Lighter runtime."
-    } else if reason.contains("disk space") || reason.contains("No space left on device") {
+    } else if reason.contains("disk space")
+        || reason.to_lowercase().contains("no space left on device")
+    {
         "Insufficient disk space for the private engine. Free space and retry with at least 10 GiB available."
     } else if reason.contains("Compose healthcheck failed") {
         "A Compose service failed its readiness check. Check its CMD test and dependency."
@@ -2035,6 +2037,9 @@ mod diagnostics {
             "Lighter failed. FAIL disk space 9 GiB free. Images and volumes live in the VM",
         );
         assert!(message.contains("disk space") && message.contains("10 GiB"));
+        // Go and others write it in lower case.
+        let full = "Compose build failed.: write _pkg_.a: no space left on device";
+        assert_eq!(super::start_failure(full), message);
         assert!(super::start_failure("Unverified volume").contains("volume declarations"));
     }
 }
