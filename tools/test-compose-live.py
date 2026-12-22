@@ -98,10 +98,18 @@ def exercise(lab, args):
     edit(second, "two")
     assert b.call("inspect")["policy"] == "approved"
     assert not b.call("add")["added"]
+    # Other files in the image need a new build, not a new review.
+    for name in ["web/package-lock.json", "web/server.cjs"]:
+        path = second / name
+        original = path.read_text()
+        old = b.call("plan")
+        path.write_text(original + "\n")
+        assert b.call("inspect")["policy"] == "approved", name
+        assert not b.call("add")["added"]
+        b.call("start", denied="STALE_PLAN", plan_id=old["plan_id"], request_id=fresh())
+        path.write_text(original)
     for name in [
         "web/Dockerfile",
-        "web/package-lock.json",
-        "web/server.cjs",
         "compose.yaml",
         "cradle.toml",
         "web/src/label.cjs",
@@ -130,6 +138,9 @@ def exercise(lab, args):
     if args.cache.is_file():
         (lab.state / "cache").mkdir(exist_ok=True)
         shutil.copyfile(args.cache, lab.state / "cache/lighter.tgz")
+        builder = args.cache.with_name("docker-buildx")
+        if builder.is_file():
+            shutil.copy2(builder, lab.state / "cache/docker-buildx")
     b.call("start", denied="STALE_PLAN", plan_id=stale["plan_id"], request_id=fresh())
 
     def start(client):
@@ -154,8 +165,9 @@ def exercise(lab, args):
         "Node reloaded twice at the same URL. Both containers and their shared provider survived"
     )
 
-    lock = second / "web/package-lock.json"
-    lock.write_text('{"changed":true}')
+    recipe = second / "web/Dockerfile"
+    reviewed = recipe.read_text()
+    recipe.write_text(reviewed + "\n")
     edit(second, "held")
     b.call("plan", denied="APPROVAL_REQUIRED")
     assert any("paused" in warning for warning in b.call("status")["warnings"])
@@ -166,16 +178,35 @@ def exercise(lab, args):
     else:
         raise AssertionError("Manager did not report that sync paused")
     assert probe(two) == [f"four|{feature}|{shared}", "200"]
-    lock.write_text("{}")
+    recipe.write_text(reviewed)
     assert reply(two, "held") == [feature, shared]
-    b.call("release", lease_id=lease_b, request_id=fresh())
+
+    # A changed build input leaves the older build running until a new start.
+    (second / "web/package-lock.json").write_text('{"changed":true}')
+    edit(second, "five")
+    assert reply(two, "five") == [feature, shared]
+    for _ in range(40):
+        if any("older build" in text for text in b.call("status")["warnings"]):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("Manager did not report the older build")
+    for action, more in [("check", {"check": "ledger.smoke"}), ("handoff", {})]:
+        b.call(action, denied="NOT_READY", lease_id=lease_b, request_id=fresh(), **more)
+    rebuilt, newer = start(b)
+    host, provider = reply(two, "five")
+    assert rebuilt == two and host != feature and provider == shared
+    assert not any("older build" in text for text in b.call("status")["warnings"])
+    assert reply(one, "one") == [main, shared]
+    for lease in (lease_b, newer):
+        b.call("release", lease_id=lease, request_id=fresh())
     lab.bridge("--sleep", second)
     edit(second, "asleep")
     wake, lease_b = start(b)
     assert wake == two and reply(two, "asleep")[1] == shared
     assert reply(one, "one") == [main, shared]
     print(
-        "Lockfile blocked sync, restoring it resumed sync, sleep and wake kept the original URL"
+        "Dockerfile edit paused sync, restoring it resumed sync, a new build, sleep and wake kept the original URL"
     )
     for client, lease, path in [(b, lease_b, second), (a, lease_a, first)]:
         client.call("release", lease_id=lease, request_id=fresh())

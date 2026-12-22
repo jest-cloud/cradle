@@ -149,9 +149,10 @@ def session(
     else:
         (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
-    cache = binary.parent / "state/cache/lighter.tgz"
-    if runtime and cache.is_file():
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+    for name in ("lighter.tgz", "docker-buildx"):
+        cached = binary.parent / "state/cache" / name
+        if runtime and cached.is_file():
+            shutil.copy2(cached, state / "cache" / name)
     if not desktop:
         for who in ["codex", "claude"]:
             grant = state / (who + ".grant")
@@ -217,7 +218,11 @@ def session(
             view = bridge("--discover", path)
             placement = {s["service"]: s["scope"] for s in view["compose"]}
             assert placement["pdf"] == ("worktree" if index == 2 else "machine")
-            assert placement["mongo"] == "machine"
+            if index == 0:
+                # The project's own database server and cache.
+                separate = {s["service"]: s["separate"] for s in view["compose"]}
+                assert placement["db"] == placement["cache"] == "project"
+                assert separate["db"] == "setup" and separate["cache"] == "name"
             bridge("--approve", path, view["approval"])
             client = ("codex", "claude", "codex")[index]
             c = Client(
@@ -251,6 +256,9 @@ def run():
         for _ in app.paths:
             app.start()
         urls = app.urls
+        view = app.clients[2].call("inspect")
+        scopes = {s["service"]: s["scope"] for s in view["services"]}
+        assert scopes["ledger.db"] == scopes["ledger.cache"] == "project", scopes
         rows = app.resources()["services"]
         assert len(rows) == 10, len(rows)
         check_invoice(urls[0], "Thank you for your business")

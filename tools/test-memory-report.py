@@ -8,8 +8,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 study = runpy.run_path(str(Path(__file__).with_name("test-catalog-memory.py")))
 MIB, describe, compare = study["MIB"], study["describe"], study["compare"]
+# The saved run predates project databases. Its two apps shared one from the
+# machine catalog, so the duplicated layout had one more container.
+RECORDED = {"shared": [6, 6, 7, 10, 10], "duplicated": [6, 6, 9, 15, 15]}
 
 
 def records(layout="shared"):
@@ -36,7 +41,7 @@ def records(layout="shared"):
                 }
             )
         if phase != "cold":
-            counts = [6, 7, 10] if layout == "shared" else [6, 9, 15]
+            counts = [6, 7, 10] if layout == "shared" else [6, 8, 14]
             desktop.append(
                 {
                     "phase": phase,
@@ -61,6 +66,7 @@ class Comparison(unittest.TestCase):
                 durations["cold"],
                 durations["warm"],
                 smoke=True,
+                containers=RECORDED,
             )
         result = compare(arms)
         self.assertEqual(
@@ -82,7 +88,7 @@ class Comparison(unittest.TestCase):
         b = describe(samples, desktop, 10, 60)
         summary = compare({"duplicated": b, "shared": a})
         self.assertEqual(summary["peak_saved_mib"], 300)
-        self.assertEqual(summary["loaded_containers_saved"], 5)
+        self.assertEqual(summary["loaded_containers_saved"], 4)
         self.assertTrue(summary["lower_peak"])
 
     def test_pair_swap_screen(self):
@@ -152,16 +158,22 @@ class Comparison(unittest.TestCase):
             original = (study["BASE"] / "examples/machine.toml").read_text()
             clone = study["duplicate"](original, paths)
             providers = tomllib.loads(clone)["providers"]
-            for owner, name in [
-                ("invoices", "documents"),
-                ("invoices", "cache"),
-                ("letters", "documents"),
-                ("letters", "pdf-v8"),
+            self.assertEqual(providers["letters-pdf-v8"], providers["pdf-v8"])
+            compose = [
+                yaml.safe_load((path / "compose.yaml").read_text())["services"]
+                for path in (paths[0], paths[2])
+            ]
+            self.assertEqual(
+                [name for name, row in compose[0].items() if row.pop("x-cradle", None)],
+                ["db", "cache"],
+            )
+            self.assertEqual(compose[0], compose[1])
+            for path, edited in [
+                (paths[1], [":!cradle.toml"]),
+                (paths[2], [":!cradle.toml", ":!compose.yaml"]),
             ]:
-                self.assertEqual(providers[f"{owner}-{name}"], providers[name])
-            for path in paths[1:]:
                 study["catalog"]["git"](
-                    path, "diff", "--quiet", "HEAD~", "HEAD", "--", ".", ":!cradle.toml"
+                    path, "diff", "--quiet", "HEAD~", "HEAD", "--", ".", *edited
                 )
 
 

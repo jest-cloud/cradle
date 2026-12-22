@@ -20,26 +20,22 @@ catalog = runpy.run_path(str(BASE / "tools/test-catalog.py"))
 
 
 def duplicate(machine, paths):
-    # Keep the actual adapters, health checks, image digests and workloads.
-    # Independent catalog IDs prevent sharing without bypassing adapter policy.
-    for checkout, services in (
-        (paths[1], ["pdf-v8", "documents"]),
-        (paths[2], ["documents", "cache"]),
+    # Keep the actual health checks, images and workloads. Letters gets its own
+    # catalog entry. Ledger invoices already has a private renderer, so only
+    # what its project shares needs a second copy.
+    letters, invoices = paths[1:]
+    block = machine.split("[providers.pdf-v8]", 1)[1].split("[providers.", 1)[0]
+    machine += f"\n[providers.letters-pdf-v8]{block}"
+    for file, old, new, count in (
+        (letters / "cradle.toml", r'"pdf-v8"', '"letters-pdf-v8"', 1),
+        (invoices / "cradle.toml", r'scope = "project"', 'scope = "worktree"', 1),
+        (invoices / "compose.yaml", r"    x-cradle:\n(      .*\n)+", "", 2),
     ):
-        policy = checkout / "cradle.toml"
-        text = policy.read_text()
-        for name in services:
-            header = f"[providers.{name}]"
-            block = machine.split(header, 1)[1].split("[providers.", 1)[0]
-            alias = f"{checkout.name}-{name}"
-            machine += f"\n[providers.{alias}]{block}"
-            assert text.count(f'provider = "{name}"') == 1
-            text = text.replace(f'provider = "{name}"', f'provider = "{alias}"')
-        if checkout == paths[2]:
-            assert text.count('scope = "project"') == 1
-            text = text.replace('scope = "project"', 'scope = "worktree"')
-        policy.write_text(text)
-        catalog["git"](checkout, "commit", "-qam", "Use dedicated provider instances")
+        text, found = re.subn(old, new, file.read_text())
+        assert found == count, (file, found)
+        file.write_text(text)
+    for checkout in (letters, invoices):
+        catalog["git"](checkout, "commit", "-qam", "Use dedicated service instances")
     return machine
 
 
@@ -288,7 +284,12 @@ def measure(app, layout, emit, smoke):
     return describe(samples, desktop, cold, warm, smoke)
 
 
-def describe(samples, desktop, cold, warm, smoke=False):
+# Containers in each steady phase. Ledger runs six, Letters adds its own app and
+# a duplicated layout repeats the renderer, then assets, database and cache.
+CONTAINERS = {"shared": [6, 6, 7, 10, 10], "duplicated": [6, 6, 8, 14, 14]}
+
+
+def describe(samples, desktop, cold, warm, smoke=False, containers=CONTAINERS):
     def values(phase):
         return [
             r["host_bytes"] / MIB
@@ -297,7 +298,7 @@ def describe(samples, desktop, cold, warm, smoke=False):
         ]
 
     layout = samples[0]["layout"]
-    expected = {"shared": [6, 6, 7, 10, 10], "duplicated": [6, 6, 9, 15, 15]}[layout]
+    expected = containers[layout]
     counts = {}
     for phase, count in zip(
         ("warm", "single", "second", "settle", "loaded"), expected, strict=True

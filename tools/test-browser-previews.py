@@ -1,4 +1,4 @@
-"""Verify trusted HTTPS, host-only cookies and Next Fast Refresh on this Mac.
+"""Verify trusted HTTPS, host-only cookies and live edits over a WebSocket on this Mac.
 
 Opens two disposable environments in each selected browser. Chrome uses a temporary profile. No default browser,
 Keychain entry, browser settings or real project approvals are changed.
@@ -7,7 +7,6 @@ Use --busy-443 to test the normal fallback while another listener owns 443.
 
 import argparse
 import json
-import runpy
 import secrets
 import shutil
 import subprocess as sp
@@ -17,52 +16,116 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE = Path(__file__).resolve().parents[1]
-fixture = runpy.run_path(str(BASE / "tools/test-check-recovery.py"))["fixture"]
-PAGE = """
-import {useLayoutEffect} from 'react';
-export default function Preview(){
-  const marker='MARKER';
-  if(typeof window!=='undefined' && !window.cradleEnd){
-    window.cradleEnd=setTimeout(()=>window.close(),165000);
-  }
-  useLayoutEffect(()=>{
-    if(location.protocol!=='https:'||!window.isSecureContext)return;
-    const token=new URLSearchParams(location.search).get('test');
-    if(!token||window.cradleLastMarker===marker)return;
-    window.cradleLastMarker=marker;
-    window.cradlePage ??= crypto.randomUUID();
-    fetch('/api/seen',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({token,marker,document:window.cradlePage})})
-      .then(response=>{if(response.ok&&marker.endsWith('after')){
-        document.title='Cradle environment test complete';
-        setTimeout(()=>window.close(),500);
-      }});
-  },[marker]);
-  return <main style={{font:'18px system-ui',margin:'10vh auto',maxWidth:620}}>
-    <h1>Cradle environment test</h1>
-    <p>{marker.endsWith('after')?'The edit arrived. You can close this test tab.':'Waiting for a live edit…'}</p>
-    <p>{marker}</p></main>
-}
+COMPOSE = """services:
+  web:
+    image: python:3.13-alpine
+    volumes: [".:/srv"]
+    command: python -u /srv/server.py
+    ports: ["8000:8000"]
 """
-ENDPOINT = """
-const fs=require('node:fs');
-const file='/tmp/cradle-preview-events';
-const name='__Host-cradle-RUNID';
-export default function seen(req,res){
-  if(req.method==='POST'){
-    const {token,marker,document}=req.body;
-    if(!/^[a-f0-9]{32}$/.test(token))return res.status(400).end();
-    const first=marker.endsWith('-before');
-    const isolated=first ? req.cookies[name]===undefined : req.cookies[name]===token;
-    res.setHeader('Set-Cookie',
-      name+'='+token+'; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age='+(first?180:0));
-    fs.appendFileSync(file,JSON.stringify({token,marker,document,isolated})+'\\n');
-    return res.status(204).end();
-  }
-  res.setHeader('Cache-Control','no-store');
-  res.json(fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\\n').map(JSON.parse):[]);
+# The page follows a mounted file over a WebSocket and never reloads itself.
+PAGE = """<!doctype html>
+<title>Cradle environment test</title>
+<main style="font:18px system-ui;margin:10vh auto;max-width:620px">
+<h1>Cradle environment test</h1>
+<p id="state">Waiting for a live edit…</p>
+<p id="marker"></p></main>
+<script>
+const token = new URLSearchParams(location.search).get('test');
+const page = crypto.randomUUID();
+setTimeout(() => window.close(), 165000);
+if (token && location.protocol === 'https:' && window.isSecureContext) {
+  new WebSocket('wss://' + location.host + '/live').onmessage = async ({data: marker}) => {
+    document.getElementById('marker').textContent = marker;
+    const response = await fetch('/api/seen', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token, marker, document: page})});
+    if (response.ok && marker.endsWith('after')) {
+      document.title = 'Cradle environment test complete';
+      document.getElementById('state').textContent = 'The edit arrived. You can close this test tab.';
+      setTimeout(() => window.close(), 500);
+    }
+  };
 }
+</script>
 """
+SERVER = """
+import base64, hashlib, json, re, time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+NAME = '__Host-cradle-RUNID'
+seen = []
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def reply(self, code, body=b'', **headers):
+        self.send_response(code)
+        for name, value in headers.items():
+            self.send_header(name.replace('_', '-'), value)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == '/live' and self.headers.get('Upgrade', '').lower() == 'websocket':
+            return self.live()
+        if self.path == '/api/seen':
+            return self.reply(200, json.dumps(seen).encode(), Cache_Control='no-store')
+        with open('/srv/index.html', 'rb') as page:
+            self.reply(200, page.read(), Content_Type='text/html; charset=utf-8')
+
+    def live(self):
+        guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+        key = (self.headers['Sec-WebSocket-Key'] + guid).encode()
+        self.send_response(101)
+        self.send_header('Upgrade', 'websocket')
+        self.send_header('Connection', 'Upgrade')
+        accept = base64.b64encode(hashlib.sha1(key).digest()).decode()
+        self.send_header('Sec-WebSocket-Accept', accept)
+        self.end_headers()
+        self.close_connection = True
+        last = ''
+        while True:
+            with open('/srv/marker.txt') as file:
+                marker = file.read()
+            if marker and marker != last:
+                last = marker
+                self.wfile.write(bytes([0x81, len(marker)]) + marker.encode())
+            time.sleep(0.2)
+
+    def do_POST(self):
+        event = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        token = event['token']
+        if not re.fullmatch('[a-f0-9]{32}', token):
+            return self.reply(400)
+        first = event['marker'].endswith('-before')
+        cookie = SimpleCookie(self.headers.get('Cookie', '')).get(NAME)
+        value = cookie and cookie.value
+        event['isolated'] = value is None if first else value == token
+        seen.append(event)
+        age = 180 if first else 0
+        self.reply(204, Set_Cookie=
+            f'{NAME}={token}; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age={age}')
+
+
+ThreadingHTTPServer(('0.0.0.0', 8000), Handler).serve_forever()
+"""
+
+
+def edit(path, suffix):
+    (path / "marker.txt").write_text(path.name + "-" + suffix)
+
+
+def fixture(path, run):
+    path.mkdir()
+    (path / "compose.yaml").write_text(COMPOSE)
+    (path / "index.html").write_text(PAGE)
+    (path / "server.py").write_text(SERVER.replace("RUNID", run))
+    edit(path, "before")
+    sp.run(["/usr/bin/git", "init", "-q", "-b", "main", path], check=True)
 
 
 def assert_busy():
@@ -92,7 +155,7 @@ def run(root, browsers, source, busy):
         shutil.copyfile(cache, state / "cache/lighter.tgz")
     paths = [root / "steady", root / "feature"]
     # Both environments use one cookie name. Each browser tab gets its own value.
-    endpoint = ENDPOINT.replace("RUNID", secrets.token_hex(8))
+    cookie = secrets.token_hex(8)
     urls = {}
     tokens = {}
 
@@ -100,11 +163,6 @@ def run(root, browsers, source, busy):
         result = json.loads(sp.check_output([binary, *args]))
         assert result.get("ok", True), result
         return result.get("data", result)
-
-    def edit(path, suffix):
-        (path / "pages/index.js").write_text(
-            PAGE.replace("MARKER", path.name + "-" + suffix)
-        )
 
     def observed(path, phase):
         text = sp.check_output(
@@ -159,11 +217,8 @@ def run(root, browsers, source, busy):
             if (state / "cradle.sock").is_socket():
                 break
             time.sleep(0.05)
-        for i, path in enumerate(paths):
-            fixture(path, paths[0] / "package-lock.json" if i else None)
-            edit(path, "before")
-            (path / "pages/api").mkdir()
-            (path / "pages/api/seen.js").write_text(endpoint)
+        for path in paths:
+            fixture(path, cookie)
             bridge("--approve", path, bridge("--discover", path)["approval"])
             bridge("--start", path)
         deadline = time.monotonic() + 400
@@ -184,7 +239,7 @@ def run(root, browsers, source, busy):
             )
         for path in paths:
             assert not observed(path, "before")
-        # Wait for hydration before the next tab can hide this one.
+        # Wait for each page before the next tab can hide this one.
         for path in paths:
             for browser in browsers:
                 token = secrets.token_hex(16)
@@ -214,7 +269,7 @@ def run(root, browsers, source, busy):
         second = wait_events("after")
         assert first == second, "A full page load replaced the original document"
         print(
-            "Fast Refresh preserved all secure documents and isolated cookies.",
+            "Live edits preserved all secure documents and isolated cookies.",
             flush=True,
         )
     finally:

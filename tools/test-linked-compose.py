@@ -23,7 +23,7 @@ def web(root):
     # Record a marker in the private volume, and read the selected PDF endpoint.
     (root / "web").mkdir()
     (root / "web/Dockerfile").write_text(
-        f'FROM {node}\nCOPY app.js /app.js\nCMD ["node","/app.js"]\n'
+        f'FROM {node}\nCOPY . /app\nRUN test ! -e /app/.env\nCMD ["node","/app/app.js"]\n'
     )
     (root / "web/app.js").write_text("""
 const fs=require('node:fs'),file='/state/marker';
@@ -67,10 +67,11 @@ def run(root):
     shutil.copy2(base / "dist/devstack-mcp", exe)
     state = root / "state"
     state.mkdir(mode=0o700)
-    cache = base / "dist/state/cache/lighter.tgz"
-    if cache.exists():
-        (state / "cache").mkdir()
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+    (state / "cache").mkdir()
+    for name in ("lighter.tgz", "docker-buildx"):
+        cached = base / "dist/state/cache" / name
+        if cached.is_file():
+            shutil.copy2(cached, state / "cache" / name)
     home = root / "clean-home"
     codex = home / ".codex/config.toml"
     claude = home / "Library/Application Support/Claude/claude_desktop_config.json"
@@ -128,9 +129,8 @@ def run(root):
         def enroll(path, *mapping):
             info = bridge("--discover", path, *mapping)
             if path != letters:
-                assert any(r["build"] and r["files"] == 2 for r in info["compose"]), (
-                    info
-                )
+                built = [r["service"] for r in info["compose"] if r["build"]]
+                assert built == ["web"], info
             return bridge("--approve", path, info["approval"], *mapping)
 
         assert bridge("--limits", "3", "2048") == {
@@ -167,6 +167,20 @@ def run(root):
                 source = feature / "web/app.js"
                 original = source.read_text()
                 source.write_text(original + "\n")
+                # New code in an image needs a new plan. How it's built needs a review.
+                assert group[2].call("inspect")["policy"] == "approved"
+                group[2].call(
+                    "start",
+                    plan_id=stale["plan_id"],
+                    request_id=fresh(),
+                    denied="STALE_PLAN",
+                )
+                source.write_text(original)
+                stale = group[2].call("plan")
+                source = feature / "web/Dockerfile"
+                original = source.read_text()
+                source.write_text(original + "\n")
+                assert group[2].call("inspect")["policy"] == "changed"
                 group[2].call(
                     "start",
                     plan_id=stale["plan_id"],
@@ -242,10 +256,12 @@ def run(root):
         group[2].call("release", lease_id=lease, request_id=fresh())
         for path in reversed(paths):
             bridge("--sleep", path)
-        assert not socket.exists()
         print("Distinct volume contents persisted across both wakes")
+        # The shared renderer keeps the VM up for five more minutes. Quitting
+        # drains it at once.
         bridge("--quit")
-        daemon.wait(20)
+        daemon.wait(30)
+        assert not socket.exists()
     finally:
         for c in sessions:
             c.close()

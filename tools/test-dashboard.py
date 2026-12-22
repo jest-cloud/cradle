@@ -85,12 +85,19 @@ exec "{CHROME}" --headless=new --user-data-dir="$HOME/browser-$page" --no-first-
     )
     replace(
         source,
-        '"/usr/bin/osascript").args(["-e",r#"POSIX path',
-        f'"{root}/pick").args(["-e",r#"POSIX path',
+        '"/usr/bin/osascript")\n        .args([\n            "-e",\n            r#"POSIX path',
+        f'"{root}/pick")\n        .args([\n            "-e",\n            r#"POSIX path',
     )
     replace(source, 'Command::new("/usr/bin/open")', f'Command::new("{root}/browse")')
     replace(
         lab / "src/desktop.rs", "Duration::from_secs(20)", "Duration::from_secs(720)"
+    )
+    # WebKit suspends the page's timers while another window covers this one.
+    replace(
+        lab / "src/desktop.rs",
+        ".with_incognito(true)",
+        ".with_incognito(true)\n"
+        "        .with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled)",
     )
     html = lab / "ui/index.html"
     driver = (BASE / "tools/dashboard-check.js").read_text()

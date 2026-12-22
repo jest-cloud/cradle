@@ -117,18 +117,9 @@ def browser_test(root, bridge, probe, anchor):
     (root / "anchor.der").write_bytes(ssl.PEM_cert_to_DER_cert(anchor.read_text()))
     paths = [root / "steady", root / "feature"]
     tokens = [secrets.token_hex(16) for _ in paths]
-    endpoint = suite["ENDPOINT"].replace("RUNID", secrets.token_hex(8))
-
-    def edit(path, suffix):
-        (path / "pages/index.js").write_text(
-            suite["PAGE"].replace("MARKER", path.name + "-" + suffix)
-        )
-
-    for i, path in enumerate(paths):
-        suite["fixture"](path, paths[0] / "package-lock.json" if i else None)
-        edit(path, "before")
-        (path / "pages/api").mkdir()
-        (path / "pages/api/seen.js").write_text(endpoint)
+    cookie = secrets.token_hex(8)
+    for path in paths:
+        suite["fixture"](path, cookie)
         bridge("--approve", path, bridge("--discover", path)["approval"])
         bridge("--start", path)
     deadline = time.monotonic() + 400
@@ -140,7 +131,7 @@ def browser_test(root, bridge, probe, anchor):
             break
         time.sleep(1)
     else:
-        raise TimeoutError("Waiting for both Next.js environments")
+        raise TimeoutError("Waiting for both environments")
     urls = [next(row["url"] for row in rows if row["root"] == str(p)) for p in paths]
     origins = [urlsplit(url) for url in urls]
     assert len({o.hostname for o in origins}) == 2
@@ -148,7 +139,7 @@ def browser_test(root, bridge, probe, anchor):
     print(
         "Two new HTTPS hostnames share a fallback port with 443 and 18443 unavailable"
     )
-    # Compile the API route before the page posts its first observation.
+    # No page has reported yet.
     for url in urls:
         assert json.loads(probe(url + "/api/seen")) == []
     browser = sp.Popen(
@@ -177,7 +168,7 @@ def browser_test(root, bridge, probe, anchor):
         second = observe(1, "before")
         assert first != second
         for path in paths:
-            edit(path, "after")
+            suite["edit"](path, "after")
         assert observe(0, "after") == first and observe(1, "after") == second
         print(
             "WebKit verified separate secure cookies and live updates with both document IDs unchanged"
@@ -415,7 +406,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--browser",
         action="store_true",
-        help="Open two disposable Next.js environments in WebKit",
+        help="Open two disposable environments in WebKit",
     )
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(dir="/private/tmp", prefix="cradle-catalog-"))

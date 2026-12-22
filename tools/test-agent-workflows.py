@@ -165,7 +165,7 @@ def check_only(app, open_session):
             lease_id=lease,
             denied="CHECK_DENIED",
         )
-        c.call("logs", service="ledger.mongo", denied="ACCESS_DENIED")
+        c.call("logs", service="ledger.db", denied="ACCESS_DENIED")
         logs = c.call("logs", service="ledger.api", lines=3)
         assert 0 < len(logs["lines"]) <= 3 and "Error" in str(logs), logs
         assert all("[redacted]" in line for line in logs["lines"])
@@ -239,7 +239,8 @@ def verify(app, role, engines):
     with ThreadPoolExecutor(max_workers=3) as pool:
         placements = list(pool.map(inspect, app.clients))
     assert [row["pdf"] for row in placements] == ["machine", "machine", "machine"]
-    assert all(row["mongo"] == "machine" for row in placements)
+    for row in (placements[0], placements[2]):
+        assert row["db"] == row["cache"] == "project"
     assert (fingerprint(app), holds()) == before
     if role == "codex":
         assert not (app.state / "engine/docker.sock").exists()
