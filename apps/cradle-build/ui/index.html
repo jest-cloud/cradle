@@ -220,6 +220,44 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 .runs thead th{border:0;padding-block:0 6px;font-size:12px;color:var(--gray)}.runs tbody th{font-weight:620;font-size:14px;color:var(--ink)}.runs :is(th,td):last-child{text-align:right;padding-right:0;width:92px}.runs td span{display:block;color:var(--gray);font-size:13px}
 .fold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.fold summary{cursor:pointer;font-size:14px;color:var(--green);font-weight:600}.fold h3{margin-top:14px}.fold p{margin-top:4px}.output pre{max-height:320px;overflow:auto;margin:10px 0 0;padding:12px 14px;border-radius:9px;background:var(--ink);color:#eef6f1;font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.facts{display:grid;grid-template-columns:200px minmax(0,1fr);gap:5px 18px;margin:6px 0 0;font-size:14px;color:var(--gray)}.facts dd{margin:0;font:12px/1.7 var(--mono);color:var(--ink);overflow-wrap:anywhere}
 @media(max-width:700px){.ask{grid-template-columns:1fr}}
+/* Keep the controls and both ends of the resource table in view. */
+#unitList{max-height:calc(100vh - 295px);min-height:116px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding-block:46px}
+#unitList table{border-collapse:separate;border-spacing:0}
+#unitList th{position:sticky;top:0;z-index:1}
+#unitList tfoot td{position:sticky;bottom:0}
+#unitList td{padding-block:8px}
+#unitList .owner div,#unitList .mono,.unit-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#unitList .owner{font-size:12px}
+#unitList .mono{margin:0;font-size:10px}
+#unitList .manage{width:146px}
+#unitList .instance .flex{gap:10px}
+#unitList .instance :is(input,.spacer){flex:none;margin:0;width:15px;height:15px;accent-color:var(--green);cursor:pointer}
+#unitList .instance .spacer{cursor:default}
+#unitList .chosen td{background:#e4f2e9}
+#unitList .more{letter-spacing:1px;padding-inline:7px}
+#unitList .unit-primary{min-width:58px}
+#unitList .idle .unit-primary{color:var(--green);background:#ecf7ec}
+.unit-name{font:600 13px 'Avenir Next',Avenir,sans-serif;text-align:left;border:0;background:transparent;padding:5px 0;border-radius:2px;user-select:text}
+.unit-name:hover{text-decoration:underline;color:var(--green)}
+#unitSearch{appearance:none;border:1px solid #c4d2c9;border-radius:9px;background:var(--paper);font:14px 'Avenir Next',Avenir,sans-serif;color:var(--ink);padding:7px 12px;min-width:118px;width:24%}
+#unitSelection{margin-left:auto;color:var(--gray);font-size:13px;gap:6px}
+#noMatch{text-align:center;padding:25px}
+#unitDialog{width:min(590px,90vw);max-width:none;overflow-wrap:anywhere}
+#unitDialog .tools{margin-top:24px;justify-content:flex-end;flex-wrap:wrap}
+#unitDialog p{margin-top:12px}
+#unitDialog dl{display:grid;grid-template-columns:125px 1fr;gap:10px 14px;padding:18px 0;border-block:1px solid var(--line)}
+#unitDialog dt{color:var(--gray);font-weight:500;font-size:14px}
+#unitDialog dd{margin:0;font:13px/1.5 var(--mono);user-select:text}
+#unitDialog .status-text{color:var(--green);display:flex;align-items:center;gap:8px}
+#unitDialog .notice{color:var(--orange)}
+@media(max-width:960px){
+ #unitList .manage{width:121px}
+ #unitList .owner{width:16%}
+ .inventory-tools{gap:7px;flex-wrap:wrap}
+ .inventory-filter button{padding-inline:8px}
+ #unitSelection{gap:4px;font-size:12px}
+ #unitSearch{width:19%}
+}
 </style>
 </head>
 <body>
@@ -244,6 +282,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 </div>
 </header>
 <main class="shell" id="main" aria-live="polite"></main>
+<dialog id="unitDialog" aria-labelledby="unitTitle"></dialog>
 <dialog id="developerTools" aria-labelledby="toolsTitle">
  <div class="flex spread"><h2 id="toolsTitle">Developer tools</h2><button id="closeTools" class="close" aria-label="Close developer tools" autofocus>×</button></div>
  <section class="utility">
@@ -380,6 +419,12 @@ $('offlineMemory').onclick=memory;
 function send(action){
  if(isStatic||busy||(live&&['study','run','containers'].includes(action)))return;
  busy=true;
+ unitPending=projectView==='containers'&&action.startsWith('project-')&&(action==='project-list'||action.includes('unit')||action.includes('diagnose-'));
+ if(unitPending){
+  if($('unitSearch'))$('unitSearch').disabled=true;
+  el.querySelectorAll('[data-select]').forEach(box=>box.disabled=true);
+  if($('project-list'))$('project-list').textContent=action==='project-list'?'Refreshing…':'Working…';
+ }
  if(action==='project-approve'){projectView='environments';selectedRepo=''}
  if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
  if(action==='project-update'&&$('projectNote'))$('projectNote').textContent='Checking for a new version…';
@@ -520,7 +565,7 @@ function amount(n,all,style=''){
 const isRunning=s=>s.state==='running';
 function snapshot(m){
  const local={...m.primary,root:m.development||m.primary?.root,local:true,manager:true,state:'running',
-  projects:m.projects,retained:m.retained,needs_compose:m.needs_compose,updated:m.updated,resources:m.resources,unavailable:m.unavailable};
+  projects:m.projects,retained:m.retained,needs_compose:m.needs_compose,updated:m.updated,container_controls:m.container_controls,resources:m.resources,unavailable:m.unavailable};
  const labs=[local,...(m.labs||[])];
  const managers=labs.filter(l=>l.manager);
  return {labs,managers,...measurements(managers)};
@@ -536,7 +581,7 @@ function measurements(managers,filter){
  const disk=partial?null:sum(running.map(s=>s.disk));
  const footprints=managers.filter(l=>l.resources?.services.some(s=>s.container)||l.resources?.host_bytes!=null);
  const host=filter||partial||!footprints.length?null:sum(footprints.map(l=>l.resources.host_bytes));
- return {containers,running,partial,memory,disk,host};
+ return {containers,running,partial,memory,disk,host,limits:managers.length===1?managers[0].resources?.limits:null};
 }
 function labName(l){
  return escapeText(l.branch||l.root?.split('/').pop()||'Cradle')+(l.local?' · Host':'');
@@ -607,6 +652,8 @@ function bindProjectFilter({groups,selected},m){
  function choose(index){
   close();
   if(index===chosen)return;
+  unitSearch='';unitSelection.clear();
+  if($('unitList'))$('unitList').scrollTop=0;
   selectedRepo=groups[index-1]?.root||'';
   projects(m);
   window.scrollTo(0,0);
@@ -723,16 +770,33 @@ function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
   (labs.some(l=>!l.id&&!l.local)?'<details class="legend" id="readOnly"><summary>Why are some builds read only?</summary>'+
    '<p>Cradle lists Git worktrees without running their code. In a checkout you trust, run <code>tools/build-mac.sh</code> and then <code>tools/worktree start</code> to enable controls. Refresh to see the change.</p></details>':'');
 }
-let sortBy='bytes',ascending=false,runningOnly=false;
+let sortBy='bytes',ascending=false,runningOnly=false,unitSearch='',inactiveOnly=false;
+let unitRows=[],unitSelection=new Set(),unitPending=false;
+const unitProject=s=>s.lab.projects.find(p=>p.id===s.owner);
+const unitKey=s=>[s.lab.id||'local',s.owner,s.ticket].join(':');
+const unitOps=s=>s.state==='running'?['Stop','Restart','Pause']:s.state==='exited'?['Start']:s.state==='paused'?['Resume']:[];
+function unitLock(s){
+ const p=unitProject(s);
+ if(s.lab.unavailable||s.lab.resources?.unavailable)return 'Refresh to verify this engine.';
+ if(!s.ticket||!p)return s.owner==='shared'?'Shared services are managed with their environments.':
+  p&&p.service?.split('.').pop()===s.name?'This service owns the preview URL. Manage it from Environments.':'Manage this service from its environment.';
+ if(!s.lab.updated||!s.lab.container_controls)return 'Update the manager to enable controls.';
+ if(p.job||p.requests||p.leases||p.review_until)return 'This environment has active work or a review hold. Check Environments, then refresh.';
+ return '';
+}
 function containersPanel({containers,running,partial,memory},development){
- const visible=runningOnly?running:containers;
+ const inactive=containers.filter(s=>!isRunning(s));
+ const visible=runningOnly?running:inactiveOnly?inactive:containers;
  const filter=(label,active,count)=>'<button id="filter'+label+'" aria-pressed="'+active+'">'+label+'<b>'+count+(partial?'+':'')+'</b></button>';
  const filters='<div class="flex spread inventory-tools"><div class="inventory-filter" role="group" aria-label="Container status">'+
-  filter('All',!runningOnly,containers.length)+filter('Running',runningOnly,running.length)+'</div>'+
-  (visible.some(s=>!s.container)?'<p>Sleeping and stopped environments show their configured services.</p>':'')+'</div>';
+  filter('All',!runningOnly&&!inactiveOnly,containers.length)+filter('Running',runningOnly,running.length)+filter('Inactive',inactiveOnly,inactive.length)+'</div>'+
+  '<input type="search" id="unitSearch" placeholder="Find a container" aria-label="Find a container" autocomplete="off" spellcheck="false">'+
+  '<div class="tools" id="unitSelection" aria-live="polite"></div></div>';
+ unitRows=[];
  if(!visible.length){
-  const title=partial?'No container readings':runningOnly?'No running containers':'No containers';
-  const help=partial?'Refresh to retry unavailable engines.':containers.length?'Choose All to see inactive services.':'Add a checkout in Environments to see its services here.';
+  unitSelection.clear();
+  const title=partial?'No container readings':runningOnly?'No running containers':inactiveOnly?'No inactive containers':'No containers';
+  const help=partial?'Refresh to retry unavailable engines.':containers.length?'Choose All to see every service.':'Add a checkout in Environments to see its services here.';
   return filters+'<section class="panel pad"><h2>'+title+'</h2><p>'+help+'</p></section>';
  }
  const disk=partial?null:sum(visible.filter(s=>s.container).map(s=>s.disk));
@@ -740,29 +804,120 @@ function containersPanel({containers,running,partial,memory},development){
   const active=key===sortBy;
   return '<th class="amount"'+(active?' aria-sort="'+(ascending?'ascending':'descending')+'"':'')+'><button class="sort '+(active?'active':'')+'" data-sort="'+key+'">'+label+(active?(ascending?' ↑':' ↓'):'')+'</button></th>';
  }
- const sorted=[...visible].sort((a,b)=>{
+ unitRows=[...visible].sort((a,b)=>{
   const x=a[sortBy],y=b[sortBy];
   if(x==null||y==null)return Number(x==null)-Number(y==null);
   return ascending?x-y:y-x;
  });
- const rows=sorted.map(s=>{
-  const l=s.lab,p=l.projects.find(p=>p.id===s.owner),shared=s.owner==='shared';
-  const owner=p?escapeText(p.root.split('/').pop())+(p.branch?'<span class="mono">'+escapeText(p.branch)+'</span>':''):shared?'Shared':'Unassigned';
-  const control=p?manageEnvironment(l,p):'<span class="read">Read only</span>';
+ const rows=unitRows.map((s,i)=>{
+  const l=s.lab,p=unitProject(s),shared=s.owner==='shared';
+  const owner=p?escapeText(p.root.split('/').pop()):shared?'Shared':'Unassigned';
+  const where=p?.branch|| (shared?(s.consumers?.length||1)+' environment'+(s.consumers?.length>1?'s':''):'');
+  const manager=development?escapeText(development.split('/').pop()):labName(l);
+  const lock=unitLock(s),op=unitOps(s)[0];
+  const select=!lock&&op?'<input type="checkbox" data-select="'+i+'">':'<span class="spacer"></span>';
+  const control=!lock&&op?'<button class="tool unit-primary" data-unit="'+i+'">'+op+'</button>':p?manageEnvironment(l,p):'<span class="read">Read only</span>';
   const idle=isRunning(s)?'':'idle',state=s.state||'unknown';
-  return '<tr class="'+idle+'"><td class="instance">'+escapeText(s.name||s.container)+(s.name&&s.container?'<span class="mono">'+escapeText(s.container)+'</span>':'')+'</td>'+
+  return '<tr class="'+idle+'"><td class="instance"><div class="flex">'+select+'<button type="button" class="unit-name" data-detail="'+i+'">'+escapeText(s.name||s.container)+'</button></div></td>'+
    '<td class="state">'+statusText(state)+'</td>'+
-   '<td class="scope">'+(development?escapeText(development.split('/').pop()):labName(l))+'</td><td class="owner">'+owner+'</td>'+
-   amount(s.bytes,memory)+amount(s.disk,disk,'disk')+'<td>'+control+'</td></tr>';
+   '<td class="owner"><div>'+owner+'</div><span class="mono">'+manager+(where?' · '+escapeText(where):'')+'</span></td>'+
+   amount(s.bytes,memory)+amount(s.disk,disk,'disk')+'<td><div class="tools">'+control+'<button class="tool more" data-detail="'+i+'" aria-label="More actions">•••</button></div></td></tr>';
  });
- return filters+'<section class="panel board usage"><table aria-label="'+(runningOnly?'Running containers':'All containers')+'"><thead><tr><th>Container</th><th class="state">Status</th><th class="scope">Manager</th><th class="owner">Environment</th>'+
+ return filters+'<section id="unitList" class="panel board usage" tabindex="0" role="region" aria-label="Project containers"><table aria-label="'+(runningOnly?'Running containers':'All containers')+'"><thead><tr><th>Container</th><th class="state">Status</th><th class="owner">Environment</th>'+
   column('bytes','Memory')+column('disk','Disk')+'<th class="manage">Actions</th></tr></thead><tbody>'+rows.join('')+
-  '</tbody><tfoot><tr><td colspan="4">Total usage</td>'+amount(memory)+amount(disk)+'<td></td></tr></tfoot></table></section>'+
-  '<p class="legend">Manage private containers through their environment. Shared services count once and stay available while other environments use them.</p>';
+  '</tbody><tfoot><tr><td colspan="3">Total usage</td>'+amount(memory)+amount(disk)+'<td></td></tr></tfoot></table><p id="noMatch" hidden>No matching containers</p></section>'+
+  '<p class="legend">Select private containers for group actions. Shared services and the entry point stay with the environment.'+
+  (visible.some(s=>!s.container)?' Sleeping and stopped environments show configured services.':'')+'</p>';
 }
-function usageLegend({containers,host}){
+function reviewUnits(rows,operation,deliver=send){
+ const first=rows[0],p=unitProject(first);
+ if(!p||!rows.every(s=>unitProject(s)===p&&!unitLock(s)&&unitOps(s).includes(operation)))return;
+ const names=rows.map(s=>s.name);
+ const affected=(p.compose||[]).filter(r=>!r.once&&!names.includes(r.service)&&r.dependencies?.some(n=>names.includes(n))).map(r=>r.service);
+ const message={Pause:'Pausing suspends processing and keeps memory allocated.',Stop:'Stopping frees working memory. You can start these services again from Inactive. A new environment start brings back the full stack.',Restart:'Requests to the selected services may be interrupted.',Start:'This starts only the selected containers. Check that their dependencies are running.',Resume:'Processing will continue from the paused state.'}[operation];
+ const command='project-'+scopePrefix(first.lab.id)+'unit'+operation.toLowerCase()+'~'+rows.map(s=>s.ticket).join('~')+'-'+p.id;
+ const dialog=$('unitDialog');
+ dialog.innerHTML='<h2 id="unitTitle">'+operation+' '+(rows.length===1?escapeText(first.name):rows.length+' containers')+'?</h2>'+
+  '<p class="mono">'+labName(first.lab)+' · '+escapeText(p.root)+'</p>'+
+  (rows.length>1?'<p>'+escapeText(names.join(', '))+'</p>':'')+'<p>'+message+'</p>'+
+  (affected.length&&!['Start','Resume'].includes(operation)?'<p class="notice">May interrupt '+escapeText(affected.join(', '))+'.</p>':'')+
+  '<div class="tools">'+btn('unitCancel','Cancel')+btn('unitConfirm',operation,'primary')+'</div>';
+ $('unitCancel').onclick=()=>dialog.close();
+ $('unitConfirm').onclick=()=>{dialog.close();unitSelection.clear();deliver(command)};
+ if(!dialog.open)dialog.showModal();
+ $('unitCancel').focus();
+}
+function unitDetails(s){
+ const p=unitProject(s),d=$('unitDialog'),lock=unitLock(s);
+ const service=p?.compose?.find(r=>r.service===s.name);
+ const callers=p?.compose?.filter(r=>!r.once&&r.dependencies?.includes(s.name)).map(r=>r.service);
+ const fields=[['Container',s.container],['Environment',p?.branch||p?.root],['Image',service?.image||service?.build],
+  ['Memory',bytes(s.bytes)],['Writable disk',bytes(s.disk)],['Depends on',service?.dependencies?.join(', ')],['Used by',callers?.join(', ')],
+  ['Shared by',s.lab.projects.filter(v=>s.consumers?.includes(v.id)).map(v=>v.branch||v.root).join(', ')]];
+ d.innerHTML='<div class="flex spread"><h2 id="unitTitle">'+escapeText(s.name||s.container)+'</h2>'+statusText(s.state)+'</div>'+
+  '<dl>'+fields.filter(([,v])=>v).map(([k,v])=>'<dt>'+k+'</dt><dd>'+escapeText(v)+'</dd>').join('')+'</dl>'+
+  (lock?'<p>'+escapeText(lock)+'</p>':'')+'<div class="tools">'+
+  (p?.diagnostics&&s.container&&!s.lab.unavailable?btn('unitLogs','Logs & health'):'')+
+  (p?btn('unitEnv','Environment'):'')+(!lock?unitOps(s).map(op=>btn('unit'+op,op)).join(''):'')+btn('unitDone','Done','primary')+'</div>';
+ $('unitDone').onclick=()=>d.close();
+ if($('unitEnv'))$('unitEnv').onclick=()=>{d.close();showPage('environments','environment-'+(s.lab.id||'local')+'-'+p.id)};
+ if($('unitLogs'))$('unitLogs').onclick=()=>{d.close();unitLogFocus=s.name;send('project-'+scopePrefix(s.lab.id)+'diagnose-'+p.id)};
+ if(!lock)for(const op of unitOps(s))$('unit'+op).onclick=()=>reviewUnits([s],op);
+ d.showModal();
+}
+let unitLogFocus='';
+function bindUnits(scroll){
+ const input=$('unitSearch'),list=$('unitList'),tools=$('unitSelection');
+ input.value=unitSearch;
+ if(!list){input.disabled=true;return}
+ const lines=[...list.querySelectorAll('tbody tr')];
+ function update(){
+  const needle=unitSearch.trim().toLowerCase();
+  lines.forEach((line,i)=>{
+   const s=unitRows[i],p=unitProject(s);
+   line.hidden=![s.name,s.container,s.state,p?.branch,p?.root,s.owner==='shared'?'Shared':''].join(' ').toLowerCase().includes(needle);
+  });
+  $('noMatch').hidden=lines.some(r=>!r.hidden);
+  const selected=unitRows.filter((s,i)=>!lines[i].hidden&&!unitLock(s)&&unitSelection.has(unitKey(s)));
+  unitSelection=new Set(selected.map(unitKey));
+  const head=selected[0];
+  for(const box of list.querySelectorAll('[data-select]')){
+   const s=unitRows[box.dataset.select];
+   box.checked=unitSelection.has(unitKey(s));
+   box.closest('tr').classList.toggle('chosen',box.checked);
+   box.disabled=busy||!!(head&&(unitProject(head)!==unitProject(s)||head.state!==s.state));
+  }
+  tools.innerHTML=head?'<b>'+selected.length+' selected</b>'+unitOps(head).map(op=>btn('batch'+op,op,'tool')).join('')+btn('clearUnits','Clear','tool'):
+   '<span>'+lines.filter(r=>!r.hidden).length+' shown</span>';
+  if(head){
+   $('clearUnits').onclick=()=>{unitSelection.clear();update()};
+   for(const op of unitOps(head))$('batch'+op).onclick=()=>reviewUnits(selected,op);
+  }
+ }
+ input.oninput=()=>{unitSearch=input.value;list.scrollTop=0;update()};
+ for(const b of list.querySelectorAll('[data-select]')){
+  const s=unitRows[b.dataset.select];
+  b.setAttribute('aria-label','Select '+s.name);
+  b.onchange=()=>{if(b.checked)unitSelection.add(unitKey(s));else unitSelection.delete(unitKey(s));update()};
+ }
+ lines.forEach((line,i)=>{
+  const s=unitRows[i];
+  for(const b of line.querySelectorAll('[data-detail]')){
+   b.title=s.container||s.name;
+   b.setAttribute('aria-label','Details for '+(s.name||s.container));
+   b.onclick=()=>unitDetails(s);
+  }
+  const action=line.querySelector('[data-unit]');
+  if(action)action.onclick=()=>reviewUnits([s],unitOps(s)[0]);
+  line.oncontextmenu=e=>{e.preventDefault();if(!busy)unitDetails(s)};
+  line.querySelector('.owner').title=line.querySelector('.owner').innerText;
+ });
+ update();
+ list.scrollTop=scroll;
+}
+function usageLegend({containers,host,limits}){
  if(!containers.some(s=>s.container))return '';
- return '<p class="legend">Memory shows the working set. Disk covers writable layers only, excluding images and volumes. A dash means a reading is unavailable.'+
+ return '<p class="legend">'+(limits?'VM limits · '+limits.cpus+' CPUs · '+bytes(limits.memory_mib*1048576)+'. ':'')+'Memory shows the working set. Disk covers writable layers only, excluding images and volumes. A dash means a reading is unavailable.'+
   (host==null?'':' Lighter uses '+bytes(host)+' on macOS, including these workloads.')+'</p>';
 }
 // The manager reports holds and requests separately. A deadline is a snapshot,
@@ -1041,6 +1196,7 @@ function showPage(view,jump){
  }
 }
 function projects(m){
+ const unitScroll=$('unitList')?.scrollTop||0;
  const expanded=new Set([...el.querySelectorAll('details[open]')].map(d=>d.id||d.closest('.project')?.id));
  const focused=document.activeElement?.id;
  // Preserve unsaved edits while a running job refreshes the dashboard.
@@ -1070,7 +1226,7 @@ function projects(m){
  const setup=m.readiness&&(!m.readiness.runtime_cached||!m.readiness.docker||!m.readiness.mkcert||!m.readiness.platform||!['existing','owned'].includes(m.trust))?'<p class="notice">Open Settings to check runtime requirements and local HTTPS before adding your first checkout.</p>':'';
  const notices=managers.map(l=>{
   const issue=l.unavailable?'Manager unavailable':!l.resources||l.resources.unavailable?'Container list unavailable':'';
-  return issue?'<p class="notice">'+issue+' for '+labName(l)+'. Refresh to retry.</p>':'';
+  return issue?'<p class="notice">'+issue+' for '+labName(l)+'. '+(l.resources?.stale?'Showing the previous reading. ':'')+'Refresh to retry.</p>':'';
  }).join('');
  el.innerHTML='<div class="flex spread board-head"><div class="flex title"><h1>'+(development?escapeText(development.split('/').pop()):'Projects')+'</h1>'+projectFilter(scope)+'</div><div class="tools">'+controls+'</div></div>'+
   '<div class="switcher" role="group" aria-label="Projects">'+pages.map(([key,title,n])=>'<button data-view="'+key+'">'+title+(n==null?'':'<b>'+n+'</b>')+'</button>').join('')+
@@ -1088,12 +1244,15 @@ function projects(m){
   }
   showPage('environments',b.dataset.jump);
  });
- for(const id of ['filterAll','filterRunning'])$(id).onclick=()=>{
+ for(const id of ['filterAll','filterRunning','filterInactive'])$(id).onclick=()=>{
+  inactiveOnly=id==='filterInactive';unitSelection.clear();
+  if($('unitList'))$('unitList').scrollTop=0;
   runningOnly=id==='filterRunning';
   projects(m);
   $(id).focus({preventScroll:true});
  };
  el.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{
+  if($('unitList'))$('unitList').scrollTop=0;
   ascending=sortBy===b.dataset.sort&&!ascending;sortBy=b.dataset.sort;
   projects(m);
   el.querySelector('.sort.active').focus({preventScroll:true});
@@ -1106,6 +1265,7 @@ function projects(m){
  el.querySelectorAll('details').forEach(d=>{d.open=expanded.has(d.id||d.closest('.project')?.id)});
  const initial=!m.projects?.length&&m.readiness&&!m.readiness.runtime_cached?'settings':development||(!m.primary&&!m.labs?.length)?'environments':'worktrees';
  showPage(pages.some(([key])=>key===projectView)?projectView:initial);
+ bindUnits(unitScroll);
  if(focused)$(focused)?.focus({preventScroll:true});
  $('projectNote').textContent=m.note||'';
  projectActions();
@@ -1192,6 +1352,22 @@ function checkoutError(message){
  projectActions();
 }
 
+// Preserve the last reading for the exact manager across a transient failure.
+// Never reuse action tickets, relabel another manager's rows or count stale bytes.
+function keepReadings(m,previous){
+ if(!previous||previous.development!==m.development)return m;
+ for(const next of [m,...(m.labs||[]).filter(l=>l.manager)]){
+  const old=next===m?previous:previous.labs?.find(l=>l.id===next.id&&l.root===next.root);
+  if(!old?.resources?.services?.length||!next.resources?.unavailable&&!next.unavailable)continue;
+  if(next.unavailable){
+   if(next===m&&!m.repositories?.length)m.repositories=previous.repositories;
+   next.projects=old.projects.map(p=>({...p,url:null}));
+   next.updated=false;
+  }
+  next.resources={unavailable:true,stale:true,services:old.resources.services.map(s=>({...s,ticket:null,bytes:null,disk:null}))};
+ }
+ return m;
+}
 window.receive=message=>{
  if(message.kind==='quit-review'){reviewQuit(message);return}
  if(message.kind==='progress'){
@@ -1200,9 +1376,24 @@ window.receive=message=>{
  }
  if(message.automatic && busy){live=message;return}
  busy=false;
- if(message.kind==='projects')projects({...message,asOf:new Date()});
+ const pending=unitPending;
+ unitPending=false;
+ if(message.kind==='project-error'&&pending&&projectsData){
+  unitLogFocus='';
+  if($('unitSearch'))$('unitSearch').disabled=false;
+  projects({...projectsData,note:message.error});
+  return;
+ }
+ if(message.kind==='projects')projects(keepReadings({...message,asOf:new Date()},projectsData));
  if(message.kind==='configuration')showConfiguration(message);
- if(message.kind==='placement'||message.kind==='diagnosis')reviewControl(message);
+ if(message.kind==='placement'||message.kind==='diagnosis'){
+  reviewControl(message);
+  if(unitLogFocus){
+   const box=[...el.querySelectorAll('.livebox')].find(v=>v.querySelector('h3')?.textContent.startsWith(unitLogFocus+' · '));
+   if(box?.querySelector('details'))box.querySelector('details').open=true;
+   box?.scrollIntoView({block:'center'});unitLogFocus='';
+  }
+ }
  if(message.kind==='candidate')reviewProject(message.project,message.manager);
  if(message.kind==='project-note')projects({...projectsData,note:message.note});
  if(message.kind==='checkout-error')checkoutError(message);
@@ -1451,6 +1642,41 @@ function testProjectFilter(){
  projects({...m,repositories:[first],labs:[],projects:[app]});
  check($('repoOption0').getAttribute('aria-selected')==='true'&&count('environments')==='1','removed selection returns to all projects');
 }
+function testContainerActions(){
+ const check=(ok,desc)=>{if(!ok)throw Error('Container controls · '+desc)};
+ const id='env_1234567890abcdef',app={id,service:'shop.gateway',root:'/sample/shop',state:'ready',branch:'main',leases:0,requests:0,
+  compose:[{service:'gateway',dependencies:['worker-0']}]};
+ const services=Array.from({length:23},(_,i)=>({name:'worker-'+i,container:'app-worker-'+i,owner:id,
+  state:i===22?'exited':'running',bytes:100-i,disk:0,ticket:i.toString(16).padStart(16,'0')}));
+ const manager={id:'a-b',root:'/sample/build',state:'running',branch:'test',manager:true,updated:true,container_controls:true,projects:[app],resources:{services}};
+ const m={primary:{root:'/sample'},updated:true,projects:[],resources:{services:[]},labs:[manager]};
+ projectView='containers';sortBy='bytes';ascending=runningOnly=inactiveOnly=false;
+ projects(m);
+ const list=$('unitList');
+ check(list.scrollHeight>list.clientHeight&&list.scrollWidth===list.clientWidth,'bounded list');
+ list.scrollTop=240;projects(m);
+ check($('unitList').scrollTop===240,'preserve scroll on refresh');
+ el.querySelector('[data-select="0"]').click();
+ el.querySelector('[data-select="1"]').click();
+ $('batchStop').click();
+ check($('unitDialog').open&&$('unitDialog').textContent.includes('gateway'),'show dependents before stop');
+ $('unitCancel').click();
+ const sent=[];
+ reviewUnits(unitRows.slice(0,2),'Stop',command=>sent.push(command));
+ $('unitConfirm').click();
+ check(sent[0]==='project-scope-a-b:unitstop~0000000000000000~0000000000000001-'+id,'exact scoped batch');
+ $('filterInactive').click();
+ check(unitRows.length===1&&el.querySelector('[data-unit]').textContent==='Start','start stopped service');
+ $('filterAll').click();
+ $('unitSearch').value='worker-12';$('unitSearch').dispatchEvent(new Event('input'));
+ check(list!==$('unitList')&&el.querySelectorAll('.usage tbody tr:not([hidden])').length===1,'search');
+ unitSearch='';
+ const lost={...m,labs:[{...manager,resources:{unavailable:true}}]};
+ projects(keepReadings(lost,m));
+ check(unitRows.length===23&&!el.querySelector('[data-unit],[data-select]')&&el.textContent.includes('previous reading'),'stale readings stay read only');
+ projects(m);
+ check(el.querySelectorAll('[data-unit]').length===23,'restore controls on refresh');
+}
 function testSettingsAndLinks(){
  const check=(ok,desc)=>{if(!ok)throw Error('Settings and links · '+desc)};
  const scope='abc-345',prefix='project-scope-'+scope+':';
@@ -1604,6 +1830,7 @@ function selfTest(m){
     testProjectCards();
     testDashboard();
     testProjectFilter();
+    testContainerActions();
     testSettingsAndLinks();
     testControls();
     window.ipc.postMessage('test-end passed');

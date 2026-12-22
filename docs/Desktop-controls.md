@@ -4,6 +4,16 @@
 
 An environment runs an app and its services for a Git checkout. Find it under **Projects → Environments**. Choose **Start environment** to launch it, **Open site** to visit its app URL, or **Sleep** to stop idle services. **Wake environment** brings it back at the same URL.
 
+## Manage containers
+
+Open **Projects → Containers** and choose a repository. Scroll the table, filter by service or branch, and sort by memory or writable disk. **Refresh** keeps the filter, search and scroll position. If an engine misses a reading, its last inventory stays visible without live measurements or container actions until it responds again.
+
+- Choose **Stop** to free a private service’s working memory. Find it under **Inactive** and use **Start** to bring back the same container. For a group action, check services in the same state and environment.
+- Click a name, right-click its row or choose **•••** to inspect dependencies, see which services may be affected, restart a service or open **Logs & health**. **Pause** suspends work and retains memory. **Resume** continues the process.
+- The confirmation names the environment and the services involved. Cradle validates the entire selection against the manager’s private container IDs before acting. If the engine only completes part of a batch, refresh before retrying.
+- Shared providers and the service that owns the preview URL stay under environment control. A running job, a lease, a review hold or an active request can temporarily block changes. Check **Environments** for details.
+- A service stop lasts for this run. A fresh environment start or cold VM restart restores the approved stack. Service controls never remove a container, image or volume.
+
 ## Choose a runtime
 
 On a Mac with Apple silicon, open **Show Cradle → Projects → Settings**. New managers open Settings when the runtime is missing.

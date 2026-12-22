@@ -1,8 +1,8 @@
-//! Read-only inventory from the same private engine as the selected manager.
+//! Inventory from the same private engine as the selected manager.
 //! The dashboard never sends container IDs or engine commands back to Rust.
 use anyhow::Result;
 use cradle_engine::usage::{
-    Container, Meter, configured_services, lighter_footprint, match_services,
+    Container, Meter, configured_services, lighter_footprint, visible_services,
 };
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
@@ -20,17 +20,8 @@ fn rows(
     memory: &BTreeMap<String, u64>,
     disk: &BTreeMap<String, u64>,
 ) -> Vec<Value> {
-    // Attribute only a complete, stable placement. Still list every
-    // container if a service is starting or a placement cannot be verified.
-    let ready: Vec<_> = projects
-        .iter()
-        .filter(|p| p["state"] == "ready")
-        .cloned()
-        .collect();
-    let slots = match_services(&ready, before)
-        .ok()
-        .filter(|slots| match_services(&ready, after).as_ref().ok() == Some(slots))
-        .unwrap_or_default();
+    let first = visible_services(projects, before);
+    let slots = visible_services(projects, after);
     after
         .iter()
         .map(|c| {
@@ -39,12 +30,22 @@ fn rows(
                 .first()
                 .map(|n| n.trim_start_matches('/'))
                 .unwrap_or("Unnamed");
-            let service = slots.get(&c.id);
-            json!({
+            let service = slots.get(&c.id).filter(|&s| first.get(&c.id) == Some(s));
+            let mut row = json!({
                 "container":container, "name":service.map(|s| &s.1), "owner":service.map(|s| &s.0),
                 "state":c.state, "bytes":memory.get(&c.id).filter(|_| c.state == "running"),
                 "disk":disk.get(&c.id)
-            })
+            });
+            if let Some((owner, name)) = service
+                && let Some(project) = projects.iter().find(|p| p["id"] == *owner)
+                && before
+                    .iter()
+                    .any(|old| old.id == c.id && old.state == c.state)
+                && let Some(ticket) = super::containers::ticket(project, name, c)
+            {
+                row["ticket"] = json!(ticket);
+            }
+            row
         })
         .collect()
 }
@@ -93,7 +94,7 @@ fn include_inactive(projects: &[Value], services: &mut Vec<Value>) {
 
 async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
     let meter = Meter::new(engine)?;
-    let before = timeout(Duration::from_secs(1), meter.all_containers()).await??;
+    let before = timeout(Duration::from_secs(4), meter.all_containers()).await??;
     let ids: Vec<_> = before
         .iter()
         .filter(|c| c.state == "running")
@@ -114,10 +115,17 @@ async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
         lighter_footprint(engine)
     );
     let disk = disk.unwrap_or_default();
-    let services = match timeout(Duration::from_secs(1), meter.all_containers()).await {
+    // A timed-out verification must not drop every row from the current
+    // project filter. Keep the first sample visible without action tickets.
+    let services = match timeout(Duration::from_secs(4), meter.all_containers()).await {
         Ok(Ok(after)) => rows(projects, &before, &after, &memory, &disk),
-        // Without a second observation we cannot safely link any owners.
-        _ => rows(&[], &before, &before, &memory, &disk),
+        _ => {
+            let mut sample = rows(projects, &before, &before, &memory, &disk);
+            for row in &mut sample {
+                row.as_object_mut().unwrap().remove("ticket");
+            }
+            sample
+        }
     };
     Ok(json!({"services":services,"host_bytes":host}))
 }
@@ -137,6 +145,15 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
             .all(|p| p["id"].as_str().is_some_and(super::valid_project_id) && p["root"].is_string())
     {
         projects = std::mem::take(rows);
+        data.insert(
+            "container_controls".into(),
+            json!(
+                reply["data"]["desktop_revision"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    >= 11
+            ),
+        );
         for p in &mut projects {
             if super::verified_url(p).is_err() {
                 p["url"] = Value::Null;
@@ -199,7 +216,14 @@ async fn inventory(bridge: &Path, home: Option<&Path>, projects: &[Value]) -> Re
     {
         return Ok(json!({"services":[],"host_bytes":null}));
     }
-    measure(&engine, projects).await
+    let mut result = measure(&engine, projects).await?;
+    if let Ok(config) = std::fs::read(engine.join("config.json"))
+        && let Ok(config) = serde_json::from_slice::<Value>(&config)
+        && let (Some(cpus), Some(memory)) = (config["cpus"].as_u64(), config["memory_mib"].as_u64())
+    {
+        result["limits"] = json!({"cpus":cpus,"memory_mib":memory});
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -232,6 +256,39 @@ mod tests {
         let changed = [container("changed", "a")];
         let snapshot = rows(&projects, &inventory, &changed, &memory, &disk);
         assert!(snapshot[0]["owner"].is_null() && snapshot[0]["bytes"].is_null());
+    }
+
+    #[test]
+    fn one_stopped_or_missing_container_does_not_hide_its_neighbors() {
+        let p = json!({"id":"app","service":"store.web","state":"ready",
+            "instances":[{"key":"app-web","name":"web","scope":"worktree"},
+                {"key":"app-worker","name":"worker","scope":"worktree"},
+                {"key":"app-missing","name":"missing","scope":"worktree"}],
+            "compose":[{"service":"web"},{"service":"worker"},{"service":"missing"}]});
+        let mut all = [container("app-web", "app"), container("app-worker", "app")];
+        let projects = [p];
+        for state in ["exited", "paused", "running"] {
+            all[1].state = state.into();
+            let sample = rows(&projects, &all, &all, &BTreeMap::new(), &BTreeMap::new());
+            assert_eq!(sample.len(), 2);
+            assert!(sample.iter().all(|s| s["owner"] == "app"));
+            assert!(sample[0]["ticket"].is_null());
+            assert!(sample[1]["ticket"].is_string());
+            assert_eq!(sample[1]["state"], state);
+        }
+        let replaced = [
+            container("app-web", "app"),
+            container("app-worker", "different"),
+        ];
+        let sample = rows(
+            &projects,
+            &all,
+            &replaced,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(sample[0]["owner"], "app");
+        assert!(sample[1]["ticket"].is_null() && sample[1]["owner"].is_null());
     }
 
     #[test]
@@ -328,6 +385,13 @@ mod tests {
             .count();
         println!("Running services attributed to the ready checkout: {running}");
         assert!(running > 0);
+        let controls = resources["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["owner"] == project["id"] && s["ticket"].is_string())
+            .count();
+        println!("Selectable private containers: {controls}");
     }
 
     #[tokio::test]

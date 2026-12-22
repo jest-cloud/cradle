@@ -57,8 +57,17 @@ fn build() -> u64 {
         .and_then(|b| b.parse().ok())
         .unwrap_or(0)
 }
+// A locally installed preview carries the base release number, but
+// cannot verify signed updates against an ad-hoc designated requirement.
+pub fn label() -> String {
+    if option_env!("CRADLE_LOCAL_PREVIEW").is_some() {
+        format!("{VERSION} · local preview")
+    } else {
+        VERSION.to_owned()
+    }
+}
 pub fn enabled() -> bool {
-    build() > 0 && app().is_some()
+    option_env!("CRADLE_LOCAL_PREVIEW").is_none() && build() > 0 && app().is_some()
 }
 pub fn available() -> Option<Release> {
     AVAILABLE.lock().unwrap().clone()

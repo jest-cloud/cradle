@@ -49,7 +49,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 10;
+const DESKTOP_REVISION: u64 = 11;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -186,6 +186,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                         | "desktop_repair"
                         | "desktop_diagnose"
                         | "desktop_retry"
+                        | "desktop_containers"
                         | "desktop_impact"
                         | "desktop_apply"
                         | "desktop_pin"
@@ -627,6 +628,25 @@ async fn main() -> Result<()> {
             )
             .await?;
             println!("{reply}");
+            Ok(())
+        }
+        "--containers" => {
+            ensure!(
+                arg(3)? == "--confirmed-in-desktop"
+                    && cradle_engine::usage::parse_selection(arg(2)?).is_some(),
+                "Review the container selection in Cradle."
+            );
+            let key = grant(&state, "desktop")?;
+            println!(
+                "{}",
+                request(
+                    &state,
+                    &key,
+                    "desktop_containers",
+                    json!({"environment_id":arg(1)?,"selection":arg(2)?})
+                )
+                .await?
+            );
             Ok(())
         }
         "--diagnose" | "--retry-service" | "--impact" | "--apply-private" => {

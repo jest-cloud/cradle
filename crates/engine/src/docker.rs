@@ -210,3 +210,45 @@ mod tests {
         }
     }
 }
+
+/// Desktop operations never remove or recreate the container. The caller
+/// resolves the current private placement before handing us its immutable ID.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Operation {
+    Start,
+    Stop,
+    Restart,
+    Pause,
+    Resume,
+}
+impl Operation {
+    pub fn accepts(self, state: &str) -> bool {
+        match self {
+            Self::Start => state == "exited",
+            Self::Resume => state == "paused",
+            _ => state == "running",
+        }
+    }
+    pub fn expected(self) -> &'static str {
+        match self {
+            Self::Stop => "exited",
+            Self::Pause => "paused",
+            _ => "running",
+        }
+    }
+    pub async fn run(self, engine: &Path, id: &str) -> Result<()> {
+        ensure!(full_id(id), "Invalid container identity");
+        let route = match self {
+            Self::Start => "start",
+            Self::Stop => "stop?t=8",
+            Self::Restart => "restart?t=8",
+            Self::Pause => "pause",
+            Self::Resume => "unpause",
+        };
+        let socket = Socket::new(engine)?;
+        let request =
+            Request::post(format!("/v1.41/containers/{id}/{route}")).body(Full::default())?;
+        timeout(Duration::from_secs(16), socket.request(request)).await??;
+        Ok(())
+    }
+}

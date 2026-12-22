@@ -1,5 +1,6 @@
 //! Only a native folder selection can initiate approval. All actions from the
 //! webview address enrolled checkouts by opaque ID.
+mod containers;
 mod controls;
 mod inventory;
 use crate::{update, worktrees};
@@ -290,6 +291,7 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
                         valid_project_id(project)
                             && (controls::valid(verb)
+                                || containers::parse(verb).is_some()
                                 || cancel_job(verb).is_some()
                                 || matches!(
                                     verb,
@@ -537,6 +539,12 @@ impl Projects {
                 note = "Checkout approved. Start the environment here.";
             }
             "list" => self.candidate = None,
+            cmd if cmd.starts_with("unit") => {
+                let (verb, id) = cmd.split_once('-').context("Missing checkout")?;
+                ensure!(valid_project_id(id), "Invalid checkout");
+                let (op, _) = containers::parse(verb).context("Invalid container selection")?;
+                note = containers::apply(&target(scope).await?, id, verb, op).await?;
+            }
             "activate" => {
                 call_at(&target(scope).await?, &["--activate"]).await?;
                 note = "Updated manager active. Sleeping environments retain their URLs.";
@@ -643,7 +651,7 @@ impl Projects {
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
             "engine_active":trust["engine_active"],"codex":codex,"claude":claude,"note":note,
-            "app":{"version":update::VERSION,"installed":update::app().is_some(),
+            "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });
         for (key, value) in projects {

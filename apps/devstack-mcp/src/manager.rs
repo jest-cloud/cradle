@@ -19,6 +19,7 @@ use tokio::{sync::Mutex, time::Duration};
 mod adding;
 mod cancellation;
 mod checks;
+mod containers;
 mod desktop;
 mod enrollment;
 mod reclamation;
@@ -460,7 +461,15 @@ impl Entry {
                     return Err(error);
                 }
             }
-            if let Err(error) = self.pool.sync(p, w, &snap).await {
+            let inactive = self
+                .state
+                .lock()
+                .await
+                .binding
+                .as_ref()
+                .map(|b| b.inactive.clone())
+                .unwrap_or_default();
+            if let Err(error) = self.pool.sync(p, w, &snap, &inactive).await {
                 if p.live_reload() || p.mounts_code() {
                     w.files.forget();
                 }
@@ -1105,6 +1114,7 @@ impl Hub {
             for (id, (p, state)) in &mut saved {
                 if let Some(binding) = &mut state.binding {
                     binding.pid = restart.pid;
+                    binding.inactive.clear();
                     if state.retiring.is_none() {
                         state.reconcile();
                         state.finish_cold_check();
@@ -1347,6 +1357,9 @@ impl Hub {
                         item["blocker"] = json!(warning);
                     }
                     item["state"] = json!(s.state);
+                    if let Some(b) = &s.binding {
+                        item["inactive_count"] = json!(b.inactive.len());
+                    }
                     item["last_activity"] = json!(iso(s.activity));
                     if s.state == "failed" {
                         item["first_failure"] = json!(s.first_failure);
@@ -1434,6 +1447,7 @@ impl Hub {
                 "desktop_unpin"
                     | "desktop_cancel_start"
                     | "desktop_diagnose"
+                    | "desktop_containers"
                     | "desktop_retry"
                     | "desktop_impact"
                     | "desktop_apply"
@@ -1479,6 +1493,12 @@ impl Hub {
         }
         if e.route.closed.load(SeqCst) && tool != "stack_status" {
             return fail("IN_USE", "Retirement in progress.");
+        }
+        if who == "desktop" && tool == "desktop_containers" {
+            return match e.containers(&a).await {
+                Ok(()) => ok(json!({})),
+                Err(error) => fail("CONFLICT", &error.to_string()),
+            };
         }
         if tool == "desktop_cancel_start" {
             return e.cancel_start(who, &a).await;

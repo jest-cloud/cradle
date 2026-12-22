@@ -3,12 +3,13 @@ use crate::project::{Project, Snapshot};
 use anyhow::{Context, Result, ensure};
 use cradle_engine::machine::Machine;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 use tokio::sync::Mutex;
 #[path = "compose_runtime.rs"]
 mod compose_runtime;
+mod containers;
 pub(crate) mod diagnostics;
 mod grace;
 mod provision;
@@ -137,11 +138,17 @@ impl Pool {
         }
         Ok(())
     }
-    pub async fn sync(&self, p: &Project, worker: &Worker, new: &Snapshot) -> Result<()> {
+    pub async fn sync(
+        &self,
+        p: &Project,
+        worker: &Worker,
+        new: &Snapshot,
+        inactive: &BTreeSet<String>,
+    ) -> Result<()> {
         if &worker.files == new {
             return Ok(());
         }
-        self.sync_compose(p, worker, new).await
+        self.sync_compose(p, worker, new, inactive).await
     }
     pub async fn prepare_check(
         &self,
@@ -207,6 +214,9 @@ pub struct Binding {
     proof: Option<restart::Proof>,
     engine: String,
     containers: BTreeMap<String, String>,
+    // Immutable IDs for which a desktop stop or pause is intentional.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) inactive: BTreeSet<String>,
     primary: String,
     #[serde(alias = "ports", deserialize_with = "web_port")]
     port: u16,
@@ -282,7 +292,7 @@ impl Binding {
             "Engine identity changed"
         );
         ensure!(
-            self.containers == identities(vm, p, &self.private).await?,
+            self.containers == identities(vm, p, &self.private, &self.inactive).await?,
             "Service identity changed"
         );
         ensure!(
@@ -309,6 +319,7 @@ async fn identities(
     vm: &Machine,
     p: &Project,
     private: &[String],
+    inactive: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, String>> {
     let rows = p.compose.plan(p, private);
     let mut args = vec!["container", "inspect", "-f", "{{.Id}} {{.State.Running}}"];
@@ -319,10 +330,19 @@ async fn identities(
         .zip(results.lines())
         .map(|(row, line)| {
             let k = row.key;
-            let id = line.strip_suffix(" true").ok_or_else(|| {
-                anyhow::anyhow!("It ended by itself")
-                    .context(diagnostics::ServiceFailure(row.service))
-            })?;
+            let id = line
+                .strip_suffix(" true")
+                .or_else(|| {
+                    let id = line.strip_suffix(" false")?;
+                    (row.scope == "worktree"
+                        && row.service != p.compose.web
+                        && inactive.contains(id))
+                    .then_some(id)
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("It ended by itself")
+                        .context(diagnostics::ServiceFailure(row.service))
+                })?;
             ensure!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
             Ok((k, id.to_owned()))
         })
@@ -337,9 +357,10 @@ impl Runtime {
         private: &[String],
     ) -> Result<Binding> {
         ensure!(self.active.get(&p.env()) == Some(&w.id));
-        let containers = identities(&self.vm, p, private).await?;
+        let containers = identities(&self.vm, p, private, &BTreeSet::new()).await?;
         let proof = restart::Proof::record(root, &self.vm, containers.values(), &p.env()).await?;
         Ok(Binding {
+            inactive: BTreeSet::new(),
             proof: Some(proof),
             private: private.to_vec(),
             network: self
@@ -395,7 +416,8 @@ impl Pool {
         ensure!(rt.active.get(&p.env()) == Some(&binding.primary));
         ensure!(
             binding.pid == lighter_pid(self.root())?
-                && binding.containers == identities(&rt.vm, p, &binding.private).await?,
+                && binding.containers
+                    == identities(&rt.vm, p, &binding.private, &binding.inactive).await?,
             "Service identity changed"
         );
         Ok(())
@@ -459,8 +481,14 @@ impl Pool {
                 .collect();
             provision::rollback(root, &vm, pending, entries, &expected, &retained).await?;
         }
+        // awake() excludes exited kept containers. Each inactive ID must
+        // already have matched its original name and ID in binding.verify.
+        let mut accounted: BTreeSet<_> = vm.awake().await?.into_iter().collect();
+        for (_, b) in entries {
+            accounted.extend(b.inactive.iter().cloned());
+        }
         ensure!(
-            expected == vm.awake().await?.into_iter().collect(),
+            expected == accounted,
             "Unaccounted containers in managed VM"
         );
         if entries.is_empty() && grace.providers.is_empty() {

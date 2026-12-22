@@ -732,3 +732,55 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires the Linux fixture and a disposable Lighter VM"]
+async fn desktop_container_lifecycle() -> Result<()> {
+    use crate::{docker::Operation, usage::Meter};
+    let cache = std::env::var_os("CRADLE_TEST_ARCHIVE").map(PathBuf::from);
+    let vm = Machine::boot(cache.as_deref()).await?;
+    let net = "env_0123456789abcdef";
+    vm.engine(&["network", "create", net]).await?;
+    let id = vm
+        .engine(&[
+            "run",
+            "-d",
+            "--network",
+            net,
+            "--name",
+            "env_0123456789abcdef-worker",
+            "--label",
+            "cradle.placement=env_0123456789abcdef-worker",
+            "cradle-build:local",
+            "/fixture",
+            "worker",
+            "1",
+        ])
+        .await?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(vm.storage(), std::fs::Permissions::from_mode(0o700))?;
+    let meter = Meter::new(&vm.storage())?;
+    for op in [
+        Operation::Pause,
+        Operation::Resume,
+        Operation::Restart,
+        Operation::Stop,
+        Operation::Start,
+        Operation::Stop,
+    ] {
+        let before = meter.all_containers().await?;
+        ensure!(
+            before.len() == 1
+                && before[0].id == id
+                && before[0].exclusive_to(net)
+                && op.accepts(&before[0].state)
+        );
+        op.run(&vm.storage(), &id).await?;
+        let after = meter.all_containers().await?;
+        println!("{op:?} -> {}", after[0].state);
+        ensure!(after[0].id == id && after[0].state == op.expected());
+    }
+    vm.engine(&["rm", &id]).await?;
+    vm.finish()
+}

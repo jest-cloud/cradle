@@ -10,7 +10,9 @@ use tokio::{
 };
 
 mod placement;
-pub use placement::{configured_services, match_services};
+pub use placement::{
+    configured_services, match_services, parse_selection, selection_key, visible_services,
+};
 
 // A container without labels or a network is still visible. Missing
 // metadata must never count as a placement match.
@@ -42,6 +44,9 @@ struct Networks {
 }
 
 impl Container {
+    pub fn exclusive_to(&self, network: &str) -> bool {
+        self.network_settings.names.len() == 1 && self.attached(network)
+    }
     pub fn attached(&self, network: &str) -> bool {
         self.network_settings.names.contains_key(network)
     }

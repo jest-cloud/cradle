@@ -124,7 +124,7 @@ function privateOptions(p,action,updated,pending){
 function reviewControl({kind,scope,id,details:d}){
  if(!/^env_[a-f0-9]{16}$/.test(id))throw Error('Invalid checkout');
  const action=(verb,label,style='')=>projectButton(scopePrefix(scope)+verb+'-'+id,label,style);
- const back=projectButton('list','Back to environments');
+ const back=projectButton('list',projectView==='containers'?'Back to containers':'Back to environments');
  const placement=kind==='placement';
  tabs('projects');
  let body='';

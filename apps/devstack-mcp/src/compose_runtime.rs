@@ -517,6 +517,7 @@ impl super::Pool {
         p: &Project,
         worker: &Worker,
         new: &Snapshot,
+        inactive: &BTreeSet<String>,
     ) -> Result<()> {
         let recipe = &p.compose;
         let env = p.env();
@@ -557,6 +558,9 @@ impl super::Pool {
                 .nodes
                 .get(&key)
                 .context("Missing private container")?;
+            if inactive.contains(id) {
+                continue;
+            }
             ensure!(
                 users.len() == 1 && users.contains(&env),
                 "Unexpected source recipient"
@@ -569,6 +573,9 @@ impl super::Pool {
                 .nodes
                 .get(&row.key)
                 .context("Missing private container")?;
+            if inactive.contains(id) {
+                continue;
+            }
             ensure!(
                 users.len() == 1 && users.contains(&env),
                 "Unexpected source recipient"
