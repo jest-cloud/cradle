@@ -25,6 +25,6 @@ CI runs these on every pull request. The check named `required` passes when all 
 - Keep each pull request to one change, and explain why it is needed.
 - Add a test that fails without a bug fix.
 - Never commit credentials, `.env` files or data from a real project.
-- Merging to `main` releases nothing. Maintainers build, sign and publish releases from `main` separately.
+- Merging to `main` releases nothing. Maintainers build, sign and publish releases from `main` separately, then [list them here](.github/workflows/publish-release.yml).
 
 By contributing you agree to license your work under the [Apache License 2.0](LICENSE).

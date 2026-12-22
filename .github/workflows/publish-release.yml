@@ -1,0 +1,57 @@
+name: Publish release
+
+# Lists each released version here, once cradlebuild.com serves it. Releases are signed and
+# notarized elsewhere. This reads the public update feed, checks the downloads against it, then tags
+# the commit the app was built from. It needs no secrets. Run it by hand to publish straight away.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Tag and publish the live version
+    if: github.repository == 'jest-cloud/cradle' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          site=https://cradlebuild.com
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          code=$(curl -sS --max-time 30 -o cradle.json -w '%{http_code}' "$site/updates/mac/cradle.json")
+          if [ "$code" = 404 ]; then echo "No release yet"; exit 0; fi
+          [ "$code" = 200 ] || { echo "::error::The update feed returned $code"; exit 1; }
+          version=$(jq -er .version cradle.json)
+          commit=$(jq -er .commit cradle.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected feed"; exit 1; }
+          if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "v$version is published"; exit 0; fi
+          git -C "$GITHUB_WORKSPACE" merge-base --is-ancestor "$commit" origin/main \
+            || { echo "::error::$commit isn't on main"; exit 1; }
+          for part in . .dmg; do
+            url=$(jq -er "$part | .url" cradle.json)
+            [[ "$url" == "$site/download/mac/$version/Cradle-$version."* ]] || { echo "::error::Unexpected link $url"; exit 1; }
+            curl -fsS --max-time 300 -O "$url"
+            echo "$(jq -er "$part | .sha256" cradle.json)  ${url##*/}" | sha256sum -c -
+          done
+          gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$commit" --title "Cradle $version" --generate-notes \
+            --notes "Download **Cradle-$version.dmg** below or from [cradlebuild.com]($site). It needs Apple silicon and macOS 15 or newer. The app is signed and notarized by Apple." \
+            "Cradle-$version.dmg" "Cradle-$version.zip"
