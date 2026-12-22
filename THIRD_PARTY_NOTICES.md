@@ -24,7 +24,7 @@ reproduced at the end of this file.
 
 ## Rust crates
 
-The 165 crates linked into the app. Each link has the source.
+The 166 crates linked into the app. Each link has the source.
 
 | Crate | License |
 | --- | --- |
@@ -66,7 +66,7 @@ The 165 crates linked into the app. Each link has the source.
 | [fastrand 2.5.0](https://crates.io/crates/fastrand/2.5.0) | Apache-2.0 OR MIT |
 | [fdeflate 0.3.7](https://crates.io/crates/fdeflate/0.3.7) | MIT OR Apache-2.0 |
 | [flate2 1.1.11](https://crates.io/crates/flate2/1.1.11) | MIT OR Apache-2.0 |
-| [foldhash 0.2.0](https://crates.io/crates/foldhash/0.2.0) | Zlib |
+| [foldhash 0.1.5](https://crates.io/crates/foldhash/0.1.5) | Zlib |
 | [foreign-types 0.5.0](https://crates.io/crates/foreign-types/0.5.0) | MIT/Apache-2.0 |
 | [foreign-types-shared 0.3.1](https://crates.io/crates/foreign-types-shared/0.3.1) | MIT/Apache-2.0 |
 | [form_urlencoded 1.2.3](https://crates.io/crates/form_urlencoded/1.2.3) | MIT OR Apache-2.0 |
@@ -76,8 +76,9 @@ The 165 crates linked into the app. Each link has the source.
 | [futures-util 0.3.34](https://crates.io/crates/futures-util/0.3.34) | MIT OR Apache-2.0 |
 | [getrandom 0.2.17](https://crates.io/crates/getrandom/0.2.17) | MIT OR Apache-2.0 |
 | [getrandom 0.4.4](https://crates.io/crates/getrandom/0.4.4) | MIT OR Apache-2.0 |
+| [hashbrown 0.15.5](https://crates.io/crates/hashbrown/0.15.5) | MIT OR Apache-2.0 |
 | [hashbrown 0.17.2](https://crates.io/crates/hashbrown/0.17.2) | MIT OR Apache-2.0 |
-| [hashlink 0.12.3](https://crates.io/crates/hashlink/0.12.3) | MIT OR Apache-2.0 |
+| [hashlink 0.10.0](https://crates.io/crates/hashlink/0.10.0) | MIT OR Apache-2.0 |
 | [http 1.6.0](https://crates.io/crates/http/1.6.0) | MIT OR Apache-2.0 |
 | [http-body 1.1.0](https://crates.io/crates/http-body/1.1.0) | MIT |
 | [http-body-util 0.1.5](https://crates.io/crates/http-body-util/0.1.5) | MIT |
@@ -100,7 +101,7 @@ The 165 crates linked into the app. Each link has the source.
 | [keyboard-types 0.8.3](https://crates.io/crates/keyboard-types/0.8.3) | MIT OR Apache-2.0 |
 | [lazy_static 1.5.1](https://crates.io/crates/lazy_static/1.5.1) | MIT OR Apache-2.0 |
 | [libc 0.2.191](https://crates.io/crates/libc/0.2.191) | MIT OR Apache-2.0 |
-| [libsqlite3-sys 0.41.0](https://crates.io/crates/libsqlite3-sys/0.41.0) | MIT |
+| [libsqlite3-sys 0.35.0](https://crates.io/crates/libsqlite3-sys/0.35.0) | MIT |
 | [litemap 0.8.3](https://crates.io/crates/litemap/0.8.3) | Unicode-3.0 |
 | [log 0.4.35](https://crates.io/crates/log/0.4.35) | MIT OR Apache-2.0 |
 | [memchr 2.8.4](https://crates.io/crates/memchr/2.8.4) | Unlicense OR MIT |
@@ -136,7 +137,7 @@ The 165 crates linked into the app. Each link has the source.
 | [raw-window-handle 0.6.2](https://crates.io/crates/raw-window-handle/0.6.2) | MIT OR Apache-2.0 OR Zlib |
 | [rcgen 0.14.12](https://crates.io/crates/rcgen/0.14.12) | MIT OR Apache-2.0 |
 | [ring 0.17.14](https://crates.io/crates/ring/0.17.14) | Apache-2.0 AND ISC |
-| [rusqlite 0.44.0](https://crates.io/crates/rusqlite/0.44.0) | MIT |
+| [rusqlite 0.37.0](https://crates.io/crates/rusqlite/0.37.0) | MIT |
 | [rusticata-macros 4.1.0](https://crates.io/crates/rusticata-macros/4.1.0) | MIT/Apache-2.0 |
 | [rustix 1.1.6](https://crates.io/crates/rustix/1.1.6) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [rustls 0.23.48](https://crates.io/crates/rustls/0.23.48) | Apache-2.0 OR ISC OR MIT |
@@ -628,7 +629,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### asn1-rs 0.7.2, atomic-waker 1.1.2, base64 0.23.1, bit-vec 0.9.1, bitflags 2.13.2, block-buffer 0.12.2, cfg-if 1.0.5, chacha20 0.10.2, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.2.2, der-parser 10.0.0, digest 0.11.3, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.17.2, hashlink 0.12.3, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, log 0.4.35, minimal-lexical 0.2.1, muda 0.22.2, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.6, rustls 0.23.48, sha1 0.11.0, sha2 0.11.3, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, tempfile 3.27.0, tray-icon 0.28.0, tungstenite 0.30.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0, zeroize 1.9.2
+### asn1-rs 0.7.2, atomic-waker 1.1.2, base64 0.23.1, bit-vec 0.9.1, bitflags 2.13.2, block-buffer 0.12.2, cfg-if 1.0.5, chacha20 0.10.2, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.2.2, der-parser 10.0.0, digest 0.11.3, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, log 0.4.35, minimal-lexical 0.2.1, muda 0.22.2, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.6, rustls 0.23.48, sha1 0.11.0, sha2 0.11.3, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, tempfile 3.27.0, tray-icon 0.28.0, tungstenite 0.30.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0, zeroize 1.9.2
 
 ```text
                               Apache License
@@ -3065,7 +3066,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### foldhash 0.2.0
+### foldhash 0.1.5
 
 ```text
 Copyright (c) 2024 Orson Peters
@@ -3649,7 +3650,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### hashbrown 0.17.2
+### hashbrown 0.15.5, hashbrown 0.17.2
 
 ```text
 Copyright (c) 2016 Amanieu d'Antras
@@ -3679,7 +3680,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### hashlink 0.12.3
+### hashlink 0.10.0
 
 ```text
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -4297,7 +4298,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### libsqlite3-sys 0.41.0, rusqlite 0.44.0
+### libsqlite3-sys 0.35.0, rusqlite 0.37.0
 
 ```text
 Copyright (c) 2014 The rusqlite developers
@@ -4319,6 +4320,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### libsqlite3-sys 0.35.0
+
+```text
+Copyright (c) 2008-2020 Zetetic LLC
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the ZETETIC LLC nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY ZETETIC LLC ''AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL ZETETIC LLC BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### memchr 2.8.4

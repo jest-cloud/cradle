@@ -139,11 +139,11 @@ mod tests {
             ensure!(fs::read_to_string(".disposable-writer")? == operation);
             let db = Journal::open(Path::new("."))?;
             {
-                let mut conn = db.0.lock().unwrap();
+                let conn = db.0.lock().unwrap();
                 conn.execute_batch(
                     "PRAGMA cache_size=4; PRAGMA cache_spill=ON; PRAGMA wal_autocheckpoint=0;",
                 )?;
-                conn.commit_hook(Some(|| -> bool { std::process::exit(INTERRUPTED) }))?;
+                conn.commit_hook(Some(|| -> bool { std::process::exit(INTERRUPTED) }));
             }
             // Force dirty pages to spill to WAL before interruption.
             let replacement =
