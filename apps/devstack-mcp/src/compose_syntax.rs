@@ -38,6 +38,7 @@ pub struct Normal {
     pub published: Vec<(String, u16)>,
     /// The service people open, when the file names it.
     pub open: Option<String>,
+    pub sharing: Map<Sharing>,
 }
 
 fn blocked(field: &str) -> Option<&'static str> {
@@ -524,16 +525,61 @@ fn service(name: &str, value: Value, volumes: &mut Vec<String>) -> Result<(Value
     Ok((Value::Mapping(out), published))
 }
 
-fn opens(value: &Value) -> Result<bool> {
+/// The project's own rules for one service, from its x-cradle field.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sharing {
+    /// Runs inside the shared service, once for each worktree.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<String>,
+    /// Undoes a setup that didn't finish, so that it can run again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+}
+
+fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     let map = value.as_mapping().context("Use fields under x-cradle")?;
-    let mut open = false;
+    let (mut open, mut shared, mut rules) = (false, false, Sharing::default());
     for (key, value) in map {
+        // Text runs in a shell, which reads CRADLE_NAME from its environment.
+        let command = || -> Result<Vec<String>> {
+            let list = match value {
+                Value::String(text) => vec!["/bin/sh".into(), "-c".into(), text.clone()],
+                list => argv(list)?,
+            };
+            ensure!(
+                !list.is_empty() && list.iter().all(|part| !part.contains(['\0', '\u{1}'])),
+                "Review the commands under x-cradle"
+            );
+            Ok(list)
+        };
         match key.as_str().unwrap_or_default() {
             "open" => open = value.as_bool().context("Use true or false for open")?,
+            "share" => {
+                shared = match value.as_str() {
+                    Some("project") => true,
+                    Some("worktree") => false,
+                    _ => bail!("Use share: project, or share: worktree for a private copy."),
+                }
+            }
+            "setup" => rules.setup = command()?,
+            "remove" => rules.remove = command()?,
             other => bail!("Cradle doesn't know the field {other}."),
         }
     }
-    Ok(open)
+    ensure!(
+        shared || rules == Sharing::default(),
+        "Add share: project. A private copy doesn't need setup or remove."
+    );
+    ensure!(
+        rules.remove.is_empty() || !rules.setup.is_empty(),
+        "Add the setup command that remove undoes."
+    );
+    ensure!(
+        !(open && shared),
+        "The service that people open is always private to its worktree."
+    );
+    Ok((open, shared.then_some(rules)))
 }
 
 pub fn normalize(yaml: &str) -> Result<Normal> {
@@ -578,6 +624,7 @@ pub fn normalize(yaml: &str) -> Result<Normal> {
     let mut services = Map::new();
     let mut published = Vec::new();
     let mut open = None;
+    let mut sharing = Map::new();
     for (name, value) in listed {
         let name = name.as_str().context("Review the service names")?;
         // Compose starts these only when someone asks for the profile.
@@ -592,13 +639,16 @@ pub fn normalize(yaml: &str) -> Result<Normal> {
         let (value, ports) = interpolate_all(&mut value)
             .and_then(|()| service(name, value, &mut volumes))
             .with_context(|| format!("Review {name} in compose.yaml"))?;
-        if let Some(own) = listed.get(name).and_then(|v| v.get("x-cradle"))
-            && opens(own).with_context(|| format!("Review x-cradle on {name}"))?
-        {
+        if let Some(own) = listed.get(name).and_then(|v| v.get("x-cradle")) {
+            let (opens, rules) =
+                own_rules(own).with_context(|| format!("Review x-cradle on {name}"))?;
             ensure!(
-                open.replace(name.to_owned()).is_none(),
+                !opens || open.replace(name.to_owned()).is_none(),
                 "Set open: true on one service only"
             );
+            if let Some(rules) = rules {
+                sharing.insert(name.to_owned(), rules);
+            }
         }
         if let Some(first) = ports.first() {
             published.push((name.to_owned(), *first));
@@ -611,6 +661,7 @@ pub fn normalize(yaml: &str) -> Result<Normal> {
         volumes,
         published,
         open,
+        sharing,
     })
 }
 
@@ -718,5 +769,33 @@ mod tests {
             normalize("services: {}\nvolumes: {d: {external: true}}").is_err(),
             "an external volume belongs to something else"
         );
+    }
+
+    #[test]
+    fn sharing_is_described_by_the_project() {
+        let read = |own: &str| {
+            normalize(&format!(
+                "services:\n  db:\n    image: any\n    x-cradle: {own}\n"
+            ))
+        };
+        let rules = read("{share: project, setup: 'make \"$CRADLE_NAME\"', remove: [undo, now]}")
+            .unwrap()
+            .sharing;
+        assert_eq!(
+            rules["db"].setup,
+            ["/bin/sh", "-c", "make \"$CRADLE_NAME\""]
+        );
+        assert_eq!(rules["db"].remove, ["undo", "now"]);
+        assert!(read("{share: worktree}").unwrap().sharing.is_empty());
+        for bad in [
+            "{share: machine}",
+            "{setup: make}",
+            "{share: project, remove: undo}",
+            "{share: project, open: true}",
+            "{share: project, setup: ''}, extra: 1",
+            "{shared: project}",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
     }
 }

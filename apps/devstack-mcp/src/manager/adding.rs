@@ -242,10 +242,11 @@ impl Hub {
             );
         }
         ensure!(
-            !p.shares_machine() || siblings.iter().any(|approved| p.same_policy(approved)),
+            !(p.shares_machine() || p.shares_data())
+                || siblings.iter().any(|approved| p.same_policy(approved)),
             Refusal::new(
                 "APPROVAL_REQUIRED",
-                "This Compose setup shares a service with other projects on this Mac, and no checkout of this repository has the same setup approved.",
+                "This Compose setup shares a service with other checkouts, and no checkout of this repository has the same setup approved.",
                 DESKTOP,
             )
         );

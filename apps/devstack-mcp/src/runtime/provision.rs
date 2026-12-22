@@ -420,6 +420,14 @@ impl Pending {
     }
 }
 
+pub(super) async fn keeps_files(vm: &Machine, id: &str) -> Result<bool> {
+    let label = format!("{{{{index .Config.Labels \"{KEPT}\"}}}}");
+    Ok(!vm
+        .engine(&["container", "inspect", "-f", &label, id])
+        .await?
+        .is_empty())
+}
+
 /// A stopped container still names its network. Once that network is gone the
 /// container could never start again.
 pub(super) async fn leave_networks(vm: &Machine, id: &str) -> Result<()> {

@@ -60,9 +60,26 @@ services:
     command: valkey-server --appendonly yes --appendfsync always
 """,
 }
+# One server for the project, with a database for each worktree.
+SHARED = (
+    STACKS["python-postgres"]
+    .replace(
+        "      <<: *login\n",
+        "      <<: *login\n      DATABASE_NAME: ${CRADLE_NAME:-dev}\n",
+        1,
+    )
+    .replace(
+        "    image: postgres:17-alpine\n",
+        "    image: postgres:17-alpine\n"
+        "    x-cradle:\n"
+        "      share: project\n"
+        "      setup: createdb -U dev \"$CRADLE_NAME\"\n"
+        "      remove: dropdb -U dev \"$CRADLE_NAME\"\n",
+    )
+)
 APP = (
     "import os,pg8000.native as p,http.server as h;"
-    "c=p.Connection(os.environ['POSTGRES_USER'],host=os.environ['DATABASE_HOST'],password=os.environ['POSTGRES_PASSWORD']);"
+    "c=p.Connection(os.environ['POSTGRES_USER'],host=os.environ['DATABASE_HOST'],password=os.environ['POSTGRES_PASSWORD'],database=os.environ.get('DATABASE_NAME','dev'));"
     "c.run('create table if not exists v(i int)');"
     "g=lambda s:(c.run('insert into v values(1)'),s.send_response(200),s.end_headers(),"
     "s.wfile.write(('visits %d'%c.run('select count(*) from v')[0][0]).encode()));"
@@ -74,7 +91,7 @@ APP = (
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp").resolve())
-    parser.add_argument("--only", choices=STACKS)
+    parser.add_argument("--only", choices=[*STACKS, "shared"])
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="cradle-check-", dir="/private/tmp"))
     print("Private test directory", root, flush=True)
@@ -140,7 +157,80 @@ def main():
             body, code = probe(url)
             assert code == "200" and int(body.split()[1]) > second, body
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
-        if len(paths) > 1:
+        if args.only in (None, "shared"):
+            main_tree, branch = root / "shop", root / "shop-branch"
+            main_tree.mkdir()
+            (main_tree / "compose.yaml").write_text(SHARED.replace("$$APP", APP))
+            git = ["/usr/bin/git", "-C", main_tree, "-c", "user.name=Test"]
+            git += ["-c", "user.email=test@example.test"]
+            for step in (
+                ["init", "-q", "-b", "main"],
+                ["add", "-A"],
+                ["commit", "-qm", "Start"],
+                ["worktree", "add", "-q", "-b", "branch", branch],
+            ):
+                sp.run([*git, *step], check=True)
+            shared = [main_tree, branch]
+            paths.extend(shared)
+            agent = lib["Client"](
+                {"command": str(exe), "args": ["--client", "codex"]},
+                str(main_tree),
+                "codex",
+            )
+            # An agent can't be the first to approve shared data.
+            agent.call("add", worktree=str(main_tree), denied="APPROVAL_REQUIRED")
+            bridge("--approve", main_tree, bridge("--discover", main_tree)["approval"])
+            agent.call("add", worktree=str(branch))
+            agent.close()
+            for path in shared:
+                bridge("--start", path)
+            urls = [ready(path) for path in shared]
+            names = [
+                item["name"]
+                for path in shared
+                for item in row(path)["instances"]
+                if item["scope"] == "project"
+            ]
+            running = bridge("--list", "--resources")["resources"]["services"]
+            assert names == ["db", "db"] and len(running) == 3, (names, running)
+
+            def visits(index):
+                body, code = probe(urls[index])
+                assert code == "200", body
+                return int(body.split()[1])
+
+            for _ in range(20):
+                visits(0)
+            many, few = visits(0), visits(1)
+            assert many > 20 > few, (many, few)
+            for path in shared:
+                bridge("--sleep", path)
+            for path in shared:
+                bridge("--start", path)
+            for path in shared:
+                ready(path)
+            assert visits(0) > many and few < visits(1) < 20
+            records = sorted(state.glob("setup-*.done"))
+            assert len(records) == 2, records
+            print("Two worktrees share one server with separate data", flush=True)
+            # A lost record must never lead to remove. The start fails instead.
+            bridge("--sleep", branch)
+            kept = {file: file.read_text() for file in records}
+            for file in records:
+                file.unlink()
+            bridge("--start", branch)
+            for _ in range(200):
+                if row(branch)["state"] == "failed":
+                    break
+                time.sleep(0.5)
+            assert row(branch)["state"] == "failed", row(branch)
+            for file, text in kept.items():
+                file.write_text(text)
+            bridge("--start", branch)
+            ready(branch)
+            assert visits(1) > few
+            print("A lost setup record never removed data", flush=True)
+        if len(paths) > 1 and args.only is None:
             # Kill the manager while one project sleeps and the other runs.
             asleep, awake = paths[0], paths[1]
             url, other = row(awake)["url"], row(asleep)["url"]

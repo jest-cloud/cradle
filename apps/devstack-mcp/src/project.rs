@@ -194,6 +194,9 @@ impl Project {
     pub fn shares_machine(&self) -> bool {
         self.compose.as_ref().is_some_and(|c| c.shares_machine())
     }
+    pub fn shares_data(&self) -> bool {
+        self.compose.as_ref().is_some_and(|c| c.shares_data())
+    }
     // Compare everything an approval covers apart from the checkout itself.
     // A linked service names another folder, so it is never carried over.
     pub fn same_policy(&self, approved: &Project) -> bool {

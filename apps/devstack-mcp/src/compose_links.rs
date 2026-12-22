@@ -41,7 +41,9 @@ impl Recipe {
             "Live reload is limited to the approved checkout"
         );
         ensure!(
-            !self.adapters.contains_key(slot)
+            !self.sharing.contains_key(slot)
+                && !other.sharing.contains_key(name)
+                && !self.adapters.contains_key(slot)
                 && !other.adapters.contains_key(name)
                 && !other.rules.catalog_images.contains_key(name),
             "Link a private service without a data adapter or catalog variant"

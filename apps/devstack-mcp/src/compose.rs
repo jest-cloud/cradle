@@ -16,6 +16,7 @@ use crate::project::{Project, hash};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use syntax::Sharing;
 type Map<T> = BTreeMap<String, T>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -169,6 +170,8 @@ pub struct Recipe {
     pub adapters: Map<crate::tenants::Adapter>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub bindings: Map<Map<String>>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub sharing: Map<syntax::Sharing>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
@@ -350,12 +353,52 @@ impl Recipe {
             rules: Default::default(),
             adapters: Map::new(),
             bindings: Map::new(),
+            sharing: doc.sharing,
         };
         if let Some(conf) = config {
             recipe.apply_policy(conf, repo, catalog)?;
         }
         recipe.validate_bindings()?;
+        recipe.share(repo)?;
         Ok(recipe)
+    }
+    /// Give each shared service one identity for the whole project. It covers
+    /// the exact definition, so a branch that changes the service gets its own.
+    fn share(&mut self, repo: &str) -> Result<()> {
+        for name in self.order.clone() {
+            let Some(rules) = self.sharing.get(&name) else {
+                continue;
+            };
+            let svc = &self.services[&name];
+            ensure!(
+                name != self.web && !self.provider.contains_key(&name),
+                "Describe how to share {name} in one place, compose.yaml or cradle.toml"
+            );
+            ensure!(
+                svc.build.is_none(),
+                "Cradle can't share {name} yet, because it builds it. Use an image."
+            );
+            ensure!(
+                !serde_json::to_string(svc)?.contains(&serde_json::to_string(syntax::NAME)?[1..7]),
+                "{name} is shared, so it can't use CRADLE_NAME itself. Use it in setup, or in the services that connect."
+            );
+            let mut upstream = Vec::new();
+            for dep in &svc.depends_on {
+                upstream.push(self.provider.get(dep).with_context(|| {
+                    format!("{name} depends on {dep}. Share {dep} too, or keep {name} private.")
+                })?);
+            }
+            let key = hash(serde_json::to_vec(&(repo, &name, svc, rules, upstream))?);
+            self.provider.insert(
+                name,
+                ("project".into(), format!("cradle-shared-{}", &key[..24])),
+            );
+        }
+        Ok(())
+    }
+    /// An agent can't start sharing data. Someone approves it in the app.
+    pub fn shares_data(&self) -> bool {
+        !self.sharing.is_empty()
     }
     pub fn plan(&self, p: &Project, private: &[String]) -> Vec<Placement> {
         let private = self.expand(private);
@@ -394,6 +437,7 @@ impl Recipe {
             "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
             "files":svc.count,"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
             "live_reload":self.live_reload.get(&row.service),
+            "sharing":self.sharing.get(&row.service),
             "adapter":self.adapters.get(&row.service),"link_target":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
             "link_source":!self.live_reload.contains_key(&row.service) && !self.adapters.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
             "dependencies":self.services[&row.service].depends_on})
@@ -426,7 +470,9 @@ impl Recipe {
         self.provider.values().any(|(scope, _)| scope == "machine")
     }
     pub fn persistent(&self) -> bool {
-        !self.adapters.is_empty() || self.services.values().any(|s| !s.volumes.is_empty())
+        self.shares_data()
+            || !self.adapters.is_empty()
+            || self.services.values().any(|s| !s.volumes.is_empty())
     }
     pub fn mounts(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
         self.services[name]

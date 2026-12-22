@@ -346,6 +346,10 @@ impl Runtime {
         self.vm
             .engine_timeout(&["stop", "-t", "-1", &id], 30)
             .await?;
+        let kept = super::provision::keeps_files(&self.vm, &id).await?;
+        if kept {
+            super::provision::leave_networks(&self.vm, &id).await?;
+        }
         if let Some(bridge) = &provider.bridge {
             for endpoint in provider.downstream.values() {
                 self.vm
@@ -354,7 +358,9 @@ impl Runtime {
             }
             self.vm.engine(&["network", "rm", bridge]).await?;
         }
-        self.vm.engine(&["container", "rm", &id]).await?;
+        if !kept {
+            self.vm.engine(&["container", "rm", &id]).await?;
+        }
         self.compose.nodes.remove(key);
         self.grace.providers.remove(key);
         self.grace.refresh(now());

@@ -299,6 +299,7 @@ async fn create(
     }
     // An image can declare folders that hold data. Compose gives those a new
     // volume each time. Keep one per worktree, so data survives sleep.
+    let shares_data = recipe.sharing.contains_key(&row.service);
     let undeclared: Vec<String> = implicit
         .as_object()
         .into_iter()
@@ -307,27 +308,31 @@ async fn create(
         .cloned()
         .collect();
     ensure!(
-        undeclared.is_empty() || row.scope == "worktree",
+        undeclared.is_empty() || row.scope == "worktree" || shares_data,
         "Name a volume for each folder that the shared image keeps data in"
     );
+    // A shared service's data belongs to its approved definition, not to the
+    // worktree that happened to start it first.
+    let own = |source: &str| {
+        if row.scope == "worktree" {
+            (format!("cradle-{}-{source}", p.env()), p.identity.clone())
+        } else {
+            let owner = crate::project::hash(format!("shared-{}-{source}", row.key));
+            (format!("cradle-data-{}", &owner[..32]), owner)
+        }
+    };
     let mut mounts = Vec::new();
     let mut storage: Vec<_> = recipe
         .mounts(&row.service)
         .map(|(source, target)| {
-            (
-                format!("cradle-{}-{source}", p.env()),
-                target,
-                p.identity.clone(),
-            )
+            let (name, owner) = own(source);
+            (name, target, owner)
         })
         .collect();
     for target in &undeclared {
         let name = crate::project::hash(format!("{}:{target}", row.service));
-        storage.push((
-            format!("cradle-{}-auto-{}", p.env(), &name[..12]),
-            target,
-            p.identity.clone(),
-        ));
+        let (volume, owner) = own(&format!("auto-{}", &name[..12]));
+        storage.push((volume, target, owner));
     }
     if let Some(tenant) = account {
         for target in tenant.volumes() {
@@ -369,7 +374,7 @@ async fn create(
     }
     // Files outside a volume survive sleep, as they do when Compose stops a
     // service. Live reload and shared services have their own rules.
-    let keep = row.scope == "worktree"
+    let keep = (row.scope == "worktree" || shares_data)
         && account.is_none()
         && !recipe.live_reload.contains_key(&row.service);
     if row.scope == "worktree" && !keep {
@@ -637,6 +642,23 @@ impl Runtime {
                     )
                     .await?;
                 }
+                if let Some(rules) = r.sharing.get(&row.service)
+                    && !rules.setup.is_empty()
+                {
+                    if let Some(health) = r.health(&row.service) {
+                        check_health(
+                            &self.vm,
+                            || provision.cancelled(),
+                            &row.service,
+                            &id,
+                            health,
+                            &mut remaining,
+                        )
+                        .await?;
+                    }
+                    self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
+                        .await?;
+                }
                 anyhow::Ok(id)
             }
             .await
@@ -670,6 +692,83 @@ impl Runtime {
         self.active.insert(env, id.clone());
         Ok(Worker { id, files, port })
     }
+    /// Run the project's own command for this worktree once. The record names
+    /// the exact data it ran against, so new storage is set up again.
+    #[allow(clippy::too_many_arguments)]
+    async fn set_up(
+        &self,
+        p: &Project,
+        root: &std::path::Path,
+        row: &Placement,
+        id: &str,
+        rules: &crate::compose::Sharing,
+        provision: &Provision<'_, impl StartJournal>,
+        remaining: &mut Duration,
+    ) -> Result<()> {
+        let volumes = self
+            .vm
+            .engine(&[
+                "container",
+                "inspect",
+                "-f",
+                "{{range .Mounts}}{{.Name}} {{end}}",
+                id,
+            ])
+            .await?;
+        let mut storage = Vec::new();
+        for name in volumes.split_whitespace() {
+            let made = self
+                .vm
+                .engine(&["volume", "inspect", "-f", "{{.Name}} {{.CreatedAt}}", name])
+                .await?;
+            storage.push(made);
+        }
+        if storage.is_empty() {
+            storage.push(id.to_owned());
+        }
+        let done = crate::project::hash(serde_json::to_vec(&(storage, &rules.setup))?);
+        let place = crate::project::hash(&row.key);
+        let record = root.join(format!("setup-{}-{}.done", p.env(), &place[..16]));
+        let begun = format!("begun {done}");
+        let saved = std::fs::read_to_string(&record).unwrap_or_default();
+        if saved == done {
+            return Ok(());
+        }
+        let name = format!("CRADLE_NAME={}", p.scoped_name());
+        let run = |command: &[String]| {
+            let mut args = vec!["exec".to_owned(), "--env".into(), name.clone(), id.into()];
+            args.extend_from_slice(command);
+            args
+        };
+        // Only a setup that Cradle itself saw interrupted is undone. Without
+        // that proof the data could be real, so remove must never run.
+        if saved == begun && !rules.remove.is_empty() {
+            let undo = run(&rules.remove);
+            let undo: Vec<_> = undo.iter().map(String::as_str).collect();
+            let _ = self.vm.engine_timeout(&undo, 30).await;
+        }
+        crate::project::atomic(&record, begun.as_bytes())?;
+        let started = Instant::now();
+        loop {
+            ensure!(!provision.cancelled().await, "Start cancelled");
+            let setup = run(&rules.setup);
+            let setup: Vec<_> = setup.iter().map(String::as_str).collect();
+            if self.vm.engine_timeout(&setup, 60).await.is_ok() {
+                break;
+            }
+            // A service without a health check may still be starting.
+            if started.elapsed() >= (*remaining).min(Duration::from_secs(45)) {
+                std::fs::remove_file(&record)?;
+                anyhow::bail!(
+                    "The setup command for {} failed. Run it in the service to see why, and check that it uses CRADLE_NAME.",
+                    row.service
+                );
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        *remaining = remaining.saturating_sub(started.elapsed());
+        crate::project::atomic(&record, done.as_bytes())
+    }
     pub(super) async fn stop_compose(&mut self, p: &Project) -> Result<()> {
         let env = p.env();
         let Some((network, keys)) = self.compose.networks.get_mut(&env) else {
@@ -691,15 +790,8 @@ impl Runtime {
             }
             if users.len() == 1 && !self.grace.providers.contains_key(key) {
                 self.vm.engine(&["stop", "-t", "8", id]).await?;
-                let label = format!(
-                    "{{{{index .Config.Labels \"{}\"}}}}",
-                    cradle_engine::machine::KEPT
-                );
-                let kept = self
-                    .vm
-                    .engine(&["container", "inspect", "-f", &label, id])
-                    .await?;
-                if kept.is_empty() || self.compose.fresh.remove(id) {
+                let kept = super::provision::keeps_files(&self.vm, id).await?;
+                if !kept || self.compose.fresh.remove(id) {
                     self.vm.engine(&["container", "rm", id]).await?;
                 } else {
                     super::provision::leave_networks(&self.vm, id).await?;
