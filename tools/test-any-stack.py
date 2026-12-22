@@ -147,10 +147,16 @@ SHARED = (
         "    image: postgres:17-alpine\n"
         "    x-cradle:\n"
         "      share: project\n"
-        "      setup: createdb -U dev \"$CRADLE_NAME\"\n"
+        "      setup: createdb -U dev -T dev \"$CRADLE_NAME\"\n"
         "      remove: dropdb -U dev \"$CRADLE_NAME\"\n",
     )
+    .replace(
+        'volumes: ["pg:/var/lib/postgresql/data"]',
+        'volumes: ["pg:/var/lib/postgresql/data", "./first.sql:/docker-entrypoint-initdb.d/1.sql"]',
+    )
 )
+# The server runs this once. Every worktree's database starts as a copy.
+FIRST = "create table v(i int); insert into v select 1 from generate_series(1, 1000);\n"
 APP = (
     "import os,pg8000.native as p,http.server as h;"
     "c=p.Connection(os.environ['POSTGRES_USER'],host=os.environ['DATABASE_HOST'],password=os.environ['POSTGRES_PASSWORD'],database=os.environ.get('DATABASE_NAME','dev'));"
@@ -526,6 +532,7 @@ def main():
             main_tree, branch = root / "shop", root / "shop-branch"
             main_tree.mkdir()
             (main_tree / "compose.yaml").write_text(SHARED.replace("$$APP", APP))
+            (main_tree / "first.sql").write_text(FIRST)
             git = ["/usr/bin/git", "-C", main_tree, "-c", "user.name=Test"]
             git += ["-c", "user.email=test@example.test"]
             for step in (
@@ -561,8 +568,8 @@ def main():
 
             def visits(index):
                 body, code = probe(urls[index])
-                assert code == "200", body
-                return int(body.split()[1])
+                assert code == "200" and int(body.split()[1]) > 1000, body
+                return int(body.split()[1]) - 1000
 
             for _ in range(20):
                 visits(0)

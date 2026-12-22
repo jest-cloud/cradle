@@ -1,8 +1,11 @@
 //! Folders and files that a project mounts from its own checkout. The private
 //! VM never sees the Mac's disk, so Cradle copies them in and repeats that for
 //! each change. Nothing a container writes comes back to the checkout.
-use super::{Map, Recipe, inputs::left_out};
-use crate::project::{Project, Snapshot, git, read_file};
+use super::{
+    Map, Recipe,
+    inputs::{content_hash, left_out},
+};
+use crate::project::{Project, Snapshot, git, hash, read_file};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeSet,
@@ -165,12 +168,33 @@ impl Project {
 }
 
 impl Recipe {
-    pub(super) fn capture_mounts(&self, root: &Path, sources: &mut Map<String>) -> Result<()> {
-        for (name, service) in &self.services {
+    pub(super) fn capture_mounts(&mut self, root: &Path, sources: &mut Map<String>) -> Result<()> {
+        for (name, service) in &mut self.services {
+            let shared = self.sharing.contains_key(name);
+            let mut contents = Vec::new();
             for (index, (source, _)) in service.mounts.iter().enumerate() {
+                let base = root.join(source).canonicalize();
                 for (file, digest) in list(root, source)? {
+                    if shared {
+                        let base = base.as_ref().ok().context("Missing mounted folder")?;
+                        let path = if file.is_empty() {
+                            base.clone()
+                        } else {
+                            base.join(&file)
+                        };
+                        let meta = path.symlink_metadata()?;
+                        let content = if meta.is_symlink() {
+                            digest.clone()
+                        } else {
+                            content_hash(root, path.strip_prefix(root)?, &meta)?
+                        };
+                        contents.push((index, file.clone(), meta.mode() & 0o111 != 0, content));
+                    }
                     sources.insert(key(name, index, &file), digest);
                 }
+            }
+            if shared && !service.mounts.is_empty() {
+                service.mounted = Some(hash(serde_json::to_vec(&contents)?));
             }
         }
         Ok(())
@@ -282,7 +306,7 @@ mod tests {
         let r = recipe("['.:/app', './server.conf:/etc/tool/server.conf:ro']")?;
         let read = || -> Result<Snapshot> {
             let mut files = Map::new();
-            r.capture_mounts(&root, &mut files)?;
+            r.clone().capture_mounts(&root, &mut files)?;
             Ok(Snapshot(files))
         };
         let first = read()?;
@@ -327,9 +351,48 @@ mod tests {
         assert!(same.stage.is_none());
 
         std::os::unix::fs::symlink("/private/tmp", root.join("escape"))?;
-        let bad = recipe("['./escape:/app']")?;
+        let mut bad = recipe("['./escape:/app']")?;
         assert!(bad.capture_mounts(&root, &mut Map::new()).is_err());
         assert!(recipe("['../other:/app']").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_shared_service_is_new_when_its_files_change() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        git(&root, &["init", "-q"])?;
+        fs::create_dir(root.join("db"))?;
+        fs::write(root.join("db/Dockerfile"), "FROM any\n")?;
+        fs::write(root.join("first.sql"), "one")?;
+        git(&root, &["add", "."])?;
+        let find = |db: &str| -> Result<(Recipe, String)> {
+            let yaml = format!(
+                "services:\n  web: {{image: any, ports: ['80']}}\n  db: {{{db}, x-cradle: {{share: project}}}}\n"
+            );
+            let mut r = Recipe::parse(&yaml, None, "app", "repo")?;
+            r.capture(&root)?;
+            let key = r.provider["db"].1.clone();
+            // Reading the files again changes nothing.
+            r.capture(&root)?;
+            assert_eq!(r.provider["db"].1, key);
+            Ok((r, key))
+        };
+        for (db, file) in [
+            (
+                "image: any, volumes: ['./first.sql:/first.sql']",
+                "first.sql",
+            ),
+            ("build: db", "db/Dockerfile"),
+        ] {
+            let (before, first) = find(db)?;
+            let text = fs::read_to_string(root.join(file))?;
+            fs::write(root.join(file), format!("{text}# changed\n"))?;
+            let (after, second) = find(db)?;
+            assert!(before != after && first != second, "{file}");
+            fs::write(root.join(file), text)?;
+            assert_eq!(find(db)?.1, first, "{file}");
+        }
         Ok(())
     }
 }

@@ -150,7 +150,7 @@ fn check_dockerfile(text: &str) -> Result<()> {
 
 /// What each file held when it was last read. An unchanged file isn't read
 /// again, because this runs every few seconds.
-fn content_hash(base: &Path, rel: &Path, meta: &fs::Metadata) -> Result<String> {
+pub(super) fn content_hash(base: &Path, rel: &Path, meta: &fs::Metadata) -> Result<String> {
     type Seen = std::collections::HashMap<std::path::PathBuf, ([i64; 6], String)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let full = base.join(rel);
@@ -372,6 +372,7 @@ impl Recipe {
             }
         }
         self.capture_mounts(root, &mut sources)?;
+        self.identify_shared()?;
         Ok(sources)
     }
 

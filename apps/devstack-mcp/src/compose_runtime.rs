@@ -466,7 +466,12 @@ impl super::Pool {
             }
         }
         let mut mounted = Vec::new();
-        for row in recipe.plan(p, &[]) {
+        // A changed file in a shared service makes a new service instead.
+        for row in recipe
+            .plan(p, &[])
+            .into_iter()
+            .filter(|row| row.scope == "worktree")
+        {
             if let Some(upload) =
                 recipe.stage_mounts(&p.root, &row.service, new, Some(&worker.files))?
             {

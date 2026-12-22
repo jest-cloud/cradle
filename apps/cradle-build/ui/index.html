@@ -1119,7 +1119,7 @@ function reviewService(v){
  }else if(v.scope!=='worktree')text+=line('It joins the network of each project that uses it. Check that it keeps no data.');
  if(v.reason)text+=line(escapeText(v.reason),'notice');
  if(v.linked)text+=line('Linked from '+escapeText(v.linked.root+' / '+v.linked.source),'mono');
- if(v.mounts?.length)text+=line('Copies these files from the checkout and keeps them up to date. New edits run without another review. Only files that Git lists are copied, without ones that usually hold secrets.')+v.mounts.map(([from,to])=>line(escapeText(from+' → '+to),'mono')).join('');
+ if(v.mounts?.length)text+=line(v.sharing?'Copies these files from the checkout. If one changes, this worktree gets a new copy of the service with new data, after another review.':'Copies these files from the checkout and keeps them up to date. New edits run without another review. Only files that Git lists are copied, without ones that usually hold secrets.')+v.mounts.map(([from,to])=>line(escapeText(from+' → '+to),'mono')).join('');
  if(v.supplies?.length)text+=line('Gets these files when it starts. Cradle never shows what they contain.')+v.supplies.map(([from,to])=>line(escapeText((from||'From a setting')+' → '+to),'mono')).join('');
  if(v.once)text+=line('Runs to the end at each start, before the services that wait for it.');
  if(v.flags?.length)text+=line(escapeText(v.flags.join(' ')),'mono');

@@ -117,6 +117,9 @@ struct Service {
     /// Paths in the checkout and in the container.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mounts: Vec<(String, String)>,
+    /// What a shared service's mounted files contain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mounted: Option<String>,
     /// Files from `secrets` and `configs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     supplies: Vec<syntax::Supply>,
@@ -210,6 +213,9 @@ pub struct Recipe {
     cost: Map<u64>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub sharing: Map<syntax::Sharing>,
+    /// Which repository a shared service belongs to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    repo: String,
     /// What works differently here than in Docker Compose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -464,6 +470,7 @@ impl Recipe {
             cost: Map::new(),
             rules: Default::default(),
             sharing: doc.sharing,
+            repo: String::new(),
             notes,
         };
         if let Some(conf) = config {
@@ -476,33 +483,47 @@ impl Recipe {
     /// the exact definition, so a branch that changes the service gets its own.
     fn share(&mut self, repo: &str) -> Result<()> {
         for name in self.order.clone() {
-            let Some(rules) = self.sharing.get(&name) else {
+            if !self.sharing.contains_key(&name) {
                 continue;
-            };
+            }
             let svc = &self.services[&name];
             ensure!(
                 name != self.web && !self.provider.contains_key(&name),
                 "Describe how to share {name} in one place, compose.yaml or cradle.toml"
             );
             ensure!(
-                svc.build.is_none(),
-                "Cradle can't share {name} yet, because it builds it. Use an image."
-            );
-            ensure!(
-                svc.mounts.is_empty(),
-                "Cradle can't share {name} yet, because it mounts files from a checkout."
+                !self.live_reload.contains_key(&name),
+                "{name} is shared, so it can't use live reload."
             );
             ensure!(
                 !serde_json::to_string(svc)?.contains(&serde_json::to_string(syntax::NAME)?[1..7]),
                 "{name} is shared, so it can't use CRADLE_NAME itself. Use it in setup, or in the services that connect."
             );
-            let mut upstream = Vec::new();
             for dep in &svc.depends_on {
-                upstream.push(self.provider.get(dep).with_context(|| {
-                    format!("{name} depends on {dep}. Share {dep} too, or keep {name} private.")
-                })?);
+                ensure!(
+                    self.sharing.contains_key(dep) || self.provider.contains_key(dep),
+                    "{name} depends on {dep}. Share {dep} too, or keep {name} private."
+                );
             }
-            let key = hash(serde_json::to_vec(&(repo, &name, svc, rules, upstream))?);
+        }
+        self.repo = repo.to_owned();
+        self.identify_shared()
+    }
+    /// Files that a shared service is built from or mounts are part of it too.
+    fn identify_shared(&mut self) -> Result<()> {
+        for name in self.order.clone() {
+            let Some(rules) = self.sharing.get(&name) else {
+                continue;
+            };
+            let svc = &self.services[&name];
+            let upstream: Vec<_> = svc
+                .depends_on
+                .iter()
+                .filter_map(|dep| self.provider.get(dep))
+                .collect();
+            let key = hash(serde_json::to_vec(&(
+                &self.repo, &name, svc, rules, upstream,
+            ))?);
             self.provider.insert(
                 name,
                 ("project".into(), format!("cradle-shared-{}", &key[..24])),
