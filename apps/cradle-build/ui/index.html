@@ -218,7 +218,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 .ask small:first-child{margin-top:0}.runs{width:100%;border-collapse:collapse;margin:10px 0 0;font:14px/1.4 'Avenir Next',Avenir,sans-serif;table-layout:fixed}
 .runs :is(th,td){text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-top:1px solid var(--line);font-weight:400;overflow-wrap:anywhere;background:none}
 .runs thead th{border:0;padding-block:0 6px;font-size:12px;color:var(--gray)}.runs tbody th{font-weight:620;font-size:14px;color:var(--ink)}.runs :is(th,td):last-child{text-align:right;padding-right:0;width:92px}.runs td span{display:block;color:var(--gray);font-size:13px}
-.fold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.fold summary{cursor:pointer;font-size:14px;color:var(--green);font-weight:600}.fold h3{margin-top:14px}.fold p{margin-top:4px}.facts{display:grid;grid-template-columns:200px minmax(0,1fr);gap:5px 18px;margin:6px 0 0;font-size:14px;color:var(--gray)}.facts dd{margin:0;font:12px/1.7 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.fold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.fold summary{cursor:pointer;font-size:14px;color:var(--green);font-weight:600}.fold h3{margin-top:14px}.fold p{margin-top:4px}.output pre{max-height:320px;overflow:auto;margin:10px 0 0;padding:12px 14px;border-radius:9px;background:var(--ink);color:#eef6f1;font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.facts{display:grid;grid-template-columns:200px minmax(0,1fr);gap:5px 18px;margin:6px 0 0;font-size:14px;color:var(--gray)}.facts dd{margin:0;font:12px/1.7 var(--mono);color:var(--ink);overflow-wrap:anywhere}
 @media(max-width:700px){.ask{grid-template-columns:1fr}}
 </style>
 </head>
@@ -873,12 +873,13 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
   (p.events||[]).map(s=>'<p class="mono">'+escapeText(s)+'</p>').join('')+'</details></div><div class="tools">'+checks+'</div></div>';
  const changes=p.changed_inputs?.length?'<div class="notice"><b>Changed since the latest plan</b>'+p.changed_inputs.map(path=>'<p class="mono">'+escapeText(path)+'</p>').join('')+'<p>Review these inputs, then plan again.</p></div>':'';
  const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
+ const output=p.last_output?.length&&state==='failed'?'<details class="fold output" id="output-'+(scope||'local')+'-'+id+'"><summary>Last output</summary><p>Agents can’t read this, because it can hold secrets.</p><pre>'+escapeText(p.last_output.join('\n'))+'</pre></details>':'';
  const detail=p.missing?'The folder is gone or has been replaced. Reconnect it, or clean up this environment. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Stopping private services and removing the environment…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
  const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
  const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
  return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
  '<div class="flex spread"><div class="path"><h2>'+title+'</h2><p class="mono">'+escapeText(p.root)+'</p></div><div class="tools">'+controls+'</div></div>'+
- address+changes+failure+protection(p,updated,action,asOf)+privateOptions(p,action,updated,pending)+info+'</div></section>';
+ address+changes+failure+output+protection(p,updated,action,asOf)+privateOptions(p,action,updated,pending)+info+'</div></section>';
 }
 // Render the real card in a separate dialog. Samples have no checkout ID,
 // action handlers, refresh timer or entry in projectsData.
@@ -1505,6 +1506,8 @@ function testSettingsAndLinks(){
  projects(m);
  check($(prefix+link).closest('details').open&&!$('project-'+link).closest('details').open,'expanded link stays scoped');
  const bound={...app,compose:[{service:'pdf',linked:{slot:'pdf',root:peer.root,source:'renderer'}}]};
+ projects({...m,projects:[{...app,state:'failed',last_output:['<b>one','two']},peer]});
+ check(el.querySelector('.output pre').textContent==='<b>one\ntwo'&&!el.querySelector('.output b'),'last output of a failed start');
  projects({...m,projects:[app,{...peer,missing:true}],labs:[{...linked,projects:[bound,peer]}]});
  check(!$('project-'+link)&&$(prefix+'link-'+app.id)?.textContent==='Review unlink','missing peer and linked dependency');
  check(!linkOptions({...bound,state:'ready'},linked).includes('<button')&&!linkOptions(app,{...linked,updated:false}),'no edits while running or awaiting update');

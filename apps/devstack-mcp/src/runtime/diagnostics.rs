@@ -12,6 +12,76 @@ impl std::fmt::Display for ServiceFailure {
     }
 }
 
+/// The last lines of a failed build or service. They can hold secrets, so
+/// they're never saved, logged or given to agents. Only the app shows them.
+#[derive(Debug)]
+pub(crate) struct LastOutput(pub Vec<String>);
+impl std::fmt::Display for LastOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The app shows its last output")
+    }
+}
+impl LastOutput {
+    pub fn read(text: &str) -> Self {
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                // Without colors and cursor movements.
+                let mut plain = String::new();
+                let mut chars = line.rsplit('\r').next().unwrap_or(line).chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
+                        while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
+                    } else if c == '\t' || !c.is_control() {
+                        plain.push(c);
+                    }
+                }
+                plain.trim_end().chars().take(300).collect()
+            })
+            .filter(|line: &String| !line.is_empty())
+            .collect();
+        lines.drain(..lines.len().saturating_sub(40));
+        Self(lines)
+    }
+}
+impl super::Runtime {
+    /// What a service of this project printed last, while it still exists.
+    pub(super) async fn said(
+        &self,
+        p: &Project,
+        private: &[String],
+        service: &str,
+    ) -> Option<LastOutput> {
+        let name = service.rsplit('.').next()?;
+        let steps = p.compose.steps(p, private);
+        let row = steps.iter().find(|row| {
+            row.service == name || service == p.qualified() && row.service == p.compose.web
+        })?;
+        // Services shared by the whole Mac can belong to other projects.
+        if !matches!(row.scope.as_str(), "worktree" | "project") {
+            return None;
+        }
+        let (id, _) = self.compose.nodes.get(&row.key)?;
+        let text = self.vm.last_output(id, "40").await.ok()?;
+        Some(LastOutput::read(&String::from_utf8_lossy(&text))).filter(|said| !said.0.is_empty())
+    }
+}
+impl Pool {
+    pub(crate) async fn said(
+        &self,
+        p: &Project,
+        private: &[String],
+        service: &str,
+    ) -> Option<LastOutput> {
+        self.inner
+            .lock()
+            .await
+            .as_ref()?
+            .said(p, private, service)
+            .await
+    }
+}
+
 // A positive allowlist protects arbitrary secret formats (including multiline
 // values). Preserve order and line numbers so repeated issues are visible.
 pub(super) fn redact(output: &[u8]) -> Vec<String> {
@@ -164,6 +234,18 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_output_is_short_and_plain() {
+        let text = format!(
+            "{}10%\r100%\n\u{1b}[31mbad\u{1b}[0m thing\u{7}\n\n",
+            "old\n".repeat(60)
+        );
+        let said = LastOutput::read(&text);
+        assert_eq!(said.0.len(), 40);
+        assert_eq!(said.0[37..], ["old", "100%", "bad thing"]);
+        assert!(!said.to_string().contains("bad"));
+    }
+
     #[test]
     fn redact_every_value_including_multiline_and_binary_output() {
         let lines = redact(b"error token=supersecret\npassword\n\xffConnection refused\n");

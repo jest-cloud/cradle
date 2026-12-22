@@ -60,15 +60,16 @@ pub struct Machine {
     started: bool,
 }
 fn checked(out: std::process::Output, name: &str) -> Result<String> {
-    ensure!(
-        out.status.success(),
-        "{name} failed. {}",
-        String::from_utf8_lossy(&out.stderr)
-            .trim()
-            .chars()
-            .take(500)
-            .collect::<String>()
-    );
+    if !out.status.success() {
+        // The reason comes last, for example after a long build.
+        let text = String::from_utf8_lossy(&out.stderr);
+        let text = text.trim();
+        let skip = text.chars().count().saturating_sub(4000);
+        bail!(
+            "{name} failed. {}",
+            text.chars().skip(skip).collect::<String>()
+        );
+    }
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 // Use the desktop-approved fallback only under this manager's private cache.
@@ -184,12 +185,15 @@ impl Machine {
     /// Bound both streams from untrusted applications. The caller redacts
     /// this data before exposing it to the dashboard.
     pub async fn recent_output(&self, id: &str) -> Result<Vec<u8>> {
+        self.last_output(id, "12").await
+    }
+    pub async fn last_output(&self, id: &str, lines: &str) -> Result<Vec<u8>> {
         use std::process::Stdio;
         use tokio::io::AsyncReadExt;
         let mut cmd = tokio::process::Command::from(self.command(&self.docker));
         let mut child = cmd
             .kill_on_drop(true)
-            .args(["logs", "--tail", "12", id])
+            .args(["logs", "--tail", lines, id])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;

@@ -87,6 +87,9 @@ struct State {
     pin_until: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_failure: Option<String>,
+    // Can hold secrets. Never saved, and only the app shows it.
+    #[serde(skip)]
+    output: Vec<String>,
     #[serde(skip)]
     inputs: desktop::Inputs,
     private: Vec<String>,
@@ -120,6 +123,7 @@ impl State {
             pinned: false,
             pin_until: 0,
             first_failure: None,
+            output: Vec::new(),
             inputs: Default::default(),
             activity: now(),
             binding: None,
@@ -537,19 +541,22 @@ impl Entry {
                 let began = tokio::time::Instant::now();
                 let mut told = false;
                 while self.route.verify().await.is_err() {
-                    let web = || crate::runtime::diagnostics::ServiceFailure(p.service.clone());
                     ensure!(!self.cancelled().await, "Start cancelled");
-                    if let Some(why) = self.pool.app_ended(p).await {
-                        return Err(anyhow::anyhow!(why).context(web()));
+                    let ended = self.pool.app_ended(p).await;
+                    let late = (began.elapsed() > limit).then_some("App never answered");
+                    if let Some(why) = ended.or(late) {
+                        let web = crate::runtime::diagnostics::ServiceFailure(p.service.clone());
+                        let error = anyhow::anyhow!(why).context(web);
+                        return Err(match self.pool.said(p, &private, &p.qualified()).await {
+                            Some(said) => error.context(said),
+                            None => error,
+                        });
                     }
                     if !told && began.elapsed() > Duration::from_secs(20) {
                         told = true;
                         self.state.lock().await.event(
                             "Waiting for the app to answer. A first start can take a few minutes while it installs packages.",
                         );
-                    }
-                    if began.elapsed() > limit {
-                        return Err(anyhow::anyhow!("App never answered").context(web()));
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
@@ -561,6 +568,10 @@ impl Entry {
                 let failed_service = err
                     .downcast_ref::<crate::runtime::diagnostics::ServiceFailure>()
                     .map(|v| v.0.clone());
+                let output = err
+                    .downcast_ref::<crate::runtime::diagnostics::LastOutput>()
+                    .map(|said| said.0.clone())
+                    .unwrap_or_default();
                 self.route.port.store(0, SeqCst);
                 let cancellation = err.downcast_ref::<crate::runtime::Cancelled>();
                 let stopped = !matches!(cancellation, Some(crate::runtime::Cancelled::Unverified))
@@ -576,6 +587,9 @@ impl Entry {
                 {
                     msg.push_str(&format!(" It left out {files}."));
                 }
+                if !output.is_empty() {
+                    msg.push_str(" Cradle shows its last output.");
+                }
                 let msg = msg.as_str();
                 eprintln!("Start failed: {msg}");
                 if stopped {
@@ -583,6 +597,7 @@ impl Entry {
                 }
                 let mut s = self.state.lock().await;
                 s.state = "failed".into();
+                s.output = output;
                 s.first_failure =
                     failed_service.or_else(|| msg.starts_with("HTTPS").then(|| p.service.clone()));
                 if stopped {
@@ -599,6 +614,7 @@ impl Entry {
                 let mut s = self.state.lock().await;
                 s.state = "ready".into();
                 s.first_failure = None;
+                s.output.clear();
                 self.route.waking.store(false, SeqCst);
                 s.snapshot = key;
                 s.sync_error = false;
@@ -1300,6 +1316,7 @@ impl Hub {
                     item["last_activity"] = json!(iso(s.activity));
                     if s.state == "failed" {
                         item["first_failure"] = json!(s.first_failure);
+                        item["last_output"] = json!(s.output);
                     }
                     item["leases"] = json!(s.leases.len());
                     if let Some(job) = e.cancel_target(&s) {
@@ -1988,13 +2005,13 @@ fn start_failure(reason: &str) -> &'static str {
     } else if reason.contains("App ran out of memory") {
         "The app was stopped, most likely because it ran out of memory. Set a higher mem_limit for it in compose.yaml."
     } else if reason.contains("App exited") {
-        "The app stopped before it answered. Check its command in compose.yaml and its output."
+        "The app stopped before it answered. Check its command in compose.yaml."
     } else if reason.contains("App never answered") {
         "The app is running but didn't answer. Check that it listens on 0.0.0.0, not 127.0.0.1, and on the port in compose.yaml."
     } else if reason.contains("The setup command") {
         "A setup command under x-cradle failed. Run it inside the shared service to see why, and check that it uses CRADLE_NAME."
     } else if reason.contains("Build context") || reason.contains("Compose build") {
-        "A local image build failed. Run docker build on the same folder to see why. Cradle copies only files that are in Git, without ones that usually hold secrets."
+        "A local image build failed. Cradle copies only files that are in Git, without ones that usually hold secrets."
     } else if reason.contains("volume") {
         "Review volume declarations and ownership before starting this service."
     } else if reason.contains("App settings") {
@@ -2003,7 +2020,7 @@ fn start_failure(reason: &str) -> &'static str {
         "HTTPS verification failed. Review local trust and port availability."
     } else if reason.contains("Source changed") {
         "Source changed during startup. Replan."
-    } else if reason.contains("pinned") {
+    } else if reason.contains("Image pull failed") {
         "Could not pull an image. Check its name and tag, and your internet connection."
     } else {
         "Unable to start the private container. Check the Docker CLI, local ports and project files."

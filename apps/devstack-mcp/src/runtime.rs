@@ -87,7 +87,16 @@ impl Pool {
             anyhow::Ok(worker)
         }
         .await;
-        if let Err(error) = result {
+        if let Err(mut error) = result {
+            let failed = error
+                .downcast_ref::<diagnostics::ServiceFailure>()
+                .map(|service| service.0.clone());
+            if error.downcast_ref::<diagnostics::LastOutput>().is_none()
+                && let Some(service) = failed
+                && let Some(said) = running.said(p, private, &service).await
+            {
+                error = error.context(said);
+            }
             if let Some(pending) = journal.begin_rollback().await {
                 return match running.cancel_start(self.root(), p, &pending).await {
                     Ok(()) => Err(error.context(Cancelled::Clean)),

@@ -452,9 +452,14 @@ impl Recipe {
         }
         let mut order: Vec<String> = Vec::new();
         while order.len() < services.len() {
+            // The app goes last when the file doesn't say, so that a database
+            // nobody mentioned has a head start.
             let (name, _) = services
                 .iter()
-                .find(|(n, s)| !order.contains(n) && s.depends_on.iter().all(|d| order.contains(d)))
+                .filter(|(n, s)| {
+                    !order.contains(n) && s.depends_on.iter().all(|d| order.contains(d))
+                })
+                .min_by_key(|(n, _)| **n == web)
                 .context("Missing Compose dependency or dependency cycle")?;
             order.push(name.clone());
         }
@@ -917,6 +922,8 @@ mod review_tests {
         let recipe = read(&yaml).unwrap();
         assert!(recipe.persistent());
         assert_eq!(recipe.order, ["db", "web"]);
+        let unsaid = "services:\n  api: {image: any, ports: ['80']}\n  db: {image: any}\n";
+        assert_eq!(read(unsaid).unwrap().order, ["db", "api"]);
         assert_eq!(recipe.health_dependencies("web"), ["db"]);
         let started = read(&yaml.replace("service_healthy", "service_started")).unwrap();
         assert!(started.health_dependencies("web").is_empty());

@@ -376,12 +376,17 @@ def main():
             )
             for name, command, state_after, says in (
                 ("slow-login", f'sh -c "sleep 35; python -c \\"{answer}\\""', "ready", "a few minutes"),
-                ("exits", 'sh -c "sleep 3; exit 1"', "failed", "stopped before it answered"),
+                ("exits", 'sh -c "echo because-of-this; sleep 3; exit 1"', "failed", "stopped before it answered"),
+                ("no-build", "sh", "failed", "build failed"),
             ):
                 path = root / name
                 path.mkdir()
                 paths.append(path)
-                (path / "compose.yaml").write_text(start % command)
+                text = start % command
+                if name == "no-build":
+                    text = text.replace("image: python:3.13-alpine", "build: .")
+                    (path / "Dockerfile").write_text("FROM alpine\nRUN echo because-of-this && exit 3\n")
+                (path / "compose.yaml").write_text(text)
                 sp.run(["/usr/bin/git", "-C", path, "init", "-q", "-b", "main"], check=True)
                 bridge("--approve", path, bridge("--discover", path)["approval"])
                 bridge("--start", path)
@@ -395,6 +400,11 @@ def main():
                 if state_after == "ready":
                     assert probe(now["url"])[1] == "302"
                     bridge("--sleep", path)
+                else:
+                    # People see the output. It's never saved or in an event.
+                    assert "because-of-this" in "\n".join(now["last_output"]), now
+                    assert "because-of-this" not in json.dumps(now["events"])
+                    sp.run(["/bin/sh", "-c", f"! grep -rqa because-of-this {state}/*.sqlite*"], check=True)
             print("Waited for a slow app that redirects, and reported one that exits", flush=True)
         if args.only in (None, "features"):
             path = root / "features"

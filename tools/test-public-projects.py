@@ -87,6 +87,7 @@ def main():
         out = sp.run([exe, *argv], text=True, capture_output=True)
         assert out.returncode == 0, out.stderr
         reply = json.loads(out.stdout)
+        assert reply.get("ok", True), reply["error"]
         return reply.get("data", reply)
 
     def run(path):
@@ -106,6 +107,7 @@ def main():
         except Exception as error:
             return path.name, f"FAILED: {error!r}"[:600]
         finally:
+            # A project that failed is already stopped, so this may refuse.
             sp.run([exe, "--sleep", path], capture_output=True)
 
     chosen = [p for p in accepted if not args.start or p.name in args.start]

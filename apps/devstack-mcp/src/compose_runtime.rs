@@ -1,6 +1,6 @@
 //! Only normalized, approved service placements reach the private engine. Host
 //! paths, published Compose ports and project environment files are never used.
-use super::diagnostics::ServiceFailure;
+use super::diagnostics::{LastOutput, ServiceFailure};
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
 use crate::compose::{Health, Placement, settings::Settings};
 use anyhow::{Context, Result, ensure};
@@ -224,25 +224,17 @@ fn settings(env: &[(String, String)]) -> Result<Option<tempfile::NamedTempFile>>
     }
     Ok(Some(file))
 }
-async fn create(
-    vm: &Machine,
-    p: &Project,
-    row: &Placement,
-    network: &str,
-    values: &Settings,
-    provision: &mut Provision<'_, impl StartJournal>,
-) -> Result<(String, bool)> {
+/// Build or download the image for a service.
+async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) -> Result<String> {
     let recipe = &p.compose;
     let source = recipe.image(&row.service);
-    let launch = recipe.launch(&row.service, values)?;
-    let built;
     let shared = recipe.catalog_image(row);
     let stage = if shared.is_some() {
         None
     } else {
         recipe.stage_build(&p.root, &row.service)?
     };
-    let image = if let Some(stage) = stage {
+    if let Some(stage) = stage {
         let folder = stage.path().to_str().context("Invalid staged directory")?;
         // Installing packages needs the internet, which every running service
         // has too. Like Docker Desktop, both can also reach servers on the Mac,
@@ -253,7 +245,11 @@ async fn create(
         let mut build = vec!["buildx", "build", "--quiet", "--load", &cache];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
-        built = vm.engine_timeout(&build, 900).await.with_context(|| {
+        let built = vm.engine_timeout(&build, 900).await.map_err(|error| {
+            let said = LastOutput::read(&error.to_string());
+            error.context(said)
+        });
+        let built = built.with_context(|| {
             let missing = recipe.left_out_of_build(&p.root, &row.service);
             if missing.is_empty() {
                 "Compose build failed.".to_owned()
@@ -265,7 +261,7 @@ async fn create(
             built.starts_with("sha256:") && built.len() == 71,
             "Build did not return an image ID"
         );
-        &built
+        Ok(built)
     } else {
         let source = shared.unwrap_or(source);
         if vm
@@ -273,10 +269,27 @@ async fn create(
             .await
             .is_err()
         {
-            vm.engine_timeout(&["pull", source], 180).await?;
+            vm.engine_timeout(&["pull", source], 600)
+                .await
+                .map_err(|error| {
+                    let said = LastOutput::read(&error.to_string());
+                    error.context(said).context("Image pull failed")
+                })?;
         }
-        source
-    };
+        Ok(source.to_owned())
+    }
+}
+async fn create(
+    vm: &Machine,
+    p: &Project,
+    row: &Placement,
+    image: &str,
+    network: &str,
+    values: &Settings,
+    provision: &mut Provision<'_, impl StartJournal>,
+) -> Result<(String, bool)> {
+    let recipe = &p.compose;
+    let launch = recipe.launch(&row.service, values)?;
     if let Some(live) = recipe.live_reload.get(&row.service) {
         let workdir = vm
             .engine(&["image", "inspect", "-f", "{{.Config.WorkingDir}}", image])
@@ -541,6 +554,19 @@ impl Runtime {
                 tokio::task::spawn_blocking(move || crate::installation::builder(&state)).await??;
             self.vm.add_builder(&tool)?;
         }
+        // Get every image before anything runs, as Compose does. A service may
+        // need another that its file doesn't mention, and a download in
+        // between would leave it waiting for minutes.
+        let mut images = BTreeMap::new();
+        for row in &rows {
+            ensure!(!provision.cancelled().await, "Start cancelled");
+            if !self.compose.nodes.contains_key(&row.key) {
+                let image = prepare(&self.vm, p, row, &values)
+                    .await
+                    .with_context(|| ServiceFailure(row.service.clone()))?;
+                images.insert(row.service.clone(), image);
+            }
+        }
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
             .await?;
@@ -569,9 +595,18 @@ impl Runtime {
                 }
             }
             if r.runs_once(&row.service) {
-                self.run_once(p, &row, &network, &values, &files, root, provision)
-                    .await
-                    .with_context(|| ServiceFailure(row.service.clone()))?;
+                self.run_once(
+                    p,
+                    &row,
+                    &images[&row.service],
+                    &network,
+                    &values,
+                    &files,
+                    root,
+                    provision,
+                )
+                .await
+                .with_context(|| ServiceFailure(row.service.clone()))?;
                 continue;
             }
             let id = async {
@@ -591,8 +626,16 @@ impl Runtime {
                     self.compose.add(&env, &row.key, &id)?;
                     id
                 } else {
-                    let (id, fresh) =
-                        create(&self.vm, p, &row, &network, &values, provision).await?;
+                    let (id, fresh) = create(
+                        &self.vm,
+                        p,
+                        &row,
+                        &images[&row.service],
+                        &network,
+                        &values,
+                        provision,
+                    )
+                    .await?;
                     self.compose.add(&env, &row.key, &id)?;
                     if fresh {
                         self.compose.fresh.insert(id.clone());
@@ -718,6 +761,7 @@ impl Runtime {
         &self,
         p: &Project,
         row: &Placement,
+        image: &str,
         network: &str,
         values: &Settings,
         files: &Snapshot,
@@ -729,7 +773,7 @@ impl Runtime {
             row.scope == "worktree" && !r.live_reload.contains_key(&row.service),
             "A service that runs once is always private and can't use live reload"
         );
-        let (id, fresh) = create(&self.vm, p, row, network, values, provision).await?;
+        let (id, fresh) = create(&self.vm, p, row, image, network, values, provision).await?;
         let ran = async {
             self.vm
                 .engine(&["network", "connect", "--alias", &row.service, network, &id])
@@ -767,14 +811,20 @@ impl Runtime {
         match ran {
             Ok(Some(code)) if code == "0" => super::provision::leave_networks(&self.vm, &id).await,
             other => {
+                let said = self.vm.last_output(&id, "40").await.unwrap_or_default();
                 self.vm.engine(&["container", "rm", "-f", &id]).await?;
                 match other? {
                     // The next container starts from the current files.
                     None => {
-                        Box::pin(self.run_once(p, row, network, values, files, root, provision))
-                            .await
+                        Box::pin(
+                            self.run_once(p, row, image, network, values, files, root, provision),
+                        )
+                        .await
                     }
-                    Some(code) => anyhow::bail!("A service that runs once ended with {code}"),
+                    Some(code) => Err(anyhow::anyhow!(
+                        "A service that runs once ended with {code}"
+                    )
+                    .context(LastOutput::read(&String::from_utf8_lossy(&said)))),
                 }
             }
         }
