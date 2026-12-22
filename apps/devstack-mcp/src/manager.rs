@@ -1360,7 +1360,7 @@ impl Hub {
                 items.push(item)
             }
             return ok(
-                json!({"projects":items,"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"retained":self.retained().ok()}),
+                json!({"projects":items,"needs_compose":crate::project::older(&self.root),"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"retained":self.retained().ok()}),
             );
         }
         let path = a["worktree"].as_str().unwrap_or("");

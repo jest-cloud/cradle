@@ -136,8 +136,10 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
                 p["url"] = Value::Null;
             }
         }
-        if reply["data"]["retained"].is_array() {
-            data.insert("retained".into(), reply["data"]["retained"].take());
+        for field in ["retained", "needs_compose"] {
+            if reply["data"][field].is_array() {
+                data.insert(field.into(), reply["data"][field].take());
+            }
         }
         if reply["data"]["agents_can_add"].is_boolean() {
             data.insert(

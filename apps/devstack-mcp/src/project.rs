@@ -416,6 +416,30 @@ impl Snapshot {
         self.0.retain(|name, _| Self::is_build(name));
     }
 }
+/// Checkouts from older versions that still have to be added again.
+pub fn older(state: &Path) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut current = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(state).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("env_") && name.ends_with(".json")) {
+            continue;
+        }
+        let saved = fs::read(entry.path()).unwrap_or_default();
+        let saved: Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let Some(root) = saved["root"].as_str().filter(|r| Path::new(r).is_dir()) else {
+            continue;
+        };
+        let list = if unsupported(&saved) {
+            &mut found
+        } else {
+            &mut current
+        };
+        list.insert(root.to_owned());
+    }
+    found.difference(&current).cloned().collect()
+}
 pub fn registered(state: &Path) -> Result<Vec<Project>> {
     let mut result = vec![];
     for e in fs::read_dir(state)? {
@@ -594,6 +618,11 @@ pub(crate) mod tests {
         managed["compose"]["adapters"] = json!({"db":"mongo_database"});
         assert!(unsupported(&managed));
         assert_eq!(registered(state.path())?, [kept]);
+        // One that is gone from the disk has nothing left to add.
+        assert!(older(state.path()).is_empty());
+        without["root"] = json!(state.path());
+        fs::write(old.config(state.path()), without.to_string())?;
+        assert_eq!(older(state.path()), [state.path().to_str().unwrap()]);
         assert!(old.config(state.path()).is_file());
         Ok(())
     }

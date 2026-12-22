@@ -509,7 +509,7 @@ function amount(n,all,style=''){
 const isRunning=s=>s.state==='running';
 function snapshot(m){
  const local={...m.primary,root:m.development||m.primary?.root,local:true,manager:true,state:'running',
-  projects:m.projects,retained:m.retained,updated:m.updated,resources:m.resources,unavailable:m.unavailable};
+  projects:m.projects,retained:m.retained,needs_compose:m.needs_compose,updated:m.updated,resources:m.resources,unavailable:m.unavailable};
  const labs=[local,...(m.labs||[])];
  const managers=labs.filter(l=>l.manager);
  return {labs,managers,...measurements(managers)};
@@ -943,6 +943,8 @@ function environmentGroup(l,m,scope){
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
   return '<section class="panel pad"><h3>'+escapeText(r.branch||'Retired checkout')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
  }).join('');
+ const old=scope.selected?[]:l.needs_compose||[];
+ const older=old.length?'<section class="panel pad"><h3>Add these projects again</h3><p>Cradle now runs every project from a Compose file at its Git root. These were added by an older version. Nothing in their folders changed, and Cradle deleted no data. Ask your agent to set each one up, or add a compose.yaml and choose <strong>Add checkout</strong>.</p>'+old.map(r=>'<p class="mono">'+escapeText(r)+'</p>').join('')+'</section>':'';
  const grouped=new Map();
  for(const p of visible.filter(p=>!p.missing)){
   const group=scope.byRoot.get(p.root);
@@ -954,7 +956,7 @@ function environmentGroup(l,m,scope){
   return title+items.map(card).join('');
  }).join('')+(leftovers.length||kept?'<h2>Leftovers</h2>'+leftovers.map(card).join('')+kept:'');
  const empty=l.local?emptyProjects(m.development):'<p>No checkouts approved in this worktree.</p>';
- return '<section class="environment-group" id="group-'+key+'" tabindex="-1">'+heading+unavailable+update+(cards||(unavailable?'':empty))+'</section>';
+ return '<section class="environment-group" id="group-'+key+'" tabindex="-1">'+heading+unavailable+update+older+(cards||(unavailable?'':empty))+'</section>';
 }
 function runtimePanel(m){
  const status=m.readiness;
@@ -1333,11 +1335,12 @@ function testDashboard(){
  projects({...local,labs:[{...linked,projects:[{...starting,cancel_start:null}]}]});
  check(!$(cancelId),'joined startup has no cancellation action');
  const leftover={...p,url:null,missing:true,can_retire:true};
- projects({...local,labs:[{...linked,projects:[leftover],retained:[{ticket,root:'/sample/kept',last_activity:new Date()}]}]});
+ projects({...local,labs:[{...linked,projects:[leftover],needs_compose:['/sample/<old>'],retained:[{ticket,root:'/sample/kept',last_activity:new Date()}]}]});
  $(prefix+'retire-'+id).click();
  check($('retireConfirm').open&&$('retirePath').textContent.includes(linked.root)&&$('retirePath').textContent.includes(p.root),'confirm manager and checkout');
  $('cancelRetire').click();
  check($('group-'+scope).textContent.includes('/sample/kept')&&!$('group-local').textContent.includes('/sample/kept')&&!$(prefix+'start-'+id),'scoped leftovers');
+ check($('group-'+scope).textContent.includes('/sample/<old>'),'older projects that need a Compose file');
 }
 function testProjectFilter(){
  const check=(ok,desc)=>{if(!ok)throw Error('Project filter · '+desc)};
