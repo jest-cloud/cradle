@@ -381,8 +381,7 @@ fn port(value: &Value) -> Result<(u16, bool)> {
         .with_context(|| format!("Review the port {text}"))?;
     Ok((port, protocol == "tcp"))
 }
-/// Compose durations such as 1m30s. Cradle checks only during startup, so a
-/// long interval would just make people wait.
+/// Compose durations such as 1m30s, in whole seconds.
 fn seconds(value: &Value) -> Result<u64> {
     let text = scalar(value).context("Review the health check times")?;
     let mut total = 0.0;
@@ -409,7 +408,7 @@ fn seconds(value: &Value) -> Result<u64> {
             };
         rest = &rest[letters..];
     }
-    Ok((total.ceil() as u64).clamp(1, 15))
+    Ok(total.ceil() as u64)
 }
 
 /// Compose sizes such as 512m or 1.5gb, in MiB.
@@ -477,9 +476,16 @@ fn health(value: &Value) -> Result<Option<Value>> {
     };
     let mut out = Mapping::new();
     out.insert("test".into(), serde_yaml_ng::to_value(test)?);
+    // Cradle checks only during startup, so a long interval would just make
+    // people wait.
+    let mut interval = 1;
     for key in ["interval", "timeout"] {
         if let Some(time) = map.get(key) {
-            out.insert(key.into(), format!("{}s", seconds(time)?).into());
+            let time = seconds(time)?.clamp(1, 15);
+            out.insert(key.into(), format!("{time}s").into());
+            if key == "interval" {
+                interval = time;
+            }
         }
     }
     let retries = match map.get("retries") {
@@ -490,10 +496,12 @@ fn health(value: &Value) -> Result<Option<Value>> {
         None => None,
     };
     // Compose doesn't count failures during the start period.
-    if map.contains_key("start_period") {
-        out.insert("retries".into(), 30.into());
+    let early = map.get("start_period").map(seconds).transpose()?;
+    if let Some(early) = early {
+        let tries = (early / interval).saturating_add(retries.unwrap_or(10));
+        out.insert("retries".into(), tries.clamp(30, 900).into());
     } else if let Some(n) = retries {
-        out.insert("retries".into(), n.clamp(1, 30).into());
+        out.insert("retries".into(), n.clamp(1, 900).into());
     }
     Ok(Some(Value::Mapping(out)))
 }
@@ -1192,6 +1200,13 @@ mod tests {
         assert_eq!(web["healthcheck"]["test"][3], "curl -f localhost");
         assert_eq!(web["healthcheck"]["interval"], "15s");
         assert_eq!(web["healthcheck"]["retries"], 30);
+        let slow = |times: &str| {
+            let text = format!("healthcheck:\n  test: curl -f localhost\n  {times}");
+            one(&text).unwrap()["healthcheck"]["retries"].clone()
+        };
+        assert_eq!(slow("interval: 3s\n  retries: 200"), 200);
+        assert_eq!(slow("interval: 2s\n  start_period: 5m\n  retries: 5"), 155);
+        assert_eq!(slow("retries: 5000"), 900);
     }
 
     #[test]

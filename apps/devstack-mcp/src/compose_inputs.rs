@@ -501,10 +501,21 @@ impl Recipe {
         let Some(build) = &self.services[name].build else {
             return Vec::new();
         };
-        let listed = git(root, &["ls-files", "--cached", "-z", "--", build.context()]);
-        String::from_utf8_lossy(&listed.unwrap_or_default())
+        let base = root.join(build.context());
+        let base = base.canonicalize().unwrap_or(base);
+        let listed =
+            git(root, &["ls-files", "--cached", "-z", "--", build.context()]).unwrap_or_default();
+        let own = format!("{}.dockerignore", build.dockerfile());
+        // The project left these out itself.
+        let ignored = Ignored::read(&base, &listed, root, &own).unwrap_or(Ignored(Vec::new()));
+        String::from_utf8_lossy(&listed)
             .split('\0')
             .filter(|name| !name.is_empty() && left_out(root, name))
+            .filter(|name| {
+                let full = root.join(name);
+                let inside = full.strip_prefix(&base).ok().and_then(Path::to_str);
+                !inside.is_some_and(|inside| ignored.contains(inside))
+            })
             .take(5)
             .map(str::to_owned)
             .collect()
@@ -692,6 +703,10 @@ mod tests {
         fs::write(root.join(".dockerignore"), "*.md")?;
         git(&["add", ".dockerignore"]);
         assert!(r.stage_build(&root, "web").is_err());
+        // A failed build doesn't mention files that the project left out itself.
+        assert_eq!(r.left_out_of_build(&root, "web"), [".env", "cert.pem"]);
+        fs::write(root.join(".dockerignore"), "*.pem")?;
+        assert_eq!(r.left_out_of_build(&root, "web"), [".env"]);
         // The rules themselves always reach the build, like the Dockerfile.
         fs::write(root.join(".dockerignore"), "*")?;
         let (files, _) = copy_context(&root, ".", None, None, "Dockerfile")?;

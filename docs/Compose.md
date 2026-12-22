@@ -87,6 +87,7 @@ Like Compose, Cradle runs it again at each start. If it ends with an error, the 
 | Fields | In Cradle |
 | --- | --- |
 | `image`, `build`, `command`, `entrypoint`, `environment`, `env_file`, `working_dir`, `user`, `depends_on`, `healthcheck`, `secrets`, `configs`, `shm_size`, `tmpfs`, `ulimits` | Work as in Compose. Builds use BuildKit. |
+| `healthcheck` times | Your interval, retries and start period decide how long a service may take to become healthy. A start waits up to 15 minutes in all. |
 | `volumes` | Named volumes are private to the worktree and survive sleep. Folders and files from the checkout are copied in. |
 | `ports` | Cradle gives one service an HTTPS address. Other services reach each other by name. Your Mac can't connect to them directly. |
 | `mem_limit`, `deploy.resources.limits.memory` | Set the most memory a service may use. The default is 2 GiB. |

@@ -7,6 +7,10 @@ use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+/// The longest that a start waits for health checks in all. Each service's own
+/// interval and retries decide first.
+const READY_WITHIN: Duration = Duration::from_secs(900);
+
 async fn check_health<F: Future<Output = bool>>(
     vm: &Machine,
     cancelled: impl Fn() -> F,
@@ -31,6 +35,11 @@ async fn check_health<F: Future<Output = bool>>(
             }
             if vm.engine_timeout(&cmd, timeout).await.is_ok() {
                 return true;
+            }
+            // A service that has ended can't become healthy.
+            let running = ["inspect", "-f", "{{.State.Running}}", id];
+            if vm.engine(&running).await.is_ok_and(|v| v == "false") {
+                return false;
             }
         }
         false
@@ -154,7 +163,7 @@ pub(super) async fn restart(
     let rows = r.plan(p, &b.private);
     // An unreadable settings file must not stop everything from coming back.
     let values = Settings::of(p).ok();
-    let mut remaining = Duration::from_secs(120);
+    let mut remaining = READY_WITHIN;
     let mut pending = BTreeMap::new();
     for row in rows {
         for dep in r.health_dependencies(&row.service) {
@@ -242,14 +251,18 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
         let options = recipe.build_options(&row.service, folder, values)?;
         // Cache folders from RUN --mount stay with the repository they're for.
         let cache = format!("--build-arg=BUILDKIT_CACHE_MOUNT_NS={}", p.repository()?);
-        let mut build = vec!["buildx", "build", "--quiet", "--load", &cache];
+        // The build's own messages are the only clue when a step fails, and
+        // Docker leaves them out of a quiet build.
+        let result = tempfile::NamedTempFile::new()?;
+        let id = format!("--iidfile={}", result.path().display());
+        let mut build = vec!["buildx", "build", "--progress=plain", "--load", &id, &cache];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
-        let built = vm.engine_timeout(&build, 900).await.map_err(|error| {
+        let done = vm.engine_timeout(&build, 900).await.map_err(|error| {
             let said = LastOutput::read(&error.to_string());
             error.context(said)
         });
-        let built = built.with_context(|| {
+        done.with_context(|| {
             let missing = recipe.left_out_of_build(&p.root, &row.service);
             if missing.is_empty() {
                 "Compose build failed.".to_owned()
@@ -257,6 +270,7 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
                 format!("Compose build failed. LEFT OUT: {}\n", missing.join(", "))
             }
         })?;
+        let built = std::fs::read_to_string(result.path())?.trim().to_owned();
         ensure!(
             built.starts_with("sha256:") && built.len() == 71,
             "Build did not return an image ID"
@@ -575,7 +589,7 @@ impl Runtime {
             .insert(env.clone(), (network.clone(), vec![]));
         let mut primary = None;
         let mut pending: BTreeMap<String, (String, Health)> = BTreeMap::new();
-        let mut remaining = Duration::from_secs(120);
+        let mut remaining = READY_WITHIN;
         for row in rows {
             ensure!(!provision.cancelled().await, "Start cancelled");
             // A service_started dependency can require its consumer to be
