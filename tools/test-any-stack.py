@@ -257,6 +257,8 @@ def main():
                 shows(" pages/third.txt")
                 assert not (path / "count").exists()
                 print("Edits arrived after", *[f"{w:.1f}" for w in waits], "s", flush=True)
+            # Cradle runs four environments at once.
+            bridge("--sleep", path)
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
         if args.only in (None, "shared"):
             main_tree, branch = root / "shop", root / "shop-branch"
@@ -334,6 +336,11 @@ def main():
         if len(paths) > 1 and args.only is None:
             # Kill the manager while one project sleeps and the other runs.
             asleep, awake = paths[0], paths[1]
+            for path in paths:
+                bridge("--sleep", path)
+            for path in (asleep, awake):
+                bridge("--start", path)
+                ready(path)
             url, other = row(awake)["url"], row(asleep)["url"]
             before = int(probe(url)[0].split()[1])
             bridge("--sleep", asleep)
