@@ -336,6 +336,17 @@ impl Admission {
         Ok(true)
     }
     async fn measured(&self) -> Option<Claims> {
+        // Another project that goes to sleep can remove a container, or stop
+        // the engine, between two readings.
+        for _ in 0..8 {
+            if let Some(samples) = self.measure().await {
+                return Some(samples);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        self.measure().await
+    }
+    async fn measure(&self) -> Option<Claims> {
         if !self.engine.join("docker.sock").exists() {
             return Some(Claims::new());
         }
