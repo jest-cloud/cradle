@@ -233,6 +233,33 @@ fn settings(env: &[(String, String)]) -> Result<Option<tempfile::NamedTempFile>>
     }
     Ok(Some(file))
 }
+const BUILT: &str = "cradle-built/";
+/// The name of the image that a worktree last built for a service.
+fn built(env: &str, service: &str) -> String {
+    let service = crate::project::hash(service);
+    format!("{BUILT}{env}:{}", &service[..16])
+}
+/// Names that no worktree needs: its service or the worktree itself is gone.
+fn unneeded<'a>(
+    names: &'a str,
+    env: &str,
+    current: &[String],
+    registered: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    names
+        .lines()
+        .filter(|name| {
+            let of = name.strip_prefix(BUILT).and_then(|v| v.split_once(':'));
+            of.is_some_and(|(of, _)| {
+                if of == env {
+                    !current.iter().any(|v| v == name)
+                } else {
+                    !registered(of)
+                }
+            })
+        })
+        .collect()
+}
 /// Build or download the image for a service.
 async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) -> Result<String> {
     let recipe = &p.compose;
@@ -254,8 +281,20 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
         // The build's own messages are the only clue when a step fails, and
         // Docker leaves them out of a quiet build.
         let result = tempfile::NamedTempFile::new()?;
+        let tag = built(&p.env(), &row.service);
         let id = format!("--iidfile={}", result.path().display());
-        let mut build = vec!["buildx", "build", "--progress=plain", "--load", &id, &cache];
+        let mut build = vec![
+            "buildx",
+            "build",
+            "--progress=plain",
+            "--load",
+            &id,
+            &cache,
+            "--label",
+            "cradle=built",
+            "--tag",
+            &tag,
+        ];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
         let done = vm.engine_timeout(&build, 900).await.map_err(|error| {
@@ -974,6 +1013,47 @@ impl Runtime {
         *remaining = remaining.saturating_sub(started.elapsed());
         crate::project::atomic(&record, done.as_bytes())
     }
+    /// Remove the images that a rebuild replaced, so they don't fill the disk.
+    /// A sleeping worktree keeps its own. Docker keeps any that a container uses.
+    pub(super) async fn tidy_images(&self, p: &Project, root: &std::path::Path) -> Result<()> {
+        let env = p.env();
+        let services = p.compose.steps(p, &[]);
+        let current: Vec<_> = services
+            .iter()
+            .map(|row| built(&env, &row.service))
+            .collect();
+        if !services
+            .iter()
+            .any(|row| p.compose.builds_locally(&row.service))
+        {
+            return Ok(());
+        }
+        let filter = format!("reference={BUILT}*");
+        let names = self
+            .vm
+            .engine(&[
+                "images",
+                "--format",
+                "{{.Repository}}:{{.Tag}}",
+                "--filter",
+                &filter,
+            ])
+            .await?;
+        let registered = |env: &str| root.join(format!("{env}.json")).is_file();
+        for name in unneeded(&names, &env, &current, registered) {
+            // One that a container still uses goes after a later start.
+            let _ = self.vm.engine(&["image", "rm", name]).await;
+        }
+        let filter = "label=cradle=built";
+        self.vm
+            .engine(&["image", "prune", "--force", "--filter", filter])
+            .await?;
+        // The build cache still holds the files of those images. What current
+        // images use stays, so an unchanged service doesn't build again.
+        let cache = ["buildx", "prune", "--force", "--max-used-space", "2GB"];
+        self.vm.engine(&cache).await?;
+        Ok(())
+    }
     pub(super) async fn stop_compose(&mut self, p: &Project) -> Result<()> {
         let env = p.env();
         let Some((network, keys)) = self.compose.networks.get_mut(&env) else {
@@ -1012,8 +1092,25 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::private_volume;
+    use super::{built, private_volume, unneeded};
     use serde_json::json;
+
+    #[test]
+    fn only_images_that_no_worktree_needs_are_removed() {
+        let env = "env_0123456789abcdef";
+        let web = built(env, "web");
+        assert_eq!(web, built(env, "web"));
+        assert!(web.len() < 60 && web != built(env, "Web"));
+        let (old, asleep, gone) = (
+            built(env, "old"),
+            built("env_asleep", "web"),
+            built("env_gone", "web"),
+        );
+        let names = format!("{web}\n{old}\n{asleep}\n{gone}\nsomeone/else:1");
+        let current = [web];
+        let left = unneeded(&names, env, &current, |env| env == "env_asleep");
+        assert_eq!(left, [&old, &gone]);
+    }
 
     #[test]
     fn private_volumes_must_be_plain_local_storage() {
