@@ -53,7 +53,11 @@ pub(super) fn unregistered(root: &Path, who: &str, text: &str) -> Value {
     failure("UNREGISTERED", "Cradle doesn't have this checkout.", next)
 }
 pub(super) fn changed(root: &Path, p: &Project) -> Value {
-    let next = if agents_can_add(root) && p.linkless() && !p.live_reload() {
+    let next = if agents_can_add(root)
+        && p.linkless()
+        && !p.live_reload()
+        && !p.compose.uses_existing()
+    {
         "For a read-only review, report the change and stop. Otherwise call stack_add with this worktree to update it, then plan again."
     } else {
         DESKTOP
@@ -137,6 +141,14 @@ impl Hub {
             .collect::<Vec<_>>();
         let existing = siblings.iter().find(|p| p.root == root);
         let p = Project::discover(&root).map_err(|err| unsupported(&err))?;
+        if p.compose.uses_existing() || existing.is_some_and(|old| old.compose.uses_existing()) {
+            let old = existing.filter(|old| old.verify().is_ok()).ok_or_else(|| Refusal::new(
+                "APPROVAL_REQUIRED",
+                "Using an existing provider from another project requires desktop review for this checkout.",
+                DESKTOP,
+            ))?;
+            return Ok(Self::added(old, false));
+        }
         if let Some(old) = existing.filter(|old| !old.linkless()) {
             ensure!(
                 old.verify().is_ok(),

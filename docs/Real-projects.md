@@ -81,7 +81,8 @@ These always need you.
 - Linking a service from another checkout, or changing a linked checkout.
 - Allowing [Compose live reload](#live-reload-for-a-private-compose-service) in a checkout or changing its approved build or policy.
 - Setting up HTTPS trust.
-- A Compose setup that shares a service machine-wide, until a checkout of the same repository has that exact setup approved.
+- Each checkout that [borrows an existing provider](Data-isolation.md#use-an-existing-provider-from-another-repository) from another repository.
+- A Compose setup that shares a stateless service machine-wide, until a checkout of the same repository has that exact setup approved.
 
 ### Manual controls
 

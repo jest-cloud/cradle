@@ -21,6 +21,14 @@ impl Hub {
         p.verify()?;
         let mut items = self.entries.lock().await;
         let registered = registered(&self.root)?;
+        for owner in p.compose.approved_owners(&registered)?.values() {
+            ensure!(
+                items
+                    .get(&owner.env())
+                    .is_none_or(|e| !e.route.closed.load(SeqCst)),
+                "Choose a provider that is still approved."
+            );
+        }
         let previous = registered.iter().find(|old| old.env() == p.env());
         if let Some(link) = &p.compose.link {
             let peer = registered
@@ -70,6 +78,18 @@ impl Hub {
                 "IN_USE",
                 "Unlink the service from its consumer before changing its approval.",
                 "Ask the user to choose Review unlink in Cradle → Projects → Environments.",
+            )
+        );
+        ensure!(
+            !previous.is_some_and(|old| crate::compose::Recipe::provider_in_use(
+                old,
+                &registered,
+                Some(&p)
+            )),
+            Refusal::new(
+                "IN_USE",
+                "Another project relies on this provider definition.",
+                "Review or retire the borrowing checkout before replacing the last owner."
             )
         );
         let prior = items.get(&id).cloned();

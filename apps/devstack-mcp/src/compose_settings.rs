@@ -26,6 +26,9 @@ pub struct Settings {
     folders: Vec<PathBuf>,
     pub values: Map<String>,
     own: String,
+    // Filled only after a provider verifies the login. Never interpolated
+    // into other variables, builds or commands.
+    pub(super) connections: Map<(String, String)>,
 }
 
 fn read(folder: &Path, folders: &[PathBuf], file: &str) -> Result<Option<Vec<u8>>> {
@@ -66,6 +69,7 @@ impl Settings {
             folders,
             values: Map::new(),
             own: String::new(),
+            connections: Map::new(),
         };
         if let Some(values) = found.file(FILE)? {
             found.values = values;
@@ -76,6 +80,9 @@ impl Settings {
         let mut found = Self::load(&p.root)?;
         found.own = p.scoped_name();
         Ok(found)
+    }
+    pub fn connect(&mut self, alias: &str, key: &str, uri: String) {
+        self.connections.insert(alias.into(), (key.into(), uri));
     }
     pub fn raw(&self, file: &str) -> Result<Option<Vec<u8>>> {
         for folder in &self.folders {

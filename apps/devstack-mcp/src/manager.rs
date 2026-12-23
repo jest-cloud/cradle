@@ -658,6 +658,9 @@ impl Entry {
             None => {
                 "Approved images and local builds run in the private engine. Shared providers are counted once."
             }
+            Some(_) if p.compose.uses_existing() => {
+                "This checkout uses another project's existing server. Use only this checkout's CRADLE_NAME. Never reset or delete the server or other data."
+            }
             Some(true) => {
                 "This project's worktrees share a service, and the project gives each its own data in it. Use only this worktree's data. Never reset or delete the shared service."
             }
@@ -2076,6 +2079,10 @@ const OUTDATED: &str = "Files that an image was built from changed, and the app 
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
+    } else if reason.contains("MongoDB login") {
+        "Could not verify a separate MongoDB login. Check the owner's authentication and health check, the manager key and any existing database or user."
+    } else if reason.contains("Existing provider") {
+        "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
     } else if reason.contains("Choose Lighter") {
         "Open Cradle Settings and set up the private Lighter runtime."
     } else if reason.contains("disk space")

@@ -69,7 +69,7 @@ An update requires a sleeping environment with no lease, job, pin, review or req
 | `ACCESS_DENIED` | **Agents can add checkouts** is off. |
 | `INVALID_POLICY` | There is no Compose file at the Git root, or Cradle can’t run part of it. The message names the service and field. |
 | `AMBIGUOUS_ROOT` | The path is outside Git, or belongs to another checkout. |
-| `APPROVAL_REQUIRED` | The checkout has a changed linked service, needs desktop review of live Compose sources has a new machine-wide sharing policy, or is the first in its repository to use this shared data or these settings. |
+| `APPROVAL_REQUIRED` | The checkout needs desktop review for a linked service, live Compose sources, a new machine-wide sharing policy, an [existing provider](../docs/Data-isolation.md#use-an-existing-provider-from-another-repository) from another repository or the first use of shared data or settings in a repository. |
 | `HTTPS_TRUST_REQUIRED` | Local HTTPS is not set up. |
 
 Editing source files needs no update. Files in mounted folders sync by themselves. Other files that an image is built from need a new build, which `stack_plan` and `stack_start` make.

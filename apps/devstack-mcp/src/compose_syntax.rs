@@ -909,6 +909,13 @@ fn service(
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sharing {
+    /// An approved project.service. Omit on ordinary project providers:
+    /// their serialized rules are part of the existing storage identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The private caller environment variable for a scoped MongoDB URI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mongo_uri: Option<String>,
     /// Runs inside the shared service, once for each worktree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<String>,
@@ -920,6 +927,7 @@ pub struct Sharing {
 fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     let map = value.as_mapping().context("Use fields under x-cradle")?;
     let (mut open, mut shared, mut rules) = (false, false, Sharing::default());
+    let existing = map.get("share").and_then(Value::as_str) == Some("existing");
     for (key, value) in map {
         // Text runs in a shell, which reads CRADLE_NAME from its environment.
         let command = || -> Result<Vec<String>> {
@@ -937,16 +945,39 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
             "open" => open = value.as_bool().context("Use true or false for open")?,
             "share" => {
                 shared = match value.as_str() {
-                    Some("project") => true,
+                    Some("project" | "existing") => true,
                     Some("worktree") => false,
-                    _ => bail!("Use share: project, or share: worktree for a private copy."),
+                    _ => bail!("Choose project, existing or worktree for share."),
                 }
+            }
+            "mongo_uri" if existing => {
+                let key = value
+                    .as_str()
+                    .filter(|s| setting_name(s) && !s.contains(['.', '-']))
+                    .context("Use an environment variable name for mongo_uri")?;
+                rules.mongo_uri = Some(key.to_owned());
+            }
+            "from" if existing => {
+                let source = value.as_str().context("Use from: project.service")?;
+                let (project, service) = source
+                    .split_once('.')
+                    .context("Use from: project.service")?;
+                ensure!(
+                    super::compose_name(project) && super::compose_name(service),
+                    "Use from: project.service"
+                );
+                rules.from = Some(source.to_owned());
             }
             "setup" => rules.setup = command()?,
             "remove" => rules.remove = command()?,
             other => bail!("Cradle doesn't know the field {other}."),
         }
     }
+    ensure!(
+        !existing
+            || (rules.from.is_some() && map.len() == 2 + usize::from(rules.mongo_uri.is_some())),
+        "Use share: existing, from: project.service and optionally mongo_uri. The owner supplies setup and remove."
+    );
     ensure!(
         shared || rules == Sharing::default(),
         "Add share: project. A private copy doesn't need setup or remove."
@@ -1050,6 +1081,12 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
                 "Set open: true on one service only"
             );
             if let Some(rules) = rules {
+                if rules.from.is_some() {
+                    ensure!(
+                        listed[name].as_mapping().is_some_and(|fields| fields.len() == 2 && fields.contains_key("image")),
+                        "Declare only image and x-cradle on {name}. The existing provider owns its entire configuration."
+                    );
+                }
                 sharing.insert(name.to_owned(), rules);
             }
         }

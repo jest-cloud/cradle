@@ -301,6 +301,7 @@ impl Project {
     fn verify_with_sources(&self, live: &mut BTreeMap<String, String>) -> Result<()> {
         let mut current = Self::discover_with_sources(&self.root, live)?;
         current.port = self.port;
+        current.compose.replay_existing(&self.compose)?;
         self.apply_link(&mut current)?;
         current.compose.capture_linked(&self.root, live)?;
         ensure!(

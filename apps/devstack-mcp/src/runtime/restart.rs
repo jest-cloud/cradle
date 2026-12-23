@@ -212,6 +212,10 @@ impl Pool {
         for (p, b) in entries {
             ensure!(p.present(), "Checkout identity changed");
             p.verify()?;
+            if p.compose.uses_existing() {
+                p.compose
+                    .approved_owners(&crate::project::registered(root)?)?;
+            }
             b.proof
                 .as_ref()
                 .context("No recorded disk identity")?

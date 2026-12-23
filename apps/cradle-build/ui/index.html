@@ -1296,7 +1296,15 @@ function reviewAsks(p){
  const command=words=>code(words.length===3&&words[0]==='/bin/sh'&&words[1]==='-c'?words[2]:words.join(' '));
  for(const v of p.compose){
   const name=escapeText(v.service),all=name+' is shared by '+escapeText(project)+'’s worktrees';
-  if(v.sharing&&v.separate==='setup')ask(all,'Each worktree gets its own data in it. The project’s own command sets that up.','<small>Runs in '+name+' once for each worktree</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>Undoes a setup that was interrupted</small>'+command(v.sharing.remove):''));
+  if(v.sharing?.from){
+   const source=escapeText(v.sharing.from),uri=v.sharing.mongo_uri;
+   const clients=p.compose.filter(s=>s.dependencies?.includes(v.service)).map(s=>s.service);
+   const access=uri?'The owner may share its own data across worktrees. Cradle uses the server’s administrator login inside MongoDB to create a readWrite user for this database only. The login and data survive sleep and retirement.':'The app must use CRADLE_NAME to keep its data separate. It may otherwise read or change the owner’s data.';
+   const setup=v.sharing.setup?.length?'<small>Owner’s setup for this checkout</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>After interrupted setup</small>'+command(v.sharing.remove):''):'';
+   ask(name+' reuses '+source,'Only approve projects you trust together. The existing server joins this checkout’s network. '+access,
+    '<small>Existing provider</small>'+code(v.existing_key)+'<small>Checkout name</small>'+code(v.namespace)+(uri?'<small>Connection passed to '+escapeText(clients.join(', '))+'</small>'+code(uri):'')+setup,'warn');
+  }
+  else if(v.sharing&&v.separate==='setup')ask(all,'Each worktree gets its own data in it. The project’s own command sets that up.','<small>Runs in '+name+' once for each worktree</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>Undoes a setup that was interrupted</small>'+command(v.sharing.remove):''));
   else if(v.sharing&&v.separate==='name')ask(all,'The app has to use each worktree’s name to keep data apart. Cradle can’t check that it does.');
   else if(v.sharing)ask(all,'Every worktree reads and writes the same data. One branch can change or delete what another needs.','','warn');
   else if(v.scope!=='worktree')ask(name+' is shared by '+(v.scope==='project'?escapeText(project)+'’s worktrees':'every project on this Mac'),'It joins the network of each project that uses it. Check that it keeps no data.');
@@ -1310,7 +1318,7 @@ function reviewAsks(p){
 function reviewRow(v,web,project){
  const folder=v.build==='.'||v.build==='./'?'this folder':v.build;
  const notes=[v.service===web&&'Opens in your browser',v.once&&'Runs once at each start',v.reason&&escapeText(v.reason)].filter(Boolean);
- const users=v.scope==='worktree'?'This worktree':v.scope==='project'?'All '+escapeText(project)+' worktrees':'Every project';
+ const users=v.sharing?.from?'Shares '+escapeText(v.sharing.from):v.scope==='worktree'?'This worktree':v.scope==='project'?'All '+escapeText(project)+' worktrees':'Every project';
  return '<tr><th scope="row">'+escapeText(v.service)+'</th><td>'+(v.build?'Built from '+escapeText(folder):escapeText(v.image))+notes.map(n=>'<span>'+n+'</span>').join('')+'</td><td>'+users+'</td><td>'+escapeText(v.estimate_mib??'—')+' MiB</td></tr>';
 }
 function reviewDetails(v){
@@ -1770,6 +1778,8 @@ function testSettingsAndLinks(){
  const shown=row=>{reviewProject({...app,checks:[],compose:[row]});return el.textContent};
  let words=shown(db);
  check(words.includes('db is shared by')&&words.includes('make "$CRADLE_NAME" <b>')&&words.includes('undo now')&&!el.querySelector('code b'),'review shared data and its exact commands');
+ words=shown({...db,scope:'machine',sharing:{from:'library.mongo',mongo_uri:'DATABASE_URL'},existing_key:'cradle-shared-test',namespace:'cradle_shop_test',separate:'mongodb'});
+ check(words.includes('db reuses library.mongo')&&words.includes('readWrite')&&words.includes('DATABASE_URL')&&words.includes('cradle_shop_test')&&words.includes('cradle-shared-test')&&el.querySelector('.ask.warn')&&!words.includes('Every project'),'review existing MongoDB access');
  check(shown({...db,sharing:{setup:[],remove:[]},separate:'none'}).includes('Every worktree reads and writes the same data')&&el.querySelector('.ask.warn'),'warn when worktrees share the same data');
  words=shown({...db,sharing:{setup:[],remove:[]},separate:'name'});
  check(words.includes('Cradle can’t check that it does')&&!words.includes('the same data'),'data that the project separates by name');

@@ -1,5 +1,8 @@
 //! Only normalized, approved service placements reach the private engine. Host
 //! paths, published Compose ports and project environment files are never used.
+#[path = "compose_mongo.rs"]
+mod mongo;
+
 use super::diagnostics::{LastOutput, ServiceFailure};
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
 use crate::compose::{Health, Placement, settings::Settings};
@@ -342,6 +345,9 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
         Ok(source.to_owned())
     }
 }
+// A consumer may only resume a matching kept container, never create its
+// volumes, replace its image or write the owner's mounted files.
+#[allow(clippy::too_many_arguments)]
 async fn create(
     vm: &Machine,
     p: &Project,
@@ -350,6 +356,7 @@ async fn create(
     network: &str,
     values: &Settings,
     provision: &mut Provision<'_, impl StartJournal>,
+    existing_only: bool,
 ) -> Result<(String, bool)> {
     let recipe = &p.compose;
     let launch = recipe.launch(&row.service, values)?;
@@ -415,8 +422,10 @@ async fn create(
     }
     for (volume, target, identity, read_only) in storage {
         let owner = format!("cradle.owner={identity}");
-        vm.engine(&["volume", "create", "--label", &owner, &volume])
-            .await?;
+        if !existing_only {
+            vm.engine(&["volume", "create", "--label", &owner, &volume])
+                .await?;
+        }
         let info = vm
             .engine(&["volume", "inspect", "--format", "{{json .}}", &volume])
             .await?;
@@ -481,12 +490,19 @@ async fn create(
             recipe.checkout_mounts(&row.service),
             &launch.files,
         ))?);
-        if let Some(id) = provision.wake(vm, &row.key, &made_from).await? {
+        if let Some(id) = provision
+            .wake(vm, &row.key, &made_from, existing_only)
+            .await?
+        {
             return Ok((id, false));
         }
         kept = format!("{}={made_from}", cradle_engine::machine::KEPT);
         args.extend(["--label", &kept]);
     }
+    ensure!(
+        !existing_only,
+        "Existing provider cannot be created by a consumer"
+    );
     let env = settings(&launch.env)?;
     if let Some(env) = &env {
         args.extend([
@@ -614,7 +630,23 @@ impl Runtime {
             "Environment already present"
         );
         let rows = r.steps(p, private);
-        let values = Settings::of(p)?;
+        let registered = if r.uses_existing() {
+            crate::project::registered(root)?
+        } else {
+            vec![]
+        };
+        let owners = r
+            .approved_owners(&registered)
+            .context("Existing provider approval changed")?;
+        let mut values = Settings::of(p)?;
+        for row in &rows {
+            if owners.contains_key(&row.service) {
+                ensure!(
+                    row.scope == "machine",
+                    "Existing provider cannot be private"
+                );
+            }
+        }
         if rows
             .iter()
             .any(|row| r.builds_locally(&row.service) && r.catalog_image(row).is_none())
@@ -634,7 +666,7 @@ impl Runtime {
         let mut images = BTreeMap::new();
         for row in &rows {
             ensure!(!provision.cancelled().await, "Start cancelled");
-            if !self.compose.nodes.contains_key(&row.key) {
+            if !self.compose.nodes.contains_key(&row.key) && !owners.contains_key(&row.service) {
                 let mut result = prepare(&self.vm, p, row, &values).await;
                 if let Err(error) = &result
                     && metadata_timeout(&error.root_cause().to_string())
@@ -703,6 +735,16 @@ impl Runtime {
                             .await?
                             == "true"
                     );
+                    if owners.contains_key(&row.service) {
+                        let format = r#"{{.Id}} {{index .Config.Labels "cradle.placement"}}"#;
+                        ensure!(
+                            self.vm
+                                .engine(&["container", "inspect", "-f", format, &row.key])
+                                .await?
+                                == format!("{id} {}", row.key),
+                            "Existing provider identity changed"
+                        );
+                    }
                     provision.borrow(&row.key, &id).await?;
                     self.vm
                         .engine(&["network", "connect", "--alias", &row.service, &network, &id])
@@ -710,16 +752,41 @@ impl Runtime {
                     self.compose.add(&env, &row.key, &id)?;
                     id
                 } else {
-                    let (id, fresh) = create(
-                        &self.vm,
-                        p,
-                        &row,
-                        &images[&row.service],
-                        &network,
-                        &values,
-                        provision,
-                    )
-                    .await?;
+                    let (id, fresh) = if let Some(owner) = owners.get(&row.service) {
+                        let original = owner
+                            .compose
+                            .plan(owner, &[])
+                            .into_iter()
+                            .find(|original| original.key == row.key && original.scope == "project")
+                            .context("Existing provider placement changed")?;
+                        ensure!(owner.present(), "Existing provider checkout changed");
+                        let settings = Settings::of(owner)
+                            .context("Existing provider settings unavailable")?;
+                        create(
+                            &self.vm,
+                            owner,
+                            &original,
+                            owner.compose.image(&original.service),
+                            &network,
+                            &settings,
+                            provision,
+                            true,
+                        )
+                        .await
+                        .context("Existing provider could not be resumed")?
+                    } else {
+                        create(
+                            &self.vm,
+                            p,
+                            &row,
+                            &images[&row.service],
+                            &network,
+                            &values,
+                            provision,
+                            false,
+                        )
+                        .await?
+                    };
                     self.compose.add(&env, &row.key, &id)?;
                     if fresh {
                         self.compose.fresh.insert(id.clone());
@@ -789,7 +856,7 @@ impl Runtime {
                     .await?;
                 }
                 if let Some(rules) = r.sharing.get(&row.service)
-                    && !rules.setup.is_empty()
+                    && (!rules.setup.is_empty() || rules.mongo_uri.is_some())
                 {
                     if let Some(health) = r.filled_health(&row.service, &values)? {
                         check_health(
@@ -802,8 +869,13 @@ impl Runtime {
                         )
                         .await?;
                     }
-                    self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
-                        .await?;
+                    if let Some(key) = &rules.mongo_uri {
+                        let uri = mongo::connect(&self.vm, root, p, &row, &id).await?;
+                        values.connect(&row.service, key, uri);
+                    } else {
+                        self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
+                            .await?;
+                    }
                 }
                 anyhow::Ok(id)
             }
@@ -857,7 +929,8 @@ impl Runtime {
             row.scope == "worktree" && !r.live_reload.contains_key(&row.service),
             "A service that runs once is always private and can't use live reload"
         );
-        let (id, fresh) = create(&self.vm, p, row, image, network, values, provision).await?;
+        let (id, fresh) =
+            create(&self.vm, p, row, image, network, values, provision, false).await?;
         let ran = async {
             self.vm
                 .engine(&["network", "connect", "--alias", &row.service, network, &id])

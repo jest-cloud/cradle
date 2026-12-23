@@ -177,6 +177,10 @@ impl Recipe {
                 .services
                 .get(name)
                 .with_context(|| format!("Unknown service {name}"))?;
+            ensure!(
+                !self.existing(name),
+                "Remove {name} from cradle.toml. The existing provider owns its configuration."
+            );
             let scope = row.scope.as_deref().unwrap_or("worktree");
             if let Some(live) = &row.live_reload {
                 ensure!(
@@ -310,6 +314,7 @@ impl Recipe {
                 valid(&key)
                     && self.services.contains_key(&check.service)
                     && !self.provider.contains_key(&check.service)
+                    && !self.existing(&check.service)
                     && (1..=180).contains(&check.timeout_seconds)
                     && (1..=64).contains(&check.argv.len())
                     && check
@@ -435,7 +440,7 @@ impl Recipe {
         }
     }
     pub fn can_override(&self, name: &str) -> bool {
-        self.provider.contains_key(name)
+        self.provider.contains_key(name) && !self.existing(name)
     }
     pub fn expand(&self, private: &[String]) -> BTreeSet<String> {
         let mut result: BTreeSet<_> = private.iter().cloned().collect();
