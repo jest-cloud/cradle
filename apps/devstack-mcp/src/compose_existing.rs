@@ -127,7 +127,27 @@ impl Recipe {
         Ok(())
     }
 
-    /// Resolve a name only during desktop review. Enrollment and launch also
+    // A dependency edit can remove an alias, but must never redirect one
+    // that survives the edit, even if another repository has the same name.
+    pub fn preserve_bindings(&mut self, saved: &Recipe) -> Result<()> {
+        for (alias, source) in saved.requests() {
+            if !self.services.contains_key(alias) {
+                continue;
+            }
+            ensure!(
+                self.sharing.get(alias).and_then(|r| r.from.as_deref()) == Some(source)
+                    && self
+                        .provider
+                        .get(alias)
+                        .is_none_or(|key| Some(key) == saved.provider.get(alias)),
+                "The existing service changed. Check its connection before editing dependencies."
+            );
+            self.inherit(alias, saved, alias)?;
+        }
+        Ok(())
+    }
+
+    /// Resolve a name only during explicit configuration. Enrollment and launch also
     /// require the exact provider key, including its repository and definition.
     pub fn bind_existing<'a>(&mut self, registered: &'a [Project]) -> Result<Map<&'a Project>> {
         let mut owners = Map::new();
@@ -148,7 +168,7 @@ impl Recipe {
                     })
             });
             let owner = found.next().with_context(|| format!(
-                "Approve {source} with share: project in another repository on this manager first."
+                "Configure {source} with share: project in another repository on this manager first."
             ))?;
             let r = &owner.compose;
             let svc = &r.services[service];
@@ -157,11 +177,11 @@ impl Recipe {
                     |other| other.compose.provider[service] == r.provider[service]
                         && other.compose.cost.get(service) == r.cost.get(service)
                 ),
-                "Several approved definitions of {source} exist. Resolve the ambiguity before sharing."
+                "Several configured definitions of {source} exist. Resolve the ambiguity before sharing."
             );
             ensure!(
                 !svc.image.is_empty() && svc.image == self.image(alias),
-                "The image for {alias} must match the approved image for {source}."
+                "The image for {alias} must match the configured image for {source}."
             );
             ensure!(
                 svc.depends_on.is_empty()
@@ -342,6 +362,14 @@ services:
                 .is_err()
         );
         p.compose.bind_existing(std::slice::from_ref(&owner))?;
+        let mut edited = project(root.path(), "sibling", CONSUMER)?;
+        edited.compose.preserve_bindings(&p.compose)?;
+        assert!(
+            edited
+                .compose
+                .bind_existing(std::slice::from_ref(&change))
+                .is_err()
+        );
         assert!(p.compose.approved_owners(&[change]).is_err());
         assert!(p.compose.approved_owners(&[]).is_err());
         p.compose.sharing.get_mut("db").unwrap().setup = vec!["changed".into()];

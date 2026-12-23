@@ -85,13 +85,15 @@ def exercise(lab):
     extra = worktree(main, "later")
     changed = worktree(main, "unsafe")
     (changed / "compose.yaml").write_text(test["SITE"].replace("python:", "other:"))
+    for _ in range(3):
+        assert lab.bridge("--refresh-projects")["requested"]
     for _ in range(30):
         time.sleep(1)
-        if len(list(lab.state.glob("env_*.json"))) >= 16:
+        if len(list(lab.state.glob("env_*.json"))) >= 16 and lab.listed()[str(main)]["family"]["pending"] == [str(changed)]:
             break
     updated = lab.listed()
     assert str(extra) in updated and str(changed) not in updated
-    assert len(updated) == 16
+    assert len(updated) == 16 and updated[str(main)]["family"]["pending"] == [str(changed)]
     assert rows[str(first)]["wake_url"] == updated[str(first)]["wake_url"]
     print("Inherited defaults, one shared provider, no engine, new worktree discovered and changed recipe blocked")
     moved = lab.root / "relocated"
@@ -116,19 +118,30 @@ def exercise(lab):
     assert str(main) in lab.listed()
     assert not git(main, "status", "--porcelain")
     print("Git move and branch rename kept the address. Git removal cleaned up only the matching route.")
-    main_row = lab.listed()[str(main)]
+    git(changed, "restore", "compose.yaml")
+    assert lab.bridge("--refresh-projects")["requested"]
+    for _ in range(30):
+        if len(list(lab.state.glob("env_*.json"))) == 16 and not lab.listed()[str(main)]["family"]["pending"]:
+            break
+        time.sleep(1)
+    rows = lab.listed()
+    assert str(changed) in rows and not rows[str(main)]["family"]["pending"]
+    print("Correcting the rejected recipe and refreshing enrolled the worktree without a new prompt")
+    before = git(main, "worktree", "list", "--porcelain")
+    assert sum(line.startswith("worktree ") for line in before.splitlines()) == 16
+    main_row = rows[str(main)]
     family = main_row["family"]
-    assert len(family["members"]) == 15
+    assert len(family["members"]) == 16
     # Stale and unconfirmed actions cannot remove anything.
     for revision, confirm in [("invalid", "--confirmed-in-desktop"), (family["revision"], "cancel")]:
         attempt = subprocess.run([lab.exe, "--remove-project", main_row["id"], revision, confirm],
                                  capture_output=True, text=True)
         assert attempt.returncode or '"ok":false' in attempt.stdout
-    assert len(lab.listed()) == 15
+    assert len(lab.listed()) == 16
     receipt = lab.bridge("--remove-project", main_row["id"], family["revision"], "--confirmed-in-desktop")
-    assert receipt["removed"] == 15
+    assert receipt["removed"] == 16
     assert not lab.listed()
-    assert sum(line.startswith("worktree ") for line in git(main, "worktree", "list", "--porcelain").splitlines()) == 17
+    assert git(main, "worktree", "list", "--porcelain") == before
     assert not git(main, "status", "--porcelain")
     assert not git(extra, "status", "--porcelain")
     assert not list((lab.state / "tls").glob("*/cert.pem"))
@@ -193,14 +206,73 @@ def lifecycle(lab):
     print("Unavailable and replaced paths, active hold refusal, retry and re-add passed")
 
 
+def dependencies(lab):
+    owner = lab.root / "source"
+    consumer = lab.root / "consumer"
+    test["repository"](owner)
+    test["repository"](consumer, test["SITE"] + '    environment: {TENANT: "${CRADLE_NAME}"}\n')
+    child = worktree(consumer, "feature")
+    save(lab, owner)
+    save(lab, consumer)
+    deadline = time.monotonic() + 60
+    while len(list(lab.state.glob("env_*.json"))) != 3:
+        assert time.monotonic() < deadline
+        time.sleep(0.25)
+    author = lab.client(owner)
+    client = lab.client(child, "codex")
+    def change(agent, service, placement, action="save", denied=None, **details):
+        current = agent.call("inspect")["settings"]
+        return agent.call("configure", scope="project", service=service, action=action, placement=placement,
+                          revision=current["revision"], denied=denied, **details)
+    image = "redis:7-alpine"
+    change(author, "web", "add_project", image=image, denied="INVALID_POLICY")
+    assert not change(author, "cache", "add_project", "preview", image=image)["saved"]
+    assert not author.call("inspect")["settings"]["additional"]
+    change(author, "cache", "add_project", image=image)
+    name = "source.cache"
+    change(author, "cache", "offer")
+    available = client.call("inspect")["settings"]["available"]
+    assert dict(image=image, **{"from":name}) in available
+    change(client, "cache", "connect", image="redis:6", denied="INVALID_POLICY", **{"from":name})
+    assert change(client, "cache", "connect", image=image, **{"from":name})["affected"] == 2
+    snapshot = lab.listed()
+    def cache(row):
+        return next(s["key"] for s in row["instances"] if s["name"] == "cache")
+    assert cache(snapshot[str(owner)]) == cache(snapshot[str(consumer)]) == cache(snapshot[str(child)])
+    assert not client.call("inspect")["settings"]["options"]
+    # Prevent silent redirection to a second server.
+    client.call("plan", private_services=["consumer.cache"], denied="INVALID_POLICY")
+    change(client, "logs", "add_private", image="nginx:1.29")
+    assert cache(lab.listed()[str(child)]) == cache(snapshot[str(owner)])
+    change(client, "logs", "remove")
+    change(author, "cache", "withdraw")
+    change(author, "cache", "remove", denied="INVALID_POLICY")
+    settings = client.call("inspect")["settings"]
+    client.call("configure", scope="worktree", service="cache", action="save", placement="remove",
+                revision=settings["revision"], denied="INVALID_POLICY")
+    lab.bridge("--service-setting", child, settings["revision"], "cache", "project", "remove")
+    client.call("configure", scope="project", service="cache", action="save", placement="remove",
+                revision=settings["revision"], denied="INVALID_POLICY")
+    assert not client.call("inspect")["settings"]["additional"]
+    change(author, "cache", "remove")
+    change(client, "search", "add_private", image="nginx:1.29")
+    rows = lab.listed()
+    keys = {s["key"] for member in [child, consumer] for s in rows[str(member)]["instances"] if s["name"]=="search"}
+    assert len(keys) == 2
+    change(client, "search", "remove")
+    assert all(not git(path,"status","--porcelain") for path in [child,consumer,owner])
+    assert not (lab.state / "engine").exists()
+    print("Image-only add, preview, exact existing binding, version rejection, private copies, disconnect and removal passed")
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=base / "target") as tmp:
-        lab = test["Lab"](Path(tmp), base / "dist/devstack-mcp")
-        try:
-            exercise(lab)
-            lifecycle(lab)
-        except subprocess.CalledProcessError as error:
-            print(error.stderr)
-            raise
-        finally:
-            lab.close()
+    for scenario in (exercise, lifecycle, dependencies):
+        with tempfile.TemporaryDirectory(dir=base / "target") as tmp:
+            lab = test["Lab"](Path(tmp), base / "dist/devstack-mcp")
+            try:
+                scenario(lab)
+            except subprocess.CalledProcessError as error:
+                print(error.stderr)
+                raise
+            finally:
+                lab.close()

@@ -1,4 +1,4 @@
-# Clean up an environment
+# Remove a project and keep its data
 
 <a id="clean-up-a-preview"></a>
 

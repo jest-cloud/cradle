@@ -48,8 +48,24 @@ pub fn valid(name: &str, a: &Value) -> bool {
                 "scope" => matches!(v.as_str(), Some("project" | "worktree")),
                 "placement" => matches!(
                     v.as_str(),
-                    Some("inherit" | "configured" | "private" | "offer" | "withdraw")
+                    Some(
+                        "inherit"
+                            | "configured"
+                            | "private"
+                            | "offer"
+                            | "withdraw"
+                            | "connect"
+                            | "add_private"
+                            | "add_project"
+                            | "remove"
+                    )
                 ),
+                "image" => v.as_str().is_some_and(|s| {
+                    !s.is_empty()
+                        && s.len() <= 512
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_/:.@".contains(&b))
+                }),
                 "action" => matches!(v.as_str(), Some("preview" | "save")),
                 "into" => v.as_str().is_some_and(|s| {
                     s.len() <= 255

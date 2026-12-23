@@ -69,6 +69,23 @@ impl Directory {
         }
         Ok(dir)
     }
+    pub fn pin(&self, name: &str, image: &str) -> Result<String> {
+        let offer = self
+            .providers
+            .get(name)
+            .context("Provider no longer advertised.")?;
+        ensure!(
+            offer.image == image,
+            "The provider image differs. Check the selected version."
+        );
+        Ok(offer.key.clone())
+    }
+    pub fn choices(&self) -> Vec<Value> {
+        self.providers
+            .iter()
+            .map(|(name, offer)| json!({"from":name,"image":offer.image}))
+            .collect()
+    }
     pub fn advertised(&self, p: &Project, service: &str, key: &str) -> bool {
         self.providers
             .get(&format!("{}.{service}", p.name))

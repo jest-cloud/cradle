@@ -308,9 +308,19 @@ impl Project {
         state.join(format!("{}.json", self.env()))
     }
     pub fn discover(folder: &Path) -> Result<Self> {
-        Self::discover_with_sources(folder, &mut BTreeMap::new())
+        Self::discover_with_sources(folder, &mut BTreeMap::new(), None)
     }
-    fn discover_with_sources(folder: &Path, live: &mut BTreeMap<String, String>) -> Result<Self> {
+    pub fn with_dependencies(
+        folder: &Path,
+        deps: &crate::compose::dependencies::Dependencies,
+    ) -> Result<Self> {
+        Self::discover_with_sources(folder, &mut BTreeMap::new(), Some(deps))
+    }
+    fn discover_with_sources(
+        folder: &Path,
+        live: &mut BTreeMap<String, String>,
+        overrides: Option<&crate::compose::dependencies::Dependencies>,
+    ) -> Result<Self> {
         let root = gitdir(&folder.canonicalize()?, "--show-toplevel")?;
         let (ident, common, main) = git_identity(&root)?;
         let local = crate::profile::Profile::load(&crate::state()?, &root)?;
@@ -352,6 +362,12 @@ impl Project {
         let repo = hash(common.as_os_str().as_encoded_bytes());
         let mut recipe =
             crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo, &settings)?;
+        if let Some(deps) = overrides {
+            deps.apply(&mut recipe)?;
+        } else {
+            crate::compose::dependencies::Dependencies::read(&crate::state()?, &root)?
+                .apply(&mut recipe)?;
+        }
         recipe.file = file.to_owned();
         if let Some(profile) = &local {
             profile.bind(&mut recipe);
@@ -374,7 +390,7 @@ impl Project {
         self.verify_with_sources(&mut BTreeMap::new())
     }
     fn verify_with_sources(&self, live: &mut BTreeMap<String, String>) -> Result<()> {
-        let mut current = Self::discover_with_sources(&self.root, live)?;
+        let mut current = Self::discover_with_sources(&self.root, live, None)?;
         current.port = self.port;
         current.compose.replay_existing(&self.compose)?;
         self.apply_link(&mut current)?;

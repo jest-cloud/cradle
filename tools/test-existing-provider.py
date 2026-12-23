@@ -6,6 +6,7 @@ and trusted local HTTPS. All engine commands explicitly target the test socket.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import runpy
 import secrets
@@ -14,7 +15,8 @@ import subprocess as sp
 import tempfile
 import time
 
-Client = runpy.run_path(str(Path(__file__).with_name("test-clients.py")))["Client"]
+clients = runpy.run_path(str(Path(__file__).with_name("test-clients.py")))
+Client, fresh = clients["Client"], clients["fresh"]
 
 AUTH = """
 const admin=db.getSiblingDB("admin"), e=process.env;
@@ -122,9 +124,18 @@ def checkout(path, owner=False):
     )
 
 
-def run(review_only):
+def run(review_only, with_worker=False):
     base = Path(__file__).resolve().parents[1]
     root = Path(tempfile.mkdtemp(dir=base / "target"))
+    worker = root / "worker"
+    if with_worker and not review_only:
+        (root / "go.mod").write_text(
+            "module example.test/worker\n\ngo 1.24.0\n\nrequire go.temporal.io/sdk v1.45.0\n"
+        )
+        sp.run(["go", "build", "-mod=mod", "-p", "1", "-o", worker,
+                base / "tools/fixtures/temporal-worker.go"], check=True, cwd=root,
+               env={**os.environ, "GOARCH": "arm64", "GOOS": "linux", "CGO_ENABLED": "0",
+                    "GOWORK": "off", "GOMAXPROCS": "2"})
     exe, state = root / "devstack-mcp", root / "state"
     print("Disposable manager", root, flush=True)
     (root / ".cradle-worktree").touch()
@@ -171,6 +182,16 @@ def run(review_only):
         data = json.loads(result.stdout)
         assert data.get("ok", True), data.get("error")
         return data.get("data", data)
+
+    def check_output(*objects):
+        # Only disposable sentinels. Avoid echoing values even on failure.
+        sentinels = [line.split("=", 1)[1].encode() for path in (owner, shop)
+                     for line in (path / ".env").read_text().splitlines()]
+        output = [json.dumps(objects).encode()]
+        output.extend(p.read_bytes() for p in state.glob("env_*.json"))
+        output.extend(p.read_bytes() for p in (state / ".cradle").rglob("*.yaml"))
+        if any(secret in blob for secret in sentinels for blob in output):
+            raise AssertionError("Fixture credential escaped its runtime environment")
 
     def row(path):
         return next(p for p in bridge("--list")["projects"] if p["root"] == str(path))
@@ -235,6 +256,11 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
         if first:
             workflow("start", "--type", "Visit", "--task-queue", "requests")
         workflow("describe")
+        if with_worker:
+            docker("cp", str(worker), web + ":/tmp/test-worker")
+            out = docker("exec", web, "/tmp/test-worker", "init" if first else "check", path.name)
+            assert "schedule verified" in out
+            print("Worker schedule verified", path.name, "created" if first else "retained", flush=True)
         return tenant
 
     passed = False
@@ -257,7 +283,8 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
             for alias, service in [("db", "store"), ("cache", "cache"), ("jobs", "jobs")]:
                 assert key(shop, alias) == key(owner, service)
             assert len({key(shop, name) for name in ("db", "cache", "jobs")}) == 3
-            print("Three approved provider keys match. Agents cannot initiate or override sharing.", flush=True)
+            check_output(view, bridge("--list"), agent.call("inspect"), agent.call("plan"))
+            print("Three provider keys match. A private copy cannot override an existing connection.", flush=True)
             if review_only:
                 passed = True
                 return
@@ -340,7 +367,25 @@ assert command(sender, "PUBLISH events foreign") == b":1"
         same_servers()
         query(reader, check, True)
         scoped(shop)
+        # Acquire the owner through MCP after cold and sleeping browser
+        # starts. Desktop Start against this same worktree must reuse it.
+        client = Client({"command": str(exe), "args": ["--client", "codex"]}, str(owner), "owner")
+        try:
+            inspected = client.call("inspect")
+            plan = client.call("plan")
+            request = dict(plan_id=plan["plan_id"], request_id=fresh())
+            job = client.call("start", **request)
+            assert client.call("start", **request) == job
+            current = client.poll(job)
+            assert current["state"] == "ready" and current["urls"] == [row(owner)["url"]]
+            logs = client.call("logs", service="library.web", lines=10)
+            check_output(inspected, plan, current, logs, bridge("--list"))
+            assert client.call("release", request_id=fresh(), lease_id=job["lease_id"])["released"]
+        finally:
+            client.close()
+        bridge("--sleep", owner)
         start(owner)
+        print("Browser, MCP and desktop started the same address. Sentinel checks passed.", flush=True)
         scoped(owner)
         same_servers()
         query(store, "if(db.getSiblingDB('fixed').records.countDocuments({})!==1) quit(1)")
@@ -377,4 +422,6 @@ assert command(sender, "PUBLISH events foreign") == b":1"
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--review-only", action="store_true", help="Check enrollment without a VM")
-    run(parser.parse_args().review_only)
+    parser.add_argument("--with-worker", action="store_true", help="Exercise real Temporal workers and schedules (requires Go)")
+    options = parser.parse_args()
+    run(options.review_only, options.with_worker)

@@ -51,7 +51,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 18;
+const DESKTOP_REVISION: u64 = 20;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -646,7 +646,13 @@ async fn main() -> Result<()> {
             Ok(())
         }
         "--service-setting" => {
-            let settings = json!({"worktree":arg(1)?,"revision":arg(2)?,"service":arg(3)?,"scope":arg(4)?,"placement":arg(5)?,"action":"save"});
+            let mut settings = json!({"worktree":arg(1)?,"revision":arg(2)?,"service":arg(3)?,"scope":arg(4)?,"placement":arg(5)?,"action":"save"});
+            if let Some(image) = args.get(6).filter(|s| !s.is_empty()) {
+                settings["image"] = json!(image);
+            }
+            if let Some(source) = args.get(7).filter(|s| !s.is_empty()) {
+                settings["from"] = json!(source);
+            }
             ensure!(
                 rpc::valid("stack_configure", &settings),
                 "Check service settings."
@@ -771,6 +777,20 @@ async fn main() -> Result<()> {
         }
         "--start" => {
             println!("{}", desktop_start(&state, arg(1)?).await?);
+            Ok(())
+        }
+        "--refresh-projects" => {
+            let key = grant(&state, "desktop")?;
+            println!(
+                "{}",
+                request(
+                    &state,
+                    &key,
+                    "desktop_list",
+                    json!({"refresh_members":true})
+                )
+                .await?
+            );
             Ok(())
         }
         "--summary" | "--repair" | "--pin" | "--unpin" | "--list" | "--sleep" | "--end-review"

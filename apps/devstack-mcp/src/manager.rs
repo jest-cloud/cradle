@@ -1027,6 +1027,7 @@ pub struct Hub {
     // Serializes approvals and the setting that lets agents add checkouts.
     changes: Mutex<()>,
     members_changed: tokio::sync::Notify,
+    pending_members: Mutex<Map<Vec<PathBuf>>>,
 }
 impl Hub {
     fn entry(&self, entries: &mut Map<Arc<Entry>>, p: &Project) -> Arc<Entry> {
@@ -1064,6 +1065,7 @@ impl Hub {
             entries: Arc::new(Mutex::new(Map::new())),
             changes: Mutex::new(()),
             members_changed: tokio::sync::Notify::new(),
+            pending_members: Mutex::new(Map::new()),
         };
         let mut approvals = registered(&hub.root)?;
         if let Some(first) = approvals.first()
@@ -1400,6 +1402,12 @@ impl Hub {
             return ok(json!({"projects":rows}));
         }
         if tool == "desktop_list" && who == "desktop" {
+            if a["refresh_members"] == true && self.recovery_pause.is_none() {
+                // The watcher is the only scanner. Notify stores a single
+                // permit if a scan is already in progress.
+                self.members_changed.notify_one();
+                return ok(json!({"requested":true}));
+            }
             let mut items = vec![];
             let Ok(projects) = registered(&self.root) else {
                 return fail("INVALID_POLICY", "Could not read the registered projects.");
@@ -1409,7 +1417,15 @@ impl Hub {
             let mut families = Map::new();
             let mut details = Map::new();
             for p in &projects {
-                if let Ok(info) = self.family_info(p, &projects) {
+                if let Ok(mut info) = self.family_info(p, &projects) {
+                    info["pending"] = json!(
+                        self.pending_members
+                            .lock()
+                            .await
+                            .get(&p.env())
+                            .cloned()
+                            .unwrap_or_default()
+                    );
                     if let Some(dir) = &directory {
                         suggestions.insert(p.env(), dir.suggestions(p, &projects));
                     }

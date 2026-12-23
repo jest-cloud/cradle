@@ -48,13 +48,15 @@ Before the first start, Cradle shows each shared service with the exact `setup` 
 - **The project uses each worktree's own name.** A service that connects to the shared one uses `CRADLE_NAME`. Cradle can't check that it keeps data apart.
 - **Every worktree reads and writes the same data.** Nothing separates them. One branch can change or delete what another needs.
 
-You approve the first use of sharing in a repository. After that, agents can add other worktrees with exactly the same setup.
+Configure sharing once with **Add project**. Matching worktrees inherit these settings.
 
 ## Use an existing provider from another repository
 
-Use this when two trusted projects on **one manager** need the same server process with different data. Start the owning checkout first. Leave its `share: project` service, image, volume names, initialization and health check unchanged. The project name is the part before the first dot in the qualified service name. For example, an approved project named `library` owns `store`.
+Use this when two trusted projects on **one manager** need the same server process with different data. Start the owning checkout first. Leave its `share: project` service, image, volume names, initialization and health check unchanged. The project name is the part before the first dot in the qualified service name. For example, a configured project named `library` owns `store`.
 
-In the second checkout, declare an alias for that service. This example uses an authenticated MongoDB server.
+When the original provider has no setup command, you can select **Suggest to other projects** in its service settings. For a web application that already uses `${CRADLE_NAME}` and manages its own isolation, choose **Add service** in the second project and select the exact source. [See the dependency controls](Real-projects.md#add-a-dependency). For multiple callers, a setup command, or a dependency that needs to wait for a healthy server, configure a Compose alias instead.
+
+In the second project, declare an alias for that service. This example uses an authenticated MongoDB server.
 
 ```yaml
 services:
@@ -91,22 +93,24 @@ For owners that already separate worktrees with `setup` or `CRADLE_NAME`, omit `
 
 - The alias accepts only the same image reference and `x-cradle`. Use a standalone project provider with no dependencies, build, HTTP readiness probe or host settings in its health check. Keep the alias out of `cradle.toml`. A private service cannot be borrowed. Changing one to `share: project` creates a separate storage identity.
 - Cradle pins the reviewed provider key. Matching tags alone grant nothing. It refuses missing or ambiguous owners, incompatible aliases and private overrides. The owner can sleep while a consumer runs. After the last consumer sleeps the usual five-minute grace applies. A borrower can wake the kept container only if its image, settings and storage still match. If verification fails, start the owner and review the consumer again.
-- Remove or retire the borrowing checkouts before replacing or retiring the last approval for that provider. The machine catalog stays unchanged. Docker Compose itself ignores `x-cradle` and would start another server.
+- Disconnect the borrowing projects before replacing or removing the last configured source of that provider. The machine catalog stays unchanged. Docker Compose itself ignores `x-cradle` and would start another server.
 
 ## Limits
 
 - **Sharing is for worktrees that trust each other.** They use the same server, often with the same password. Cradle doesn't stop one worktree's code from opening another's database.
 - **Migrations stay separate only if the data does.** A command that affects the whole server affects every worktree.
 - **A changed project definition is a new service.** If a branch changes the image, settings or commands of a shared service, it gets its own copy with new data. The old one stays.
-- **Shared data stays after a worktree is gone.** Retiring an environment doesn't run `remove`. See [cleanup and retained data](Worktree-cleanup.md).
+- **Shared data stays after a worktree is gone.** Cleaning up a worktree’s settings does not run `remove`. See [cleanup and retained data](Worktree-cleanup.md).
 - The service that people open is always private.
 
 Leave out `x-cradle`, or use `share: worktree`, to go back to private copies.
 
 ## Verification
 
-After a local build with trusted local HTTPS and the [test dependencies](../tools/requirements.txt), run `python3 tools/test-existing-provider.py --review-only`. It creates two disposable Git repositories on a separate manager, checks that all three provider keys match and verifies that an agent cannot grant access or request private copies. It starts no VM.
+After a local build with trusted local HTTPS and the [test dependencies](../tools/requirements.txt), run `python3 tools/test-existing-provider.py --review-only`. It creates two disposable Git repositories on a separate manager, checks that all three provider keys match and verifies that discovery alone grants no connection and that an existing connection cannot fall back to a private copy. It starts no VM.
 
-With a cached Lighter archive, omit `--review-only` to exercise the servers in a disposable VM. The [test recipe](../tools/test-existing-provider.py) shows the Redis key prefix and the Temporal namespace setup. It checks that the consumer keeps all three container IDs, can only use its own MongoDB database, and keeps its data across owner sleep, a manager restart and a consumer-first wake. It then retires the consumer and checks the original data.
+With a cached Lighter archive, omit `--review-only` to exercise the servers in a disposable VM. The [test recipe](../tools/test-existing-provider.py) shows the Redis key prefix and the Temporal namespace setup. It checks that the consumer keeps all three container IDs, can only use its own MongoDB database, and keeps its data across owner sleep, a manager restart and a consumer-first wake. It then disconnects the consumer and checks the original data.
+
+With Go 1.24 or later on Apple silicon, add `--with-worker` to build a disposable [Temporal worker](../tools/fixtures/temporal-worker.go). Each project uses the same schedule ID and queue name in a different namespace. The test triggers each paused schedule and reads its own workflow result before and after restart. This checks namespace routing and storage. It does not test a continuously running scheduler. Sleeping a development server suspends background work. Use a separate server when your app cannot set a namespace for every client and worker, or needs uninterrupted scheduling.
 
 [The live test](../tools/test-any-stack.py) runs unrelated stacks in a private manager. With `--only shared`, two worktrees share one PostgreSQL server. Each counts its own visits, both keep their count through sleep, and a lost setup record never leads to deleted data.

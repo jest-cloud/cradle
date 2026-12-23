@@ -32,7 +32,7 @@ Share services only between worktrees that trust each other. Shared services are
 
 ### Filter by project
 
-Choose a repository from **All projects** to filter Worktrees, Services, Containers and Environments. The selection stays in place when you refresh. Settings contains machine-level controls. On Worktrees, open the URL or choose Manage for details. A worktree without a runnable configuration has no Start action.
+Choose a repository from **All projects** to filter Worktrees, Services and Containers. The selection stays in place when you refresh. Settings contains machine-level controls. On Worktrees, open the URL, start or sleep an eligible worktree, or choose **Manage** for its details. The Environments list remains available for older registrations and recovery. A worktree without a runnable configuration has no Start action. If **Check settings** appears, compare its Compose configuration and service access with the main worktree. After restoring matching settings, choose **Refresh** to request another scan.
 
 ### Service settings
 
@@ -42,7 +42,15 @@ Under **Project defaults**, select **Configured provider** or **Private copy** f
 
 Select **Suggest to other projects** to make a standalone project provider discoverable to other projects and agents on this manager. This exposes its qualified service name and image reference. **Stop suggesting** withdraws it from future suggestions. Neither action connects or disconnects clients. Read [how to connect an existing service](Data-isolation.md#use-an-existing-provider-from-another-repository). An image match alone cannot establish application compatibility.
 
-Agents can read `settings` and `suggestions` in `stack_inspect`, then preview and save one change with `stack_configure`. Use the returned revision. A stale edit requires a fresh inspection. Replan after changing settings. These controls manage placements of declared services. Define additional applications and their dependencies in Compose or a [local profile](Local-profiles.md).
+Agents can read `settings` and `suggestions` in `stack_inspect`, then preview and save one change with `stack_configure`. Use the returned revision. A stale edit requires a fresh inspection. Replan after changing settings.
+
+### Add a dependency
+
+In **Services**, expand **Add service** under the intended project. This works from a single project or **All projects**. Give the service a local name such as `cache`. Choose a separate instance per worktree, one per project, or an existing service offered by another project on this Mac. For a new service, enter its image, for example `redis:7-alpine`. Cradle adds the dependency to the web service in every configured worktree. The change takes effect on demand. Save while all worktrees of the affected project are asleep and free of holds.
+
+A coding agent can do the same using `stack_configure`. Supply the inspected revision, worktree, `scope: project`, `service: cache`, `placement: add_project` and `image: redis:7-alpine`. Preview first, then save. Use `add_private` for one instance per worktree. For `connect`, copy the exact `from` and `image` pair from `settings.available`. A connection stays pinned to that provider. It fails if the original provider is unavailable. To disconnect, use **Remove dependency** or `placement: remove`. This only removes dependencies added here. Disconnect consumers and withdraw any offer before removing a source.
+
+New image-only services have no configured persistent volume, custom initialization, port publishing or health check. Use Compose or a [local profile](Local-profiles.md) for those options. A connection preserves the original server's storage. Configure application credentials and data separation independently. The web service must reference `${CRADLE_NAME}` for an existing connection. This check alone cannot guarantee isolation. Verify that each app uses its assigned database, key and channel prefixes, or namespace.
 
 Installed builds keep project defaults and placement choices under `~/.cradle/projects/<repository-id>/`. The shared service directory is `~/.cradle/shared/config.yaml`. A linked development build keeps its own copies in its private state. Cradle reads existing repository settings as a fallback. The desktop project policy editor writes to external settings. Selecting **Add project** reapplies a changed policy to the main worktree. Different existing recipes need separate attention.
 

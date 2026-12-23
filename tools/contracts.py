@@ -156,6 +156,8 @@ url = dict(
 )
 service_settings = obj(dict(
     revision=i,
+    available=arr(obj(dict(image=string(512), **{"from": i}))),
+    additional=arr(obj(dict(service=i,image=string(512),placement=enum("add_private","add_project","connect")))),
     options=arr(obj(dict(
         service=i, project_private=dict(type="boolean"), can_offer=dict(type="boolean"), offered=dict(type="boolean"),
         worktree=enum("inherit", "private", "configured"), effective_private=dict(type="boolean"),
@@ -163,10 +165,12 @@ service_settings = obj(dict(
 ))
 add(
     "configure",
-    "Preview or save one placement for an existing service. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
+    "Preview or save a service setting. To add an image-only dependency use project scope with add_private or add_project and image. For connect pass the exact image and from in available. Use remove for an additional dependency. Application data and credentials are your responsibility. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
     dict(worktree=root, service=i, revision=i, action=enum("preview", "save"),
-         scope=enum("project", "worktree"), placement=enum("private", "configured", "inherit", "offer", "withdraw")),
+         scope=enum("project", "worktree"), placement=enum("private", "configured", "inherit", "offer", "withdraw", "connect", "add_project", "add_private", "remove"),
+         image={**string(512),"pattern":"^[a-zA-Z0-9._/:@-]+$"}, **{"from": i}),
     obj(dict(saved=dict(type="boolean"), affected=integer(0, 1000000), settings=service_settings)),
+    ["image", "from"],
     write=True,
 )
 add(
@@ -362,13 +366,13 @@ step(
     {},
     dict(**eid, worktree=r, checks=["ledger.smoke"], added=True),
 )
-current_settings = dict(revision="initial", options=[
+current_settings = dict(revision="initial", additional=[], available=[], options=[
     dict(service="db", can_offer=True, offered=False, project_private=False, worktree="inherit", effective_private=False)
 ])
 step(
     "configure",
     dict(service="db", scope="worktree", placement="private", revision="initial", action="preview"),
-    dict(saved=False, affected=1, settings=dict(revision="initial", options=[
+    dict(saved=False, affected=1, settings=dict(revision="initial", additional=[], available=[], options=[
         dict(service="db", can_offer=True, offered=False, project_private=False, worktree="private", effective_private=True)
     ])),
 )

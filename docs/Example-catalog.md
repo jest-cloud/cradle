@@ -23,7 +23,7 @@ With no private renderer the third environment would add 768 MiB. If two agents 
 2. In **Projects → Settings → Edit machine catalog**, review the [example catalog](../examples/machine.toml). For an empty manager, Cradle proposes these entries. If you have an existing catalog, review the proposed provider changes individually before including them. Choose **Review changes**, then **Approve and save catalog**.
 3. Prepare two local Git repositories named `ledger` and `letters` from the source directories for [Ledger](../examples/ledger/compose.yaml) and [Letters](../examples/letters/compose.yaml). Commit their files on `main`, preserving executable bits. Create a linked checkout of Ledger on a branch named `invoices`.
 4. Edit the footer constant in the invoices checkout’s [private renderer](../examples/ledger/pdf/server.cjs). Keep the main checkout unchanged. The renderer uses the same service alias on each network.
-5. Review each `cradle.toml` in **Edit project policy**. Review and approve any changes separately. Saving a file leaves running environments alone. Use **Add checkout** for each Git root to approve the effective placements and named checks.
+5. Review each `cradle.toml` in **Edit project policy**. Saving a file leaves running environments alone. Use **Add project** once per repository. Review the effective placements and named checks, then choose **Save project**.
 6. Start Ledger main, Letters, then Ledger invoices. Run the smoke check in each. Compare the HTML and **Download PDF** on both Ledger pages. Only invoices should have the new footer. Check that Letters still reports the shared renderer.
 
 ## What the review covers

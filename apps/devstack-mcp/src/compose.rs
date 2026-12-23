@@ -2,6 +2,8 @@
 //! to discover it: includes and the shell's own variables must not count.
 #[path = "catalog.rs"]
 pub mod catalog;
+#[path = "compose_dependencies.rs"]
+pub mod dependencies;
 #[path = "compose_existing.rs"]
 mod existing;
 #[path = "compose_inputs.rs"]

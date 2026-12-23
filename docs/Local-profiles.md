@@ -12,7 +12,7 @@ folder="$("$bridge" --profile-path "$(git rev-parse --show-toplevel)")"
 printf '%s\n' "$folder"
 ```
 
-Prepare the files outside the repository. Copy the folder into that location with private permissions, then use **Projects → Add checkout** and review the services and data access as usual. For example, with a new profile in a separate directory named `my-profile`, run these commands from its parent using the same shell.
+Prepare the files outside the repository. Copy the folder into that location with private permissions, then choose **Projects → Add project**. Select the main folder, check the services and data access, and choose **Save project**. For example, with a new profile in a separate directory named `my-profile`, run these commands from its parent using the same shell.
 
 ```sh
 (umask 077

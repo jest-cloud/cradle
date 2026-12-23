@@ -5,7 +5,7 @@ use crate::project::family::{Defaults, members, primary};
 use anyhow::Context;
 
 impl Hub {
-    async fn activate_address(&self, p: &Project) -> Result<()> {
+    pub(super) async fn activate_address(&self, p: &Project) -> Result<()> {
         let saved = resolve(&self.root, p.root.to_str().unwrap_or_default())?;
         ensure!(p.identity == saved.identity);
         let e = self.entry(&mut *self.entries.lock().await, &saved);
@@ -45,14 +45,14 @@ impl Hub {
         main: &Project,
         defaults: &Defaults,
         saved: &[Project],
-    ) -> Result<usize> {
+    ) -> Result<Vec<PathBuf>> {
         let roots = members(&main.root)?;
         ensure!(
             roots.first().map(|r| &r.0) == Some(&main.root)
                 && defaults.main == main.identity
                 && defaults.matches(main)
         );
-        let mut pending = 0;
+        let mut pending = Vec::new();
         for (old, record) in defaults.removed(&self.root, main, saved)? {
             let entry = self.entry(&mut *self.entries.lock().await, &old);
             let reply = entry
@@ -83,7 +83,7 @@ impl Hub {
                 }
                 // Never replace a worktree-specific configuration.
                 if !defaults.matches(old) || !old.present() {
-                    pending += 1;
+                    pending.push(root);
                     continue;
                 }
             }
@@ -101,14 +101,14 @@ impl Hub {
                 Ok(p)
             })();
             let Ok(p) = candidate else {
-                pending += 1;
+                pending.push(root);
                 continue;
             };
             if self.enroll(p.clone()).await.is_err()
                 || defaults.remember(&self.root, &p).is_err()
                 || self.activate_address(&p).await.is_err()
             {
-                pending += 1;
+                pending.push(root);
             }
         }
         Ok(pending)
@@ -241,6 +241,7 @@ impl Hub {
         let Ok(saved) = registered(&self.root) else {
             return;
         };
+        let mut pending = Map::new();
         for p in &saved {
             if !p.root.join(".git").is_dir() {
                 continue;
@@ -252,9 +253,13 @@ impl Hub {
             if defaults.removing || defaults.main != p.identity || !p.present() {
                 continue;
             }
-            if let Err(e) = self.extend_family(p, &defaults, &saved).await {
-                eprintln!("Project discovery unavailable: {e}");
+            match self.extend_family(p, &defaults, &saved).await {
+                Ok(rows) => {
+                    pending.insert(p.env(), rows);
+                }
+                Err(e) => eprintln!("Project discovery unavailable: {e}"),
             }
         }
+        *self.pending_members.lock().await = pending;
     }
 }

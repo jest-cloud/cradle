@@ -357,6 +357,41 @@ impl Projects {
             self.placement = None;
         }
         match action {
+            cmd if cmd.starts_with("dependency~") && scope.is_none() => {
+                let parts = cmd.split('~').collect::<Vec<_>>();
+                let [_, id, revision, service, placement, image, source] = parts.as_slice() else {
+                    anyhow::bail!("Invalid dependency.")
+                };
+                ensure!(
+                    valid_project_id(id)
+                        && matches!(
+                            *placement,
+                            "connect" | "add_project" | "add_private" | "remove"
+                        )
+                );
+                let manager = bridge()?;
+                let current = call_at(&manager, &["--list"]).await?;
+                let p = checkout(&current["data"], id, "dependency")?;
+                ensure!(
+                    p["project_main"] == *id && p["service_settings"]["revision"] == *revision,
+                    "Settings changed. Refresh and try again."
+                );
+                call_at(
+                    &manager,
+                    &[
+                        "--service-setting",
+                        p["root"].as_str().context("Missing project")?,
+                        revision,
+                        service,
+                        "project",
+                        placement,
+                        image,
+                        source,
+                    ],
+                )
+                .await?;
+                note = "Project dependencies saved. Services will start on demand.";
+            }
             cmd if cmd.starts_with("setting~") && scope.is_none() => {
                 let parts = cmd.split('~').collect::<Vec<_>>();
                 let [_, id, revision, service, level, placement] = parts.as_slice() else {
@@ -585,6 +620,13 @@ impl Projects {
                     "Worktree settings saved."
                 };
             }
+            "refresh" if scope.is_none() => {
+                self.candidate = None;
+                let reply = call(&["--refresh-projects"]).await?;
+                if reply["data"]["requested"] == true {
+                    note = "Checking configured projects for worktree changes…";
+                }
+            }
             "list" => self.candidate = None,
             cmd if cmd.starts_with("unit") => {
                 let (verb, id) = cmd.split_once('-').context("Missing checkout")?;
@@ -713,7 +755,7 @@ impl Projects {
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
-            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,
+            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh",
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });
