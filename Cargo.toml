@@ -32,6 +32,11 @@ tempfile = "3"
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58", default-features = false }
 
+# Keep local rebuilds incremental and avoid generating full macOS debug bundles.
+[profile.dev]
+incremental = true
+debug = "line-tables-only"
+
 [profile.release]
 strip = "none"
 opt-level = "s"

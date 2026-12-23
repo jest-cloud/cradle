@@ -3,6 +3,14 @@
 # build-mac.sh and package-mac.sh, which choose CARGO_TARGET_DIR and any version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -z "${CRADLE_SERIAL_PID:-}" ]]; then
+  exec tools/serial tools/build-rust.sh "$@"
+fi
+case "${1:-dev}" in
+  dev) profile=dev; export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" ;;
+  --release) profile=release ;;
+  *) echo 'Usage: tools/build-rust.sh [--release]' >&2; exit 2 ;;
+esac
 if ! command -v cargo >/dev/null; then
   export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
 fi
@@ -33,4 +41,4 @@ if [[ -z "${CRADLE_GUEST_SYSROOT:-}" && ! -d "$sysroot/lib/rustlib/$target/lib" 
     )
   fi
 fi
-cargo build --locked --release -p cradle-build -p devstack-mcp --bins
+cargo build --locked --profile "$profile" -p cradle-build -p devstack-mcp --bins

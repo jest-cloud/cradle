@@ -20,6 +20,10 @@ if [[ "$1" == rebuild ]]; then
     echo 'Rebuild requires a linked worktree of this repository.' >&2
     exit 1
   fi
+  if [[ -z "${CRADLE_SERIAL_PID:-}" ]]; then
+    export CARGO_TARGET_DIR="$root/target"
+    exec tools/serial tools/worktree rebuild "$root"
+  fi
   "$root/tools/build-mac.sh"
 fi
 exec "$host" --worktree "$action" "$root"
