@@ -2,7 +2,9 @@
 
 <a id="data-isolation-for-compose-previews"></a>
 
-Every worktree gets private services by default. Each has its own database server, its own data and its own cache. Nothing one branch does can reach another.
+Every worktree gets private services by default. Each has its own database server, its own data and its own cache.
+
+Only run code you trust. Private services keep development data separate by default, but containers have network access. They can reach servers on your Mac through `host.docker.internal`, even servers listening on `127.0.0.1`. Protect those servers with authentication and use development credentials.
 
 A database server for each worktree uses memory. If your project can keep several sets of data in one server, it can share that server and give each worktree a separate database. Your Compose file says how, because only the project knows what its services do. Cradle runs the commands without knowing what they mean.
 

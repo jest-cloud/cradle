@@ -62,7 +62,7 @@ New worktrees rarely have the files that Git ignores. If one is missing, Cradle 
 
 **What Cradle keeps.** The review shows the names of the settings and files, never their values. Cradle reads the values at each start and passes them only to the services that ask for them. It doesn't save them in its own records, log them or show them to agents. The private VM holds them for as long as the container exists.
 
-**What to use.** Your services can read these values and use the internet. Use development credentials. Images, ports and folders decide what you approve, so a value used in one of those does appear in the review.
+**What to use.** Your services can read these values, use the internet and connect to servers on your Mac through `host.docker.internal`. Use development credentials and run only code you trust. Images, ports and folders decide what you approve, so a value used in one of those does appear in the review.
 
 The first use in a repository needs your approval in Cradle. After that, agents can add other worktrees that read the same names and files.
 

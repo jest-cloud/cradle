@@ -30,7 +30,7 @@ Cradle runs the services in the project's [Compose file](Compose.md). Each workt
 
 If there is no active lease, job or review, Cradle sleeps the checkout after 15 idle minutes. Opening its URL wakes it. When the last project sleeps the VM stops. Cradle keeps the private disk, the containers with their files, named volumes, images and the build cache for the next start. Review holds last 30 minutes. Select **End review** before manually sleeping a protected environment.
 
-Share services only between worktrees that trust each other. Shared services are unsuitable for mutually untrusted code. App code runs with network access. Cradle copies only files that Git lists, without the ones that usually hold secrets. The Git directory stays on your Mac. Keep secrets out of source.
+Only run projects you trust. Even a private container can reach servers on your Mac through `host.docker.internal`, including servers bound to `127.0.0.1`. Share services only between worktrees that trust each other. Cradle copies only files that Git lists, without the ones that usually hold secrets. The Git directory stays on your Mac. Keep secrets out of source.
 
 ### Filter by project
 
