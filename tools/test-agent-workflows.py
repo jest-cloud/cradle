@@ -329,10 +329,14 @@ def main():
                 verify(app, role, args.engines)
             check_retention(app)
         finally:
-            # Release only our disposable leases on a failed assertion.
+            # A failed start already revoked its lease. Avoid masking the
+            # original failure with a second LEASE_EXPIRED during cleanup.
+            held = {
+                row["root"] for row in app.bridge("--list")["projects"] if row["leases"]
+            }
             while app.held:
-                client, lease, _ = app.held.pop()
-                if client.p.poll() is None:
+                client, lease, path = app.held.pop()
+                if str(path) in held and client.p.poll() is None:
                     client.call("release", request_id=fresh(), lease_id=lease)
             for row in app.bridge("--list")["projects"]:
                 if row["state"] == "ready":

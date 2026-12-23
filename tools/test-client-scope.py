@@ -17,6 +17,23 @@ def request_id():
     return secrets.token_hex(20)
 
 
+def reject_arguments(client, tool, **extra):
+    client.i += 1
+    client.write(
+        {
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "id": client.i,
+            "params": {
+                "name": tool,
+                "arguments": {"worktree": client.worktree, **extra},
+            },
+        }
+    )
+    denial = json.loads(client.p.stdout.readline())
+    assert denial["id"] == client.i and denial["error"]["code"] == -32602
+
+
 def exercise(lab):
     selected, other, unknown = [
         lab.root / name for name in ("ledger", "letters", "outside")
@@ -50,7 +67,8 @@ def exercise(lab):
         codex.call(
             "logs", worktree=str(path), service="letters.web", denied="UNREGISTERED"
         )
-    codex.call("add", app="apps/site", denied="AMBIGUOUS_ROOT")
+    # The Compose contract rejects the old app selector at the RPC boundary.
+    reject_arguments(codex, "stack_add", app="apps/site")
     assert lab.listed().keys() == before.keys()
     print("Root, app and intermediate symlinks refused without changing approvals")
 
@@ -66,26 +84,10 @@ def exercise(lab):
         )
         # Only the enrolled private service has logs. MCP parameters cannot
         # supply a shell command in place of a named check.
-        client.i += 1
-        client.write(
-            {
-                "jsonrpc": "2.0",
-                "method": "tools/call",
-                "id": client.i,
-                "params": {
-                    "name": "stack_check",
-                    "arguments": {
-                        "worktree": client.worktree,
-                        "lease_id": "test",
-                        "check": "ledger.smoke",
-                        "request_id": request_id(),
-                        "command": "unapproved",
-                    },
-                },
-            }
+        reject_arguments(
+            client, "stack_check", lease_id="test", check="ledger.smoke",
+            request_id=request_id(), command="unapproved",
         )
-        denial = json.loads(client.p.stdout.readline())
-        assert denial["id"] == client.i and denial["error"]["code"] == -32602
     plan = codex.call("plan")["plan_id"]
     claude.call(
         "start",

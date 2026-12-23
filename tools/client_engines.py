@@ -162,7 +162,7 @@ class Codex(Process):
             ):
                 return
             time.sleep(0.25)
-        raise RuntimeError("Codex did not discover the twelve Cradle tools")
+        raise RuntimeError(f"Codex did not discover all {len(TOOLS)} Cradle tools")
 
     def rpc(self, method, params):
         assert method == "tools/call"

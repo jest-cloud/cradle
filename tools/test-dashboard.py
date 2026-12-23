@@ -215,8 +215,19 @@ def run():
         try:
             # Restart only the UI. The private manager retains both approvals.
             dashboard()
-            approved = app.bridge("--list")["projects"]
+            # The invoices worktree changes the renderer policy. It needs
+            # separate approval and must not inherit the main renderer.
+            app.bridge("--refresh-projects")
+            for _ in range(60):
+                approved = app.bridge("--list")["projects"]
+                main = next(p for p in approved if p["root"] == str(ledger))
+                if main["family"]["pending"] or len(approved) > 2:
+                    break
+                time.sleep(0.5)
             assert {p["root"] for p in approved} == {str(ledger), str(letters)}
+            assert main["family"]["pending"] == [str(app.paths[2])]
+            assert all(p["state"] == "sleeping" and p["wake_url"] for p in approved)
+            assert not (app.state / "engine").exists()
             assert all(p["port"] > 1023 and p["port"] != 18443 for p in approved)
             profiles(app, connected=True)
             dashboard()
@@ -225,7 +236,7 @@ def run():
             profiles(app, connected=False)
             rows = {p["root"]: p for p in app.bridge("--list")["projects"]}
             urls = [rows[str(path)]["url"] for path in (ledger, letters)]
-            assert len(rows) == len(set(urls)) == 2
+            assert len(rows) == len(set(urls)) == 2 and all(urls)
             assert (root / "opened").read_text().splitlines() == [*urls, urls[0]]
             assert "Invoice 42" in (root / "1.html").read_text()
             assert "Shared PDF renderer is ready" in (root / "2.html").read_text()

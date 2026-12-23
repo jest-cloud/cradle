@@ -58,6 +58,15 @@ async function verifyDashboard() {
   function page(name) {
     click(document.querySelector('[data-view="' + name + '"]'), name);
   }
+  function manage(path) {
+    page('worktrees');
+    const project = projectsData.projects.find(row => row.root === path);
+    assert(project, 'Missing saved worktree ' + path);
+    const card = 'environment-local-' + project.id;
+    click(el.querySelector('.checkouts [data-jump="' + card + '"]'), 'Manage ' + path);
+    assert($(card)?.getClientRects().length, 'Wrong worktree detail');
+    return project;
+  }
   function connections(connected) {
     page('settings');
     for (const client of clients) {
@@ -105,7 +114,10 @@ async function verifyDashboard() {
         el.textContent.includes(path), 'Wrong checkout in review');
       const added = await press('project-approve');
       const p = added.projects.find(row => row.root === path);
-      assert(p && !$('project-open-' + p.id), 'Unexpected environment before startup');
+      assert(p && p.state === 'sleeping' && !p.url && p.wake_url?.startsWith('https://'),
+        'Expected a sleeping worktree with a signed address');
+      assert(el.querySelector('[data-worktree-action="open-' + p.id + '"]')?.textContent === p.wake_url,
+        'Missing worktree address before startup');
     }
     connections(false);
     for (const client of clients) await press('project-' + client, 'Connect');
@@ -114,9 +126,8 @@ async function verifyDashboard() {
   }
   if (initial.codex || initial.claude) {
     connections(true);
-    page('environments');
     for (const path of paths) {
-      const id = projectsData.projects.find(row => row.root === path).id;
+      const {id} = manage(path);
       const ready = await waitForJob(await press('project-start-' + id), path);
       await checkAndOpen(ready);
     }
@@ -126,8 +137,7 @@ async function verifyDashboard() {
     return; // Python verifies both registrations and grants are gone.
   }
   connections(false);
-  page('environments');
-  await checkAndOpen(projectsData.projects.find(row => row.root === paths[0]));
+  await checkAndOpen(manage(paths[0]));
 }
 
 verifyDashboard().then(() => window.ipc.postMessage('test-end passed'))

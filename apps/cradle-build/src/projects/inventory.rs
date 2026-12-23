@@ -458,12 +458,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires an installed, running Cradle with a ready Compose checkout"]
+    #[ignore = "requires a ready Compose checkout, see test-desktop-controls.py --inventory"]
     async fn installed_dashboard_lists_the_active_environment_and_its_containers() {
-        let data = dashboard(Path::new(
-            "/Applications/Cradle.app/Contents/Helpers/devstack-mcp",
-        ))
-        .await;
+        let bridge = std::env::var_os("CRADLE_TEST_BRIDGE")
+            .expect("Choose a running helper explicitly with CRADLE_TEST_BRIDGE");
+        let data = dashboard(Path::new(&bridge)).await;
         assert!(!data.contains_key("unavailable"));
         let project = data["projects"]
             .as_array()

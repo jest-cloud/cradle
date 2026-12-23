@@ -79,13 +79,13 @@ The Cradle menu offers two ways to quit. Review the active environments and any 
 After building, run the following commands with both pinned archives in `dist/state/cache` as `dmx.tgz` and `dmx-guest-0.5.0.tar.gz`. The last three tests need existing local HTTPS trust and the Python dependencies for the [contract checks](../tools/test.py).
 
 ```sh
-python3 tools/test-runtime-setup.py dist/state/cache/dmx.tgz
-python3 tools/test-desktop-controls.py dist/state/cache/dmx.tgz
-python3 tools/test-offline-start.py dist/state/cache/dmx.tgz
-python3 tools/test-engine-memory.py
+tools/serial python3 tools/test-runtime-setup.py dist/state/cache/dmx.tgz
+tools/serial python3 tools/test-desktop-controls.py dist/state/cache/dmx.tgz --inventory
+tools/serial python3 tools/test-offline-start.py dist/state/cache/dmx.tgz
+tools/serial python3 tools/test-engine-memory.py
 ```
 
-The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
+The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) uses the disposable helper to verify live dashboard container ownership, includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
 
 The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It checks the CPU count, compares the running dmx ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
 
@@ -107,8 +107,8 @@ For [agent registration](../contract/MCP.md#adding-a-checkout), choose the real 
 Run the following checks with the Python dependencies for the contract tests. They use disposable Git checkouts, managers and synthetic client grants.
 
 ```sh
-python3 tools/test-detached-inputs.py
-python3 tools/test-client-scope.py
+tools/serial python3 tools/test-detached-inputs.py
+tools/serial python3 tools/test-client-scope.py
 ```
 
 The [client scope test](../tools/test-client-scope.py) refused root aliases, symlinked app and parent directories, unapproved targets, shared-service logs, mismatched service names, a raw command field, another grant’s plan and a plan for another checkout. Neither client grant could use desktop-only manager methods. Rotating one grant blocked that client and left its peer working. A symlink in place of a grant file was refused.

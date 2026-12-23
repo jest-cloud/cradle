@@ -3,6 +3,7 @@
 import dmx_test
 import argparse
 import json
+import os
 import runpy
 import shutil
 import subprocess as sp
@@ -13,7 +14,25 @@ from pathlib import Path
 compose = runpy.run_path(str(Path(__file__).with_name("test-compose.py")))
 
 
-def exercise(binary, archive):
+def inventory_test():
+    # Compile before starting the VM. Cargo's binary path includes a build hash.
+    artifacts = sp.check_output(
+        [
+            "cargo", "test", "--release", "--locked", "-p", "cradle-build",
+            "--bin", "cradle-build", "--no-run", "--message-format=json",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+    )
+    (binary,) = [
+        v["executable"]
+        for v in map(json.loads, artifacts.splitlines())
+        if v.get("executable") and v["target"]["name"] == "cradle-build"
+    ]
+    return binary
+
+
+def exercise(binary, archive, inventory=None):
     root = Path(tempfile.mkdtemp(prefix="cradle-ui-", dir="/private/tmp"))
     print("Disposable test root", root, flush=True)
     exe = root / "devstack-mcp"
@@ -57,7 +76,7 @@ def exercise(binary, archive):
                 break
             time.sleep(0.05)
         assert daemon.poll() is None and (state / "cradle.sock").exists()
-        for name in ("ledger", "letters", "broken"):
+        for name in ("ledger", "letters", "broken", "limited"):
             path = root / name
             compose["fixture"](path)
             spec = path / "compose.yaml"
@@ -66,6 +85,11 @@ def exercise(binary, archive):
             web["command"][2] = (
                 "console.log('ready credential=secret-marker');" + web["command"][2]
             )
+            if name == "limited":
+                # Touch more memory than this private service may use. The
+                # engine's OOM flag must take precedence over a failed probe.
+                web["mem_limit"] = "64m"
+                web["command"][2] = "globalThis.load=Buffer.alloc(192*1024*1024,7);" + web["command"][2]
             web["healthcheck"] = {
                 "test": [
                     "CMD",
@@ -81,15 +105,31 @@ def exercise(binary, archive):
             key = view["id"]
             ids.append(key)
             bridge("--start", path)
-            wait(key, "failed" if name == "broken" else "ready")
+            failure = name in ("broken", "limited")
+            entry = wait(key, "failed" if failure else "ready")
+            if name == "limited":
+                assert "ran out of memory" in entry["latest_event"] and not entry.get("url")
             print(
-                "Started" if name != "broken" else "Expected startup failure",
+                "Expected startup failure" if failure else "Started",
                 name,
                 flush=True,
             )
-        selected, peer, broken = ids
-        check = bridge("--diagnose", broken)
-        assert check["first"] == "web" and check["rolled_back"], check
+        selected, peer, broken, limited = ids
+        if inventory:
+            result = sp.check_output(
+                [
+                    inventory, "--ignored", "--nocapture", "--exact",
+                    "projects::inventory::tests::installed_dashboard_lists_the_active_environment_and_its_containers",
+                ],
+                env=dict(os.environ, CRADLE_TEST_BRIDGE=str(exe)),
+                text=True,
+                timeout=90,
+            )
+            assert "1 passed" in result, result
+            print(result, flush=True)
+        for key in (broken, limited):
+            check = bridge("--diagnose", key)
+            assert check["first"] == "web" and check["rolled_back"], check
         first, second = row(selected)["url"], row(peer)["url"]
         original = compose["probe"](first)[0]
         other = compose["probe"](second)[0]
@@ -172,5 +212,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("dist/devstack-mcp"))
+    parser.add_argument("--inventory", action="store_true", help="Also test live dashboard attribution")
     options = parser.parse_args()
-    exercise(options.binary, options.archive)
+    exercise(options.binary, options.archive, inventory_test() if options.inventory else None)
