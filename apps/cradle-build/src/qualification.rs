@@ -163,7 +163,7 @@ fn with_load(
     load
 }
 pub fn sample(quick: bool) -> Result<()> {
-    let home = std::env::var("LIGHTER_HOME")?;
+    let home = std::env::var("DMX_HOME")?;
     ensure!(
         std::env::var("DOCKER_HOST")? == format!("unix://{home}/docker.sock")
             && !home.is_empty()
@@ -172,15 +172,8 @@ pub fn sample(quick: bool) -> Result<()> {
     ensure!(
         docker(&["network", "inspect", "-f", "{{.Name}}", "cradle-bench-b"])? == "cradle-bench-b"
     );
-    let pid = std::fs::read_to_string(format!("{home}/lighter.pid"))?
-        .trim()
-        .to_string();
-    let mut ids = vec![pid.parse()?];
-    for p in cmd("/usr/bin/pgrep", &["-P", &pid])?.lines() {
-        ids.push(p.parse()?);
-    }
-    ids.sort();
-    ids.dedup();
+    let pid = cradle_engine::machine::Machine::pid(std::path::Path::new(&home))?;
+    let ids = vec![pid];
     let addr = docker(&["port", "bench-main", "8080"])?;
     let steady = probe(&addr)?;
     let first: serde_json::Value = serde_json::from_str(&steady)?;
@@ -198,10 +191,10 @@ pub fn sample(quick: bool) -> Result<()> {
         data.trial = trial;
         eprintln!("Trial {trial} baseline");
         data.measure("base", if quick { 0 } else { 30 })?;
-        let marker = with_load(&data, pid.parse()?, &first, quick, None)?;
+        let marker = with_load(&data, pid, &first, quick, None)?;
         eprintln!("Trial {trial} recovering");
         data.measure("recovery", if quick { 12 } else { 120 })?;
-        with_load(&data, pid.parse()?, &first, quick, Some(marker))?;
+        with_load(&data, pid, &first, quick, Some(marker))?;
         eprintln!(
             "Survivors: {}",
             docker(&[

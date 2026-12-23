@@ -59,14 +59,14 @@ Open Cradle. For a build from source, open **Cradle Build.app** in the local `di
 2. Choose **Start sandbox** to run three disposable environments. Ledger and Letters should share a PDF process. The Ledger invoices branch should use its own renderer.
 3. Select **Sleep** beside invoices. The service count should drop from ten to seven. **Probe** either remaining environment to see the verified HTTPS response and process IDs.
 4. **Wake** invoices. The private renderer gets a new process. The shared renderer keeps its old identity. **Stop all** ends the sandbox. From Projects, use **Stop sandbox** in the header.
-5. Under **Developer tools**, **Run local test** uses Rust processes. **Test in Lighter** asks before starting a temporary VM. Choose **View last run** to revisit the latest result. No test worker stays running after the test.
+5. Under **Developer tools**, **Run local test** uses Rust processes. **Test in dmx** asks before starting a temporary VM. Choose **View last run** to revisit the latest result. No test worker stays running after the test.
 6. **View study** opens five recorded memory trials. **Repeat study** asks for confirmation and takes about 18 minutes. Each trial holds 1 GiB in a test container. New results last for the current session.
 
 The sandbox uses a private trust root held in memory. The app verifies its own HTTPS probes. Ordinary browsers have no trust entry for these lab addresses. No Keychain change is needed.
 
 ## What runs
 
-The native test, live sandbox and recorded study work offline. A new VM test needs the Docker CLI in Homebrew or `/usr/local/bin`, an internet connection and available disk space for a temporary VM. Each run downloads [Lighter 0.13.11](https://github.com/fieldwork-ai/lighter/releases/tag/v0.13.11), checks the release hash and Apple signatures, and uses an isolated Docker socket and configuration. Default filesystem shares and hardware accelerators are disabled. The lab stops its own VM and removes the temporary files on completion, cancellation or normal close. Avoid force-quitting during VM work.
+The native test, live sandbox and recorded study work offline. A new VM test needs the Docker CLI in Homebrew or `/usr/local/bin`, available disk space and an internet connection for uncached downloads. Each run reuses or downloads [dmx 0.5.0](https://github.com/cothis/dmx/releases/tag/v0.5.0), and its Linux guest, verifies both hashes and the CLI’s Apple signature, and uses an isolated Docker socket and configuration. No Mac folders are shared. The lab stops its own VM and removes the temporary files on completion, cancellation or normal close. Avoid force-quitting during VM work.
 
 All routes use real TLS. The Rust fixtures return service identities over HTTP to prove which dependencies answered. The Linux test also exercises Docker network aliases and a named volume. The fixtures stand in for a PDF renderer, a database and a cache. They don’t store data the way real ones do.
 
@@ -79,7 +79,7 @@ The built-in test uses embedded configurations, path changes and Compose models.
 | [apps/cradle-build](apps/cradle-build) | Rust desktop controller, local WebKit view, test client and memory harness |
 | [apps/devstack-mcp](apps/devstack-mcp) | Local manager, worktree enrollment, environments, HTTPS routing, resource reporting and agent bridge |
 | [crates/core](crates/core) | Dependency placement, private overrides, leases, review holds, sleep and wake |
-| [crates/engine](crates/engine) | Native test workers, scoped Lighter lifecycle, container and memory operations |
+| [crates/engine](crates/engine) | Native test workers, scoped dmx lifecycle, container and memory operations |
 | [crates/gateway](crates/gateway) | Loopback HTTPS, per-host certificates and WebSocket routing |
 | [fixtures/service](fixtures/service) | Dependency-free Rust responder for a minimal Linux ARM64 image |
 | [examples](examples) | Ledger and Letters projects, provider catalog and client configuration examples |
@@ -134,11 +134,11 @@ tools/serial cargo clippy --workspace --all-targets --locked --release -- -D war
 "dist/Cradle Build.app/Contents/MacOS/cradle-build" --ui-test
 ```
 
-Install the matching `aarch64-unknown-linux-musl` standard library for container builds. On the tested Rust version the bundle script can stage it under the Cargo target directory and verify its checksum automatically. Plain Cargo builds work in local-only mode if the Linux target is absent. After running the bundle script, append `-- --include-ignored` to the Cargo test command for the network-dependent Lighter test. The build detects the staged standard library. Set `CRADLE_GUEST_SYSROOT` for an alternate location.
+Install the matching `aarch64-unknown-linux-musl` standard library for container builds. On the tested Rust version the bundle script can stage it under the Cargo target directory and verify its checksum automatically. Plain Cargo builds work in local-only mode if the Linux target is absent. After running the bundle script, append `-- --include-ignored` to the Cargo test command for the network-dependent dmx test. The build detects the staged standard library. Set `CRADLE_GUEST_SYSROOT` for an alternate location.
 
 Use Python 3.11 or newer with [the validation dependencies](tools/requirements.txt) for `python3 tools/test.py`. Regenerate the MCP JSON examples and schemas with `python3 tools/contracts.py`. Run both from the repository root.
 
-To verify project settings and worktree discovery without a VM, run `tools/serial python3 tools/test-project-environments.py` after building. For the following end-to-end tests, use a Mac with trusted local HTTPS, a cached Lighter archive in `dist/state/cache` and the Docker CLI. Each test uses disposable repositories and its own private engine. Run one at a time.
+To verify project settings and worktree discovery without a VM, run `tools/serial python3 tools/test-project-environments.py` after building. For the following end-to-end tests, use a Mac with trusted local HTTPS, both dmx archives in `dist/state/cache` (`dmx.tgz` and `dmx-guest-0.5.0.tar.gz`) and the Docker CLI. Each test uses disposable repositories and its own private engine. Run one at a time.
 
 ```sh
 tools/serial python3 tools/test-project-upgrade.py

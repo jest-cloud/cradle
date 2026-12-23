@@ -1,9 +1,10 @@
 """E02/E07/E10. Exercise Compose start recovery and admission in a disposable manager.
 
-Run with tools/requirements.txt, a built devstack-mcp, Lighter prerequisites
+Run with tools/requirements.txt, a built devstack-mcp, dmx prerequisites
 and existing trusted HTTPS. No host enrollments, grants or Docker contexts.
 """
 
+import dmx_test
 import argparse
 import functools
 import json
@@ -242,7 +243,7 @@ def run(
     state.mkdir(mode=0o700)
     if cache.is_file():
         (state / "cache").mkdir()
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     (state / "codex.grant").touch(mode=0o600, exist_ok=False)
     (state / "codex.grant").write_text("grant_" + secrets.token_hex(24))
     live, joining = root / "ledger", root / "letters"
@@ -352,7 +353,7 @@ def run(
                 try:
                     running = docker("ps", "-q", "--filter", "name=" + name)
                 except sp.CalledProcessError:
-                    # Lighter creates the Unix socket while Docker is booting.
+                    # dmx creates the Unix socket while Docker is booting.
                     if ready:
                         raise
                     time.sleep(0.2)
@@ -378,7 +379,7 @@ def run(
         a, b = enroll(live), enroll(joining)
         if pressure_seconds or reclaim:
             host = runpy.run_path(str(ROOT / "tools/test-catalog-memory.py"))["host"]
-            assert cache.is_file(), "Use the local Lighter cache"
+            assert cache.is_file(), "Use the local dmx cache"
         if reclaim:
             check_host = functools.partial(check_reclaim_host, root, host)
             check_host(starting=True)
@@ -825,19 +826,8 @@ def run(
             daemon.wait(20)
         if socket.exists():
             # Only this disposable test's verified launcher and engine.
-            (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
-            sp.run(
-                [launcher, "stop"],
-                cwd=root,
-                check=True,
-                timeout=60,
-                env={
-                    "HOME": str(root),
-                    "LIGHTER_HOME": str(engine),
-                    "PATH": "/usr/bin:/bin",
-                },
-            )
-        if not socket.exists() and not (engine / "lighter.pid").exists():
+            dmx_test.stop_engine(engine)
+        if not socket.exists() and not (engine / "dmx.sock").exists():
             shutil.rmtree(root)
 
 
@@ -845,7 +835,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=ROOT / "dist/devstack-mcp")
     parser.add_argument(
-        "--cache", type=Path, default=ROOT / "dist/state/cache/lighter.tgz"
+        "--cache", type=Path, default=ROOT / "dist/state/cache/dmx.tgz"
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(

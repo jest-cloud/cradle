@@ -4,6 +4,7 @@ Uses the existing trusted HTTPS authority. Pass --policy-only to exercise only
 desktop approval and MCP refusals without starting a VM.
 """
 
+import dmx_test
 import argparse
 import json
 import runpy
@@ -137,10 +138,7 @@ def exercise(lab, args):
 
     if args.cache.is_file():
         (lab.state / "cache").mkdir(exist_ok=True)
-        shutil.copyfile(args.cache, lab.state / "cache/lighter.tgz")
-        builder = args.cache.with_name("docker-buildx")
-        if builder.is_file():
-            shutil.copy2(builder, lab.state / "cache/docker-buildx")
+        dmx_test.cache_runtime(args.cache, lab.state)
     b.call("start", denied="STALE_PLAN", plan_id=stale["plan_id"], request_id=fresh())
 
     def start(client):
@@ -229,19 +227,8 @@ def run(args):
             lab.daemon.terminate()
             lab.daemon.wait(30)
         if (engine / "docker.sock").exists():
-            (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
-            sp.run(
-                [launcher, "stop"],
-                cwd=root,
-                timeout=60,
-                check=True,
-                env={
-                    "HOME": str(root),
-                    "LIGHTER_HOME": str(engine),
-                    "PATH": "/usr/bin:/bin",
-                },
-            )
-        if not any((engine / file).exists() for file in ("docker.sock", "lighter.pid")):
+            dmx_test.stop_engine(engine)
+        if not any((engine / file).exists() for file in ("docker.sock", "dmx.sock")):
             shutil.rmtree(root)
 
 
@@ -249,6 +236,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--policy-only", action="store_true")
     parser.add_argument(
-        "--cache", type=Path, default=base / "dist/state/cache/lighter.tgz"
+        "--cache", type=Path, default=base / "dist/state/cache/dmx.tgz"
     )
     run(parser.parse_args())

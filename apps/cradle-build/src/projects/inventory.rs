@@ -2,7 +2,7 @@
 //! The dashboard never sends container IDs or engine commands back to Rust.
 use anyhow::Result;
 use cradle_engine::usage::{
-    Container, Meter, configured_services, lighter_footprint, visible_services,
+    Container, Meter, configured_services, dmx_footprint, visible_services,
 };
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
@@ -151,7 +151,7 @@ async fn measure(engine: &Path, projects: &[Value]) -> Result<Value> {
             }
         }),
         meter.writable_bytes(),
-        lighter_footprint(engine),
+        dmx_footprint(engine),
         timeout(limit, meter.image_sizes())
     );
     let images = images.ok().and_then(Result::ok).unwrap_or_default();

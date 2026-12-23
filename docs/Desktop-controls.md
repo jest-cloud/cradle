@@ -18,12 +18,14 @@ Open **Projects → Containers** and choose a repository. Scroll the table, filt
 
 On a Mac with Apple silicon, open **Show Cradle → Projects → Settings**. New managers open Settings when the runtime is missing.
 
-1. Choose **Set up Lighter** for the free download or **Use local archive** for an existing copy of [Lighter 0.13.11 for Apple silicon](https://github.com/fieldwork-ai/lighter/releases/tag/v0.13.11). Review the download sources. **Cancel** leaves the cache unchanged.
-2. Confirm installation. If needed, Cradle downloads the [Docker command line client](https://download.docker.com/mac/static/stable/aarch64/) and mkcert 1.4.4 into this manager’s private cache. Cradle verifies the download, unpacks Lighter once for this version, checks the Apple signatures and guest files, then tests Docker in a temporary VM. **Check readiness** repeats the test using the installed files.
-3. Check the private socket address and the Docker version from the last successful test. **Other local contexts** lists detected local Docker sockets for reference. Cradle requires an isolated Lighter VM and keeps existing Docker contexts and services untouched.
+1. Choose **Set up dmx** for the free download or **Use local archive** for an existing copy of [dmx 0.5.0 for Apple silicon](https://github.com/cothis/dmx/releases/tag/v0.5.0). For local setup, put `dmx-0.5.0-darwin-arm64.tar.gz` and `dmx-guest-0.5.0.tar.gz` in one folder and select the first file. Review the download sources. **Cancel** leaves the cache unchanged.
+2. Confirm installation. If needed, Cradle downloads the [Docker command line client](https://download.docker.com/mac/static/stable/aarch64/) and mkcert 1.4.4 into this manager’s private cache. Cradle verifies the download, unpacks dmx once for this version, checks the CLI’s Apple signature and the guest files, then tests Docker in a temporary VM. **Check readiness** repeats the test using the installed files.
+3. Check the private socket address and the Docker version from the last successful test. **Other local contexts** lists detected local Docker sockets for reference. Cradle requires an isolated dmx VM and keeps existing Docker contexts and services untouched.
 4. On the host, approve **Set up HTTPS** separately if needed. Each linked Cradle build has its own runtime cache. The primary installation controls HTTPS trust and client connections.
 
-Each manager keeps its own Lighter installation separate from your VM disk. Older installations unpack the cached archive on the first start or reconnect. Subsequent starts verify and reuse those files. Cradle keeps the archive for offline repair. If the installed files are damaged while the engine is running, stop the engine before repairing them with **Check readiness**.
+Each manager keeps its own dmx installation separate from your VM disk. Each start verifies the installed CLI and guest files. Cradle keeps both archives for offline repair. If the installed files are damaged while the engine is running, stop the engine before repairing them with **Check readiness**.
+
+A manager with a Lighter disk needs a separate, fresh manager for dmx. Cradle leaves the old disk intact and does not import its images or volumes.
 
 For offline use, run each environment once while connected so that images and dependencies are cached. A new image, changed dependency or network-dependent application can still require connectivity.
 
@@ -70,18 +72,18 @@ The Cradle menu offers two ways to quit. Review the active environments and any 
 
 ## Isolated verification
 
-After building, run the following commands with a preloaded copy of the pinned Lighter release. The last three tests need existing local HTTPS trust and the Python dependencies for the [contract checks](../tools/test.py).
+After building, run the following commands with both pinned archives in `dist/state/cache` as `dmx.tgz` and `dmx-guest-0.5.0.tar.gz`. The last three tests need existing local HTTPS trust and the Python dependencies for the [contract checks](../tools/test.py).
 
 ```sh
-python3 tools/test-runtime-setup.py dist/state/cache/lighter.tgz
-python3 tools/test-desktop-controls.py dist/state/cache/lighter.tgz
-python3 tools/test-offline-start.py dist/state/cache/lighter.tgz
+python3 tools/test-runtime-setup.py dist/state/cache/dmx.tgz
+python3 tools/test-desktop-controls.py dist/state/cache/dmx.tgz
+python3 tools/test-offline-start.py dist/state/cache/dmx.tgz
 python3 tools/test-engine-memory.py
 ```
 
 The [setup test](../tools/test-runtime-setup.py) uses temporary state and the installed system command line tools. The [controls test](../tools/test-desktop-controls.py) includes a deliberately failing readiness command and checks the surviving environment after a private replacement. The [offline test](../tools/test-offline-start.py) preloads a Compose app, stops its manager and starts a new one under a macOS sandbox that denies external IP connections. It checks that a separate Docker context stays selected and its socket receives no connections.
 
-The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It checks the CPU count, compares the running Lighter ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
+The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose checkouts. It checks the CPU count, compares the running dmx ceiling with Docker’s current memory, rejects a live resize, restarts on the same disk and checks cold and cached dependency costs. Leave at least 10 GiB free throughout the run, including room for VM startup files and downloaded images.
 
 ### Local evidence on 18 December 2026
 

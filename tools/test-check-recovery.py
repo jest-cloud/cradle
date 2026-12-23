@@ -1,10 +1,11 @@
 """Crash a disposable manager during a reviewed check. Requires
-tools/requirements.txt, the normal Lighter prerequisites and already trusted
+tools/requirements.txt, the normal dmx prerequisites and already trusted
 local HTTPS.
 Run from this checkout after building devstack-mcp. No client configuration,
 project approvals, Docker contexts or trust settings from the host are changed.
 """
 
+import dmx_test
 import argparse
 import json
 import runpy
@@ -94,7 +95,7 @@ def run(binary, cache, timeout):
     state.mkdir(mode=0o700)
     if cache.is_file():
         (state / "cache").mkdir()
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     for client in ("codex", "claude"):
         (state / (client + ".grant")).touch(mode=0o600, exist_ok=False)
         (state / (client + ".grant")).write_text("grant_" + secrets.token_hex(24))
@@ -329,7 +330,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=ROOT / "dist/devstack-mcp")
     parser.add_argument(
-        "--cache", type=Path, default=ROOT / "dist/state/cache/lighter.tgz"
+        "--cache", type=Path, default=ROOT / "dist/state/cache/dmx.tgz"
     )
     parser.add_argument(
         "--timeout",

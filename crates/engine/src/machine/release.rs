@@ -10,12 +10,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const DIRECTORY: &str = "lighter-0.13.11";
-const CLI: &str = "bin/lighter";
-const BUNDLE: &str = "share/lighter/lighter.app";
-// SHA-256 of Contents/Resources/release.json in the pinned archive. This
-// binds the signed bundle and its external guest files to this exact release.
-const MANIFEST: &str = "a15169b054ff6f5e7ee56ba1f609f58a1b8b2a0d82a5108d1cbf2528d5449573";
+const DIRECTORY: &str = "dmx-0.5.0";
+const CLI: &str = "dmx";
+const CLI_SHA: &str = "9e88c4454259ebf261b29d3ea5da6c3d4d1a90a19860c364635e6e5a3395b02a";
+pub const GUEST_RELEASE: &str =
+    "https://github.com/cothis/dmx/releases/download/v0.5.0/dmx-guest-0.5.0.tar.gz";
+pub const GUEST_ARCHIVE: &str = "dmx-guest-0.5.0.tar.gz";
+pub const GUEST_DIGEST: &str = "11b4b63b58488c3acac15c06e20c2b2fdafb4fd360b52ca6fdd75d8476e0af8f";
+// Match the CLI's GuestPin.swift. dmx checks the manifest at boot. Verify
+// the kernel, initramfs and Docker image as well before handing it the VM.
+const BOOT_FILES: [(&str, &str); 4] = [
+    (
+        "Image",
+        "fa487e1461eac6012fb5c43281b815e36cfea99d4f4ce4ed30498811f7650bf3",
+    ),
+    (
+        "initramfs.gz",
+        "d2ce5c3764ecf43f92c5ae1a5dd8be52eb5f52033b641b6c6ce53c5b05bb831e",
+    ),
+    (
+        "docker.img",
+        "84589344b5e025fb0a2841a215554ea18861ac26add7e5fb98ce9e67fb03097d",
+    ),
+    (
+        "manifest.json",
+        "5d67938b21c137a00b8c8c67c06f434a99c2fce69618ee99d48a8e6115e702a2",
+    ),
+];
 
 /// Stream the file so checking a cached download or disk image never
 /// requires loading the whole file into the manager's memory.
@@ -44,7 +65,7 @@ fn payload_sha256(path: &Path) -> Result<String> {
             && meta.nlink() == 1
             && meta.mode() & 0o022 == 0
             && meta.len() <= 2 * 1024 * 1024 * 1024,
-        "Expected a private Lighter file"
+        "Expected a private dmx file"
     );
     file_sha256(path)
 }
@@ -62,7 +83,24 @@ fn check_directory(dir: &Path) -> Result<()> {
     let meta = dir.symlink_metadata()?;
     ensure!(
         meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
-        "Expected a private Lighter directory"
+        "Expected a private dmx directory"
+    );
+    Ok(())
+}
+
+fn verify_guest(guest: &Path) -> Result<()> {
+    check_directory(guest)?;
+    for (name, hash) in BOOT_FILES {
+        ensure!(
+            payload_sha256(&guest.join(name))? == hash,
+            "Unexpected dmx guest file: {name}"
+        );
+    }
+    // Cradle owns guest updates. An upstream download receipt could cause
+    // dmx to replace the guest on its own at startup.
+    ensure!(
+        !guest.join("release.json").try_exists()?,
+        "Unexpected guest receipt"
     );
     Ok(())
 }
@@ -70,104 +108,116 @@ fn check_directory(dir: &Path) -> Result<()> {
 impl Machine {
     fn verify_release(&self, root: &Path) -> Result<()> {
         check_directory(root)?;
-        for dir in ["bin", "share", "share/lighter", BUNDLE] {
-            check_directory(&root.join(dir))?;
-        }
-        let contents = root.join(BUNDLE).join("Contents");
-        check_directory(&contents)?;
-        check_directory(&contents.join("Resources"))?;
-        let cli = root.join(CLI).symlink_metadata()?;
+        let cli = root.join(CLI);
         ensure!(
-            cli.is_file() && cli.mode() & 0o100 != 0,
-            "Invalid Lighter CLI"
+            cli.symlink_metadata()?.mode() & 0o100 != 0 && payload_sha256(&cli)? == CLI_SHA,
+            "Unexpected dmx executable"
         );
-        for (item, identifier) in [(CLI, "lighter"), (BUNDLE, "dev.lighter.machine")] {
-            let policy = format!(
-                "=anchor apple generic and identifier \"{identifier}\" and certificate leaf[subject.OU] = \"N7N6BNF95K\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-            );
-            let path = root.join(item);
+        self.run("/usr/bin/codesign", &[
+            "--verify", "--deep", "--strict", "-R",
+            "=anchor apple generic and identifier \"dmx\" and certificate leaf[subject.OU] = \"V4YA23448U\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+            cli.to_str().context("Invalid runtime path")?,
+        ])?;
+        verify_guest(&root.join("guest"))
+    }
+
+    fn extract(
+        &self,
+        local: Option<&Path>,
+        url: &str,
+        digest: &str,
+        dest: &Path,
+        files: &[&str],
+    ) -> Result<()> {
+        let archive = self.base().join("release.tar.gz");
+        if let Some(local) = local {
+            let meta = local
+                .symlink_metadata()
+                .with_context(|| format!("Missing archive {}", local.display()))?;
+            ensure!(meta.is_file() && meta.len() <= 150_000_000);
+            fs::copy(local, &archive)?;
+        } else {
             self.run(
-                "/usr/bin/codesign",
+                "/usr/bin/curl",
                 &[
-                    "--verify",
-                    "--deep",
-                    "--strict",
-                    "-R",
-                    &policy,
-                    path.to_str().context("Invalid runtime path")?,
+                    "-q",
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--max-time",
+                    "150",
+                    "--connect-timeout",
+                    "15",
+                    "--max-filesize",
+                    "150000000",
+                    "--output",
+                    "release.tar.gz",
+                    url,
                 ],
             )?;
         }
-        let manifest = contents.join("Resources/release.json");
-        let meta = manifest.symlink_metadata()?;
-        ensure!(meta.is_file() && meta.len() <= 65536);
-        let bytes = fs::read(manifest)?;
         ensure!(
-            hex(digest::digest(&digest::SHA256, &bytes)) == MANIFEST,
-            "Unexpected Lighter manifest"
+            file_sha256(&archive)? == digest,
+            "Unexpected release checksum"
         );
-        let release: serde_json::Value = serde_json::from_slice(&bytes)?;
-        for name in [
-            CLI,
-            "share/lighter/Image",
-            "share/lighter/kernel.version",
-            "share/lighter/rootfs.ext4",
-        ] {
-            ensure!(
-                release["files"][name] == payload_sha256(&root.join(name))?,
-                "Unexpected Lighter file: {name}"
-            );
-        }
+        let mut args = vec![
+            "-xzf",
+            "release.tar.gz",
+            "-C",
+            dest.to_str().context("Invalid staging path")?,
+        ];
+        args.extend_from_slice(files);
+        self.run("/usr/bin/tar", &args)?;
+        fs::remove_file(archive)?;
         Ok(())
     }
 
     fn unpack(&self, cached: Option<&Path>, destination: &Path) -> Result<PathBuf> {
-        let archive = self.base().join("release.tar.gz");
-        match cached {
-            Some(local) => {
-                std::fs::copy(local, &archive)?;
-            }
-            None => {
-                self.run(
-                    "/usr/bin/curl",
-                    &[
-                        "-q",
-                        "-fsSL",
-                        "--proto",
-                        "=https",
-                        "--proto-redir",
-                        "=https",
-                        "--max-time",
-                        "150",
-                        "--connect-timeout",
-                        "15",
-                        "--max-filesize",
-                        "150000000",
-                        "--output",
-                        "release.tar.gz",
-                        RELEASE,
-                    ],
-                )?;
-            }
-        }
-        ensure!(
-            file_sha256(&archive)? == DIGEST,
-            "Unexpected release checksum"
-        );
-        // The mostly empty 2 GiB guest filesystem must stay sparse.
-        self.run(
-            "/usr/bin/tar",
-            &[
-                "-xSzf",
-                "release.tar.gz",
-                "-C",
-                destination.to_str().context("Invalid staging path")?,
-            ],
-        )?;
-        fs::remove_file(archive)?;
         let root = destination.join(DIRECTORY);
+        let guest = root.join("guest");
+        fs::create_dir_all(&guest)?;
+        self.extract(
+            cached,
+            RELEASE,
+            DIGEST,
+            &root,
+            &[CLI, "LICENSE", "THIRD_PARTY.md"],
+        )?;
+        let archive = cached.map(|p| p.with_file_name(GUEST_ARCHIVE));
+        self.extract(archive.as_deref(), GUEST_RELEASE, GUEST_DIGEST, &guest, &[])?;
         self.verify_release(&root)?;
         Ok(root)
+    }
+
+    // dmx looks for its boot files in DMX_HOME/guest. Give each machine
+    // private copies once, and never replace a running VM's boot files.
+    pub(super) fn prepare_guest(&self, create: bool) -> Result<()> {
+        let storage = self.storage();
+        let guest = storage.join("guest");
+        if guest.try_exists()? || !create {
+            return verify_guest(&guest);
+        }
+        ensure!(
+            !storage.join("data.img").try_exists()? && !Self::active(&storage)?,
+            "Existing engine disk has no verified dmx guest"
+        );
+        let src = self
+            .dmx
+            .parent()
+            .context("Missing dmx installation")?
+            .join("guest");
+        let stage = tempfile::tempdir_in(&storage)?;
+        for (name, _) in BOOT_FILES {
+            let file = stage.path().join(name);
+            fs::copy(src.join(name), &file)?;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
+        }
+        verify_guest(stage.path())?;
+        fs::rename(stage.path(), guest)?;
+        Ok(())
     }
 
     pub(super) fn release(
@@ -198,13 +248,13 @@ impl Machine {
         if self.verify_release(&root).is_ok() {
             return Ok(cli);
         }
-        // Legacy installations have only the archive. Also use it to repair
+        // A preloaded cache may have just the archives. Also use it to repair
         // a damaged installation, without disturbing an active machine.
         let existing = match root.symlink_metadata() {
             Ok(meta) => {
                 ensure!(
                     meta.is_dir(),
-                    "Unexpected file at the Lighter installation path"
+                    "Unexpected file at the dmx installation path"
                 );
                 true
             }
@@ -221,7 +271,7 @@ impl Machine {
             };
             ensure!(
                 !Self::active(&engine)?,
-                "Stop the engine before repairing Lighter"
+                "Stop the engine before repairing dmx"
             );
         }
         let staging = tempfile::tempdir_in(&cache)?;
@@ -275,14 +325,15 @@ mod tests {
         fs::create_dir_all(&root)?;
         let prior = root.join("original");
         fs::write(&prior, "keep")?;
-        let archive = cache.join("lighter.tgz");
+        let archive = cache.join("dmx.tgz");
         fs::write(&archive, "invalid")?;
         // Simulate the disposable readiness VM checking the real cache.
         let vm = Machine {
             dir: Some(tempfile::tempdir_in(dir.path())?),
             storage: Some(dir.path().join("staging/engine")),
             docker: PathBuf::new(),
-            lighter: PathBuf::new(),
+            dmx: PathBuf::new(),
+            pid: None,
             started: false,
             volume: std::sync::Mutex::new(None),
         };
@@ -291,7 +342,7 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        let live = storage.join("lighter.pid");
+        let live = storage.join("dmx.sock");
         fs::write(&live, "1")?;
         assert!(check().contains("Stop the engine"));
         fs::remove_file(live)?;

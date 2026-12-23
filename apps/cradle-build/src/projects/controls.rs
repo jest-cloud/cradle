@@ -9,7 +9,7 @@ pub(super) async fn setup(action: &str) -> Result<&'static str> {
         let out = Command::new("/usr/bin/osascript")
             .args([
                 "-e",
-                r#"POSIX path of (choose file with prompt "Choose lighter-0.13.11-arm64.tar.gz")"#,
+                r#"POSIX path of (choose file with prompt "Choose dmx-0.5.0-darwin-arm64.tar.gz")"#,
             ])
             .output()
             .await?;
@@ -21,7 +21,7 @@ pub(super) async fn setup(action: &str) -> Result<&'static str> {
         args.push(selected.trim_end_matches('\n'));
     }
     let result = call(&args).await?;
-    ensure!(result["ok"] == true, "Could not verify Lighter.");
+    ensure!(result["ok"] == true, "Could not verify dmx.");
     Ok("Runtime check passed. The test VM has stopped. Check local HTTPS before adding a checkout.")
 }
 

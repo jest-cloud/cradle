@@ -1,5 +1,6 @@
 """Exercise a private manager on a Mac with existing trust. No trust or desktop client edits."""
 
+import dmx_test
 import argparse
 import json
 import runpy
@@ -19,7 +20,7 @@ def exercise(binary, archive):
     shutil.copy2(binary, exe)
     state = root / "state"
     (state / "cache").mkdir(parents=True)
-    shutil.copyfile(archive, state / "cache/lighter.tgz")
+    dmx_test.cache_runtime(archive, state)
     (root / ".cradle-worktree").touch()
     daemon = sp.Popen([exe, "--daemon"])
     ids = []

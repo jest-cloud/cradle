@@ -61,7 +61,8 @@ pub fn readiness(state: &Path) -> Value {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|p| Path::new(&p).join(".docker")));
     let engine = state.join("engine/docker.sock");
-    let cached = state.join("cache/lighter.tgz").is_file();
+    let cached = state.join("cache/dmx.tgz").is_file()
+        && state.join("cache").join(machine::GUEST_ARCHIVE).is_file();
     let docker = machine::system_docker()
         .or_else(|| Some(state.join("cache/docker")).filter(|path| path.is_file()));
     let last = fs::read_to_string(state.join("runtime-version")).ok();
@@ -170,6 +171,15 @@ pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<V
         cfg!(all(target_os = "macos", target_arch = "aarch64")),
         "Requires Apple silicon and macOS."
     );
+    let hv = Command::new("/usr/sbin/sysctl")
+        .env_clear()
+        .args(["-n", "kern.hv_support"])
+        .output()?;
+    ensure!(
+        hv.status.success() && hv.stdout.trim_ascii() == b"1",
+        "dmx requires hardware virtualization on this Mac."
+    );
+    Machine::check_storage(&state.join("engine"))?;
     let lock = fs::File::create(state.join("runtime-setup.lock"))?;
     lock.try_lock()
         .context("Another runtime check is in progress.")?;
@@ -180,16 +190,33 @@ pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<V
     let engine = staging.path().join("engine");
     private_dir(&temp)?;
     private_dir(&engine)?;
-    let file = if mode == "check" { &cache } else { &temp }.join("lighter.tgz");
-    match (mode, archive) {
-        ("download", None) => download(machine::RELEASE, &file, machine::DIGEST)?,
-        ("local", Some(source)) => {
-            verify(source, machine::DIGEST)?;
-            fs::copy(source, &file)?;
-            verify(&file, machine::DIGEST)?;
+    let files = if mode == "check" { &cache } else { &temp };
+    let file = files.join("dmx.tgz");
+    let guest = files.join(machine::GUEST_ARCHIVE);
+    for (path, url, digest) in [
+        (&file, machine::RELEASE, machine::DIGEST),
+        (&guest, machine::GUEST_RELEASE, machine::GUEST_DIGEST),
+    ] {
+        match (mode, archive) {
+            ("download", None) => download(url, path, digest)?,
+            ("local", Some(source)) => {
+                let source = if path == &file {
+                    source.to_owned()
+                } else {
+                    source.with_file_name(machine::GUEST_ARCHIVE)
+                };
+                verify(&source, digest).with_context(|| {
+                    format!(
+                        "Choose the original dmx release and {} together",
+                        machine::GUEST_ARCHIVE
+                    )
+                })?;
+                fs::copy(source, path)?;
+                verify(path, digest)?;
+            }
+            ("check", None) => verify(path, digest)?,
+            _ => anyhow::bail!("Choose a supported runtime setup method."),
         }
-        ("check", None) => verify(&file, machine::DIGEST)?,
-        _ => anyhow::bail!("Choose a supported runtime setup method."),
     }
     let tools = stage_tools(&cache, &temp, mode != "check")?;
     // Managed checks the pinned digest, Apple signatures, guest settings and
@@ -219,7 +246,8 @@ pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<V
         for name in tools {
             fs::rename(temp.join(name), cache.join(name))?;
         }
-        fs::rename(file, cache.join("lighter.tgz"))?;
+        fs::rename(guest, cache.join(machine::GUEST_ARCHIVE))?;
+        fs::rename(file, cache.join("dmx.tgz"))?;
     }
     atomic(&state.join("runtime-version"), version.as_bytes())?;
     Ok(json!({"ok":true,"version":version}))
@@ -251,14 +279,11 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let state = tmp.path();
         private_dir(&state.join("cache"))?;
-        fs::write(state.join("cache/lighter.tgz"), "original")?;
+        fs::write(state.join("cache/dmx.tgz"), "original")?;
         let file = state.join("bogus.tgz");
         fs::write(&file, "unapproved")?;
         assert!(setup(state, "local", Some(&file)).await.is_err());
-        assert_eq!(
-            fs::read_to_string(state.join("cache/lighter.tgz"))?,
-            "original"
-        );
+        assert_eq!(fs::read_to_string(state.join("cache/dmx.tgz"))?, "original");
         assert!(!state.join("engine").exists());
         Ok(())
     }

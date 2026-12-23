@@ -1,9 +1,10 @@
 """Borrow authenticated MongoDB, Redis and Temporal in disposable Git repositories and a private VM.
 
-Run after tools/build-mac.sh with the test requirements, a cached Lighter archive
+Run after tools/build-mac.sh with the test requirements, a cached dmx archive
 and trusted local HTTPS. All engine commands explicitly target the test socket.
 """
 
+import dmx_test
 import argparse
 import json
 import os
@@ -142,7 +143,7 @@ def run(review_only, with_worker=False):
     shutil.copy2(base / "dist/devstack-mcp", exe)
     (state / "cache").mkdir(parents=True)
     if not review_only:
-        shutil.copyfile(base / "dist/state/cache/lighter.tgz", state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(base / "dist/state/cache/dmx.tgz", state)
     (state / "limits.json").write_text(
         json.dumps(dict(environments=4, workload_mib=2048, engine_mib=4096, engine_cpus=2))
     )

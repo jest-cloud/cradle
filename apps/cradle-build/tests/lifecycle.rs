@@ -57,9 +57,9 @@ fn native_https_sleep_wake_and_cleanup() {
 }
 
 #[test]
-#[ignore = "downloads a signed release and runs an isolated Lighter VM"]
+#[ignore = "downloads a signed release and runs an isolated dmx VM"]
 fn container_https_sleep_wake_and_cleanup() {
     let report = exercise("--containers");
-    assert_eq!(report["backend"], "Lighter containers");
+    assert_eq!(report["backend"], "dmx containers");
     assert_eq!(report["wss"], false);
 }

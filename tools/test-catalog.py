@@ -1,8 +1,9 @@
 """Run the Ledger invoice and Letters acceptance example with disposable Git
-repositories, local desktop configuration reviews and an isolated Lighter VM.
+repositories, local desktop configuration reviews and an isolated dmx VM.
 Requires a built bridge, existing HTTPS trust, pdftotext and jsonschema.
 """
 
+import dmx_test
 import json
 import os
 import runpy
@@ -149,10 +150,9 @@ def session(
     else:
         (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
-    for name in ("lighter.tgz", "docker-buildx"):
-        cached = binary.parent / "state/cache" / name
-        if runtime and cached.is_file():
-            shutil.copy2(cached, state / "cache" / name)
+    archive = binary.parent / "state/cache/dmx.tgz"
+    if runtime and archive.is_file():
+        dmx_test.cache_runtime(archive, state)
     if not desktop:
         for who in ["codex", "claude"]:
             grant = state / (who + ".grant")

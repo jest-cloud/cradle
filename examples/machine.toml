@@ -2,7 +2,7 @@
 # List stateless services here. A project shares its own databases in its Compose file.
 version = 1
 [engine]
-context = "lighter"
+context = "dmx"
 [budget]
 soft_mib = 12288
 headroom_mib = 2048

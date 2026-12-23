@@ -5,6 +5,7 @@ recovery. --prepare leaves the fixture running for a future manual reboot.
 --resume PATH requires a changed macOS boot session and the original build.
 """
 
+import dmx_test
 import argparse
 import json
 import os
@@ -122,10 +123,10 @@ def prepare(rehearse):
     lab = Fixture(root)
     leave_running = False
     try:
-        archive = BINARY.parent / "state/cache/lighter.tgz"
+        archive = BINARY.parent / "state/cache/dmx.tgz"
         if archive.is_file():
             (lab.state / "cache").mkdir(exist_ok=True)
-            shutil.copyfile(archive, lab.state / "cache/lighter.tgz")
+            dmx_test.cache_runtime(archive, lab.state)
         app = root / "recovery"
         cold["fixture"](app)
         lab.approve(app)

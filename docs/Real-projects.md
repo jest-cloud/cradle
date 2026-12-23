@@ -192,7 +192,7 @@ python3 tools/test-clients.py /path/to/first --second /path/to/second
 
 It invokes both registered stdio launch commands and verifies the contract, reuse, independent leases, named checks and HTTPS. Add `--handoff` if both environments should stay awake for review.
 
-Run `python3 tools/test-compose.py --crash` after building to exercise three synthetic projects, two isolated stdio grants, stateless sharing, a private override and recovery after an abrupt manager exit. This test starts a second Lighter VM and uses the Mac's existing trusted mkcert authority. It targets only the test manager. Run it separately from memory measurements.
+Run `python3 tools/test-compose.py --crash` after building to exercise three synthetic projects, two isolated stdio grants, stateless sharing, a private override and recovery after an abrupt manager exit. This test starts a second dmx VM and uses the Mac's existing trusted mkcert authority. It targets only the test manager. Run it separately from memory measurements.
 
 Add `--compare /path/to/new.csv` to the Compose test to compare private and shared renderers on warm images.
 

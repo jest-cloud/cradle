@@ -3,6 +3,7 @@ real Chrome tabs, existing HTTPS trust and disposable local client grants.
 Install playwright-core under target/browser and run after building the bridge.
 """
 
+import dmx_test
 import argparse
 import json
 import runpy
@@ -26,9 +27,9 @@ def main(handoff_only):
     path = root / "review"
     shutil.copy2(base / "dist/devstack-mcp", exe)
     (state / "cache").mkdir(parents=True)
-    cache = base / "dist/state/cache/lighter.tgz"
+    cache = base / "dist/state/cache/dmx.tgz"
     if cache.is_file():
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     for role in ("codex", "claude"):
         grant = state / (role + ".grant")
         grant.touch(mode=0o600)

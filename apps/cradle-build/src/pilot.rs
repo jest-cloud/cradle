@@ -323,7 +323,7 @@ impl Session {
             backend: if s.native() {
                 "macOS processes"
             } else {
-                "Lighter containers"
+                "dmx containers"
             },
             port,
             elapsed_ms: t0.elapsed().as_millis(),

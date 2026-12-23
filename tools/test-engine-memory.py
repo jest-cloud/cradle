@@ -4,10 +4,10 @@ Requires the normal Apple silicon runtime prerequisites, existing local HTTPS
 trust and the validation venv. No host Docker context or environment is used.
 """
 
+import dmx_test
 import argparse
 import json
 import os
-import re
 import runpy
 import shutil
 import subprocess as sp
@@ -49,28 +49,16 @@ def guest_memory(lab, expected, cpus):
     assert socket.resolve() == socket and socket.is_socket()
     config = json.loads((engine / "config.json").read_text())
     assert config["cpus"] == cpus
-    assert config["memory_mib"] == expected and config["shares"] == []
-    assert config["resources"] == "cooperative"
-    (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
+    assert config["memory"] == f"{expected}M" and config["shares"] == []
+    (launcher,) = (engine.parent / "cache").glob("dmx-*/dmx")
     assert launcher.resolve().is_relative_to(engine.parent / "cache")
-
-    def lighter(action):
-        return sp.check_output(
-            [launcher, action],
-            env={
-                "HOME": str(lab.root),
-                "LIGHTER_HOME": str(engine),
-                "PATH": "/usr/bin:/bin",
-            },
-            text=True,
-            timeout=20,
-        )
-
-    assert re.search(rf"memory\s+{expected} MiB \(limit\)", lighter("config"))
-    running = lighter("status")
-    assert re.search(
-        rf"guest\s+\d+ of {expected} MiB plugged in \(cooperative resources\)", running
-    ), running
+    running = json.loads(sp.check_output(
+        [launcher, "status", "--json"],
+        env={"HOME": str(lab.root), "DMX_HOME": str(engine), "PATH": "/usr/bin:/bin"},
+        timeout=20,
+    ))
+    assert running["state"] == "running" and running["cpus"] == cpus, running
+    assert running["max_memory"] == f"{expected / 1024:.1f}G", running
     cli = next(
         path
         for path in ("/opt/homebrew/bin/docker", "/usr/local/bin/docker")
@@ -95,7 +83,7 @@ def guest_memory(lab, expected, cpus):
             text=True,
         )
     )
-    # Cooperative Lighter plugs memory in on demand. Docker reports currently
+    # dmx plugs memory in on demand. Docker reports currently
     # online RAM, which can be much smaller than the configured ceiling.
     usable = total // 1024**2
     assert 0 < usable <= expected, (expected, usable)
@@ -205,17 +193,14 @@ def run(binary, cache):
     if not __debug__:
         raise RuntimeError("Run without -O so all assertions are enabled")
     if not cache.is_file():
-        raise RuntimeError("Provide the verified Lighter archive with --cache")
+        raise RuntimeError("Provide the verified dmx archive with --cache")
     os.environ["CRADLE_RUNNING_ONLY"] = "1"
     root = Path(tempfile.mkdtemp(prefix="cr-ram-", dir="/private/tmp"))
     print("Private manager", root, flush=True)
     lab = Lab(root, binary)
     try:
         (lab.state / "cache").mkdir(exist_ok=True)
-        sp.run(["/bin/cp", "-c", cache, lab.state / "cache/lighter.tgz"], check=True)
-        builder = cache.with_name("docker-buildx")
-        if builder.is_file():
-            shutil.copy2(builder, lab.state / "cache/docker-buildx")
+        dmx_test.cache_runtime(cache, lab.state)
         exercise(lab)
     finally:
         for client in lab.clients:
@@ -225,7 +210,7 @@ def run(binary, cache):
             lab.daemon.wait(30)
         if (lab.state / "engine/docker.sock").is_socket():
             stop_vm(lab)
-        assert not (lab.state / "engine/lighter.pid").exists()
+        assert not (lab.state / "engine/dmx.sock").exists()
         shutil.rmtree(root)
 
 
@@ -234,4 +219,4 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=BASE / "dist/devstack-mcp")
     parser.add_argument("--cache", type=Path)
     args = parser.parse_args()
-    run(args.binary, args.cache or args.binary.parent / "state/cache/lighter.tgz")
+    run(args.binary, args.cache or args.binary.parent / "state/cache/dmx.tgz")

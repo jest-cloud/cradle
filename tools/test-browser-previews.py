@@ -5,6 +5,7 @@ Keychain entry, browser settings or real project approvals are changed.
 Use --busy-443 to test the normal fallback while another listener owns 443.
 """
 
+import dmx_test
 import argparse
 import json
 import secrets
@@ -149,10 +150,10 @@ def run(root, browsers, source, busy):
         (root / ".cradle-worktree").touch()
     state = root / "state"
     state.mkdir(mode=0o700)
-    cache = source.parent / "state/cache/lighter.tgz"
+    cache = source.parent / "state/cache/dmx.tgz"
     if cache.is_file():
         (state / "cache").mkdir()
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     paths = [root / "steady", root / "feature"]
     # Both environments use one cookie name. Each browser tab gets its own value.
     cookie = secrets.token_hex(8)
@@ -297,18 +298,7 @@ def run(root, browsers, source, busy):
                 daemon.wait(30)
             engine = state / "engine"
             if (engine / "docker.sock").exists():
-                (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
-                sp.run(
-                    [launcher, "stop"],
-                    cwd=root,
-                    timeout=60,
-                    check=True,
-                    env={
-                        "HOME": str(root),
-                        "LIGHTER_HOME": str(engine),
-                        "PATH": "/usr/bin:/bin",
-                    },
-                )
+                dmx_test.stop_engine(engine)
 
 
 if __name__ == "__main__":
@@ -331,6 +321,6 @@ if __name__ == "__main__":
     finally:
         if (
             not (root / "state/engine/docker.sock").exists()
-            and not (root / "state/engine/lighter.pid").exists()
+            and not (root / "state/engine/dmx.sock").exists()
         ):
             shutil.rmtree(root)

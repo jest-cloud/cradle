@@ -67,7 +67,7 @@ impl Pool {
         let env = p.env();
         ensure!(
             rt.active.get(&env) == Some(&b.primary)
-                && b.pid == lighter_pid(self.root())?
+                && b.pid == dmx_pid(self.root())?
                 && b.engine == engine_id(&rt.vm).await?,
             "Manager identity changed. Refresh to retry."
         );

@@ -270,6 +270,27 @@ fn metadata_timeout(message: &str) -> bool {
     })
 }
 
+// A BuildKit rebuild can change an index digest without changing what
+// Docker runs. For a local build, compare the complete launch configuration,
+// filesystem layers and platform. Keep using the original ID to run it.
+fn runnable_image(info: &serde_json::Value) -> Result<String> {
+    ensure!(
+        info["Config"].is_object()
+            && info["RootFS"]["Layers"].is_array()
+            && info["Architecture"].is_string()
+            && info["Os"].is_string(),
+        "Incomplete image metadata"
+    );
+    Ok(crate::project::hash(serde_json::to_vec(&(
+        &info["Config"],
+        &info["RootFS"],
+        &info["Os"],
+        &info["Architecture"],
+        &info["Variant"],
+        &info["OsVersion"],
+    ))?))
+}
+
 /// Build or download the image for a service.
 async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) -> Result<String> {
     let recipe = &p.compose;
@@ -470,9 +491,15 @@ async fn create(
         args.extend(["--mount", mount]);
     }
     if keep {
-        let id = vm
-            .engine(&["image", "inspect", "--format", "{{.Id}}", image])
-            .await?;
+        let id = if recipe.builds_locally(&row.service) && recipe.catalog_image(row).is_none() {
+            let raw = vm
+                .engine(&["image", "inspect", "--format", "{{json .}}", image])
+                .await?;
+            runnable_image(&serde_json::from_str(&raw)?)?
+        } else {
+            vm.engine(&["image", "inspect", "--format", "{{.Id}}", image])
+                .await?
+        };
         // The published port is chosen for each new container.
         let settings: Vec<_> = args
             .iter()
@@ -692,10 +719,6 @@ impl Runtime {
                 let image = result.with_context(|| ServiceFailure(row.service.clone()))?;
                 images.insert(row.service.clone(), image);
             }
-        }
-        // The Mac may have slept during a long build.
-        if let Err(error) = self.vm.set_clock().await {
-            eprintln!("Could not set the engine's clock: {error:#}");
         }
         let network = provision
             .network(&self.vm, &["--label", "cradle=compose"])
@@ -1288,5 +1311,29 @@ mod tests {
         assert!(private_volume(&info, "approved"));
         info["Driver"] = json!("plugin");
         assert!(!private_volume(&info, "approved"));
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    #[test]
+    fn local_rebuild_reuses_only_the_same_runnable_image() -> Result<()> {
+        let mut image = serde_json::json!({"Id":"one","Config":{"Cmd":["web"]},
+            "RootFS":{"Layers":["base","app"]},"Os":"linux","Architecture":"arm64"});
+        let first = runnable_image(&image)?;
+        image["Id"] = "two".into();
+        assert_eq!(first, runnable_image(&image)?);
+        for (key, value) in [
+            ("Architecture", serde_json::json!("amd64")),
+            ("RootFS", serde_json::json!({"Layers":["base","edit"]})),
+            ("Config", serde_json::json!({"Cmd":["worker"]})),
+        ] {
+            let mut changed = image.clone();
+            changed[key] = value;
+            assert_ne!(first, runnable_image(&changed)?);
+        }
+        assert!(runnable_image(&serde_json::json!({})).is_err());
+        Ok(())
     }
 }

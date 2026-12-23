@@ -1,7 +1,7 @@
 //! Desktop-only accounting for ready checkouts. Container IDs stay local.
 //! A name alone is never enough to attribute memory to a checkout.
 use anyhow::{Context, Result, ensure};
-use cradle_engine::usage::{Meter, lighter_footprint, match_services};
+use cradle_engine::usage::{Meter, dmx_footprint, match_services};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
@@ -11,7 +11,7 @@ async fn read(engine: &Path, projects: &[Value]) -> Result<Value> {
     let slots = match_services(projects, &before)?;
     ensure!(!slots.is_empty());
     let ids = slots.keys().cloned().collect::<Vec<_>>();
-    let (samples, host) = tokio::join!(meter.memory(&ids), lighter_footprint(engine));
+    let (samples, host) = tokio::join!(meter.memory(&ids), dmx_footprint(engine));
     let samples = samples?;
     let after = meter.inventory().await?;
     ensure!(

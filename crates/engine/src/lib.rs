@@ -1,4 +1,4 @@
-//! Native workers, guest containers and the private Lighter engine.
+//! Native workers, guest containers and the private dmx engine.
 pub mod docker;
 pub mod machine;
 pub mod memory;

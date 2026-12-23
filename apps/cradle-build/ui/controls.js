@@ -78,7 +78,7 @@ function testControls(){
  projects({development:'/sample',projects:[],updated:true,labs:[],readiness:{platform:true,contexts:[{name:'<img>',address:'unix:///tmp/demo'}]}});
  check(projectView==='settings'&&!el.querySelector('img')&&$('runtime-local')&&$('runtime-download'),'runtime choices in empty setup');
  $('runtime-local').click();
- check($('runtimeReview').open&&$('runtimeSource').textContent.includes('Choose the original'),'runtime approval');
+ check($('runtimeReview').open&&['dmx-0.5.0-darwin-arm64.tar.gz','dmx-guest-0.5.0.tar.gz'].every(file=>$('runtimeSource').textContent.includes(file)),'runtime approval');
  $('skipRuntime').click();
  check(!$('runtimeReview').open&&!busy,'runtime cancellation');
 
@@ -86,12 +86,12 @@ function testControls(){
 function runtimeChoice(status){
  if(!status.platform)return '<p>Setup requires a supported Mac.</p>';
  const other=(status.contexts||[]).map(c=>'<p class="mono">'+escapeText(c.name+' · '+c.address)+'</p>').join('');
- return '<div class="livebox"><h3>Private Lighter 0.13.11 · Free</h3><p class="mono">'+escapeText(status.address||'Local socket')+'</p>'+
+ return '<div class="livebox"><h3>Private dmx 0.5.0 · Free</h3><p class="mono">'+escapeText(status.address||'Local socket')+'</p>'+
   '<p>'+(status.last_checked?'Last successful check · Docker '+escapeText(status.last_checked):status.runtime_cached?'Archive available. Check that the private engine starts.':'Choose the verified download or select an existing Apple silicon archive.')+'</p>'+
   '<div class="tools">'+(status.runtime_cached?btn('runtime-check','Check readiness','primary'):'')+
-  btn('runtime-download',status.runtime_cached?'Review reinstall':'Set up Lighter',status.runtime_cached?'':'primary')+
+  btn('runtime-download',status.runtime_cached?'Review reinstall':'Set up dmx',status.runtime_cached?'':'primary')+
   btn('runtime-local','Use local archive')+'</div></div>'+
-  '<p>Cradle supports a private Lighter engine. Your default Docker context stays unchanged.</p>'+
+  '<p>Cradle supports a private dmx engine. Your default Docker context stays unchanged.</p>'+
   (other?'<details><summary>Other local contexts</summary><p>These engines are unavailable for environments. Cradle requires an isolated socket and disk.</p>'+other+'</details>':'');
 }
 function configureRuntime(){
@@ -100,9 +100,9 @@ function configureRuntime(){
   if(!button)continue;
   button.onclick=()=>{
    const check=mode==='check';
-   $('runtimeTitle').textContent=check?'Check Lighter readiness?':'Set up Lighter 0.13.11?';
-   $('runtimeSource').textContent=check?'Verify the private cached archive. No downloads are required.':
-    (mode==='local'?'Choose the original Lighter Apple silicon archive.':'Download Lighter from fieldwork-ai on GitHub (130 MB).')+
+   $('runtimeTitle').textContent=check?'Check dmx readiness?':'Set up dmx 0.5.0?';
+   $('runtimeSource').textContent=check?'Verify the two cached archives. No downloads are required.':
+    (mode==='local'?'Select dmx-0.5.0-darwin-arm64.tar.gz with dmx-guest-0.5.0.tar.gz in the same folder.':'Download dmx and its Linux guest from cothis on GitHub (70 MB).')+
     ' If missing, Cradle downloads Docker CLI 28.3.3 from Docker and mkcert 1.4.4 from GitHub. It verifies checksums and saves the files in this manager’s private cache.';
    $('skipRuntime').onclick=()=>$('runtimeReview').close();
    $('acceptRuntime').textContent=check?'Check readiness':mode==='local'?'Choose and install':'Install and check';

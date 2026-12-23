@@ -1,5 +1,6 @@
 """Compare the example apps in disposable managers, or observe real plan decisions."""
 
+import dmx_test
 import argparse
 import ctypes
 import hashlib
@@ -59,7 +60,7 @@ def host():
 def check_shortfall(app, plan, emit):
     # A plan is not a reservation. Lower the disposable manager's limit
     # before submitting it. The manager has no runtime to boot, even on a bug.
-    assert not (app.state / "cache/lighter.tgz").exists()
+    assert not (app.state / "cache/dmx.tgz").exists()
     assert plan["additional_mib"] == 1920
     app.bridge("--limits", "4", "1024")
     try:
@@ -143,7 +144,7 @@ class Usage(ctypes.Structure):
 def footprint(pid):
     record = Usage()
     if ctypes.CDLL(None).proc_pid_rusage(pid, 0, ctypes.byref(record)) != 0:
-        raise RuntimeError("Cannot measure Lighter physical footprint")
+        raise RuntimeError("Cannot measure dmx physical footprint")
     assert record.phys_footprint > 0
     return record.phys_footprint
 
@@ -151,28 +152,15 @@ def footprint(pid):
 def sample_vm(engine, previous):
     # The desktop resource API needs a ready checkout. Follow the same VM
     # directly so a slow pull, a build or a blocked manager cannot hide a peak.
-    pid_file = engine / "lighter.pid"
-    if previous is None and not pid_file.exists():
+    if previous is None and not (engine / "dmx.sock").is_socket():
         return None, None
-    pid = int(pid_file.read_text().strip())
-    assert pid > 1 and previous in {None, pid}, "Lighter VM changed"
+    pid = dmx_test.daemon_pid(engine)
+    assert previous in {None, pid}, "dmx VM changed"
     name = sp.check_output(
         ["/bin/ps", "-p", str(pid), "-o", "comm="], text=True, timeout=2
     )
-    assert name.strip().endswith("/lighter.app/Contents/MacOS/lighter")
-    children = sp.run(
-        ["/usr/bin/pgrep", "-P", str(pid), "-x", "lighter"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=2,
-    )
-    if children.returncode == 1 and previous is None:
-        return None, None
-    children.check_returncode()
-    pids = {pid, *map(int, children.stdout.split())}
-    assert len(pids) >= 2
-    return pid, sum(map(footprint, pids))
+    assert name.strip().endswith("/dmx")
+    return pid, footprint(pid)
 
 
 def preflight(minimum, smoke=False):
@@ -210,7 +198,7 @@ def measure(app, layout, emit, smoke):
             current, urls = phase, list(app.urls)
             reading = preflight(10, smoke)
             pid, value = sample_vm(app.state / "engine", pid)
-            assert value or current == "cold", "Missing Lighter footprint"
+            assert value or current == "cold", "Missing dmx footprint"
             probe(urls)
             row = dict(
                 layout=layout,

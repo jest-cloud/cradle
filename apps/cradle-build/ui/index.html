@@ -298,7 +298,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
  </section>
  <section class="utility">
   <div><h3>Lifecycle tests</h3><p>Check sharing and cleanup with local processes or a temporary VM.</p></div>
-  <div class="tools"><button id="runLocal">Run local test</button><button id="runVM">Test in Lighter</button><button id="lastReport" hidden>View last run</button></div>
+  <div class="tools"><button id="runLocal">Run local test</button><button id="runVM">Test in dmx</button><button id="lastReport" hidden>View last run</button></div>
  </section>
  <section class="utility" id="memoryTool">
   <div><h3>Memory diagnostics</h3><p>Review five recorded trials of memory recovery after sleep.</p></div>
@@ -307,7 +307,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
  <p id="sandboxNotice" class="notice" hidden>Stop the sandbox before running tests or repeating the study.</p>
 </dialog>
 <dialog id="runtimeReview" aria-labelledby="runtimeTitle">
- <h2 id="runtimeTitle">Set up Lighter?</h2><p id="runtimeSource"></p>
+ <h2 id="runtimeTitle">Set up dmx?</h2><p id="runtimeSource"></p>
  <p>Cradle checks the archive and Apple signatures, then starts and stops an empty test VM. Existing Docker contexts, running services and Keychain trust stay unchanged.</p>
  <div class="tools"><button id="skipRuntime" autofocus>Cancel</button><button id="acceptRuntime" class="primary">Install and check</button></div>
 </dialog>
@@ -350,13 +350,14 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 </dialog>
 <dialog id="confirm">
 <h2>Test in a temporary VM?</h2>
-<p>Cradle downloads the signed Lighter 0.13.11 release (130 MB), verifies it, and runs the fixtures in isolated containers. The temporary VM and download are removed afterward. Your Docker context stays unchanged.</p>
+<p>Cradle verifies the cached dmx 0.5.0 release and Linux guest or downloads them for this test (70 MB). It runs the fixtures in isolated containers and removes the temporary VM afterward. Your Docker context stays unchanged.</p>
 <p id="studyInfo" hidden>Each of the five trials holds 1 GiB of memory. Allow about 18 minutes. The new results are shown for this session only.</p>
 <p>Keep this window open during the test. The temporary VM is removed when the test finishes.</p>
 <div class="tools"><button id="cancel">Cancel</button><button class="primary" id="accept">Run container test</button></div>
 </dialog>
 <script>
 let MEMORY=/*MEMORY*/null;
+let studyEngine="Lighter 0.13.11 · Cooperative mode";
 const ARCHIVE=/*ARCHIVE*/null;
 const EXAMPLE=/*EXAMPLE*/null;
 const AUTOMATED=/*AUTOTEST*/false;
@@ -440,12 +441,12 @@ function send(action){
  if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
  if(action==='project-update'&&$('projectNote'))$('projectNote').textContent='Checking for a new version…';
  if(action==='study'){
-  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Measuring Lighter</h2><p id="sampleCount" style="margin:14px auto 20px">Preparing the temporary VM…</p>'+btn('interrupt','Cancel and clean up')+'</section>';
+  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Measuring dmx</h2><p id="sampleCount" style="margin:14px auto 20px">Preparing the temporary VM…</p>'+btn('interrupt','Cancel and clean up')+'</section>';
   $('interrupt').onclick=()=>{window.ipc.postMessage('cancel');$('interrupt').disabled=true;$('sampleCount').textContent='Stopping the temporary VM…'};
  }
  if(['run','containers','all'].includes(action)){
   const vm=action==='containers';
-  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>'+(vm?'Testing Lighter in an isolated VM':action==='all'?'Starting three environments':'Checking the full lifecycle')+'</h2><p>'+(vm?'Downloading and verifying Lighter, running the test, then removing the VM.':'Checking routes, service identities and HTTPS on this Mac.')+'</p></section>';
+  el.innerHTML='<section class="panel status"><div class="wait"></div><h2>'+(vm?'Testing dmx in an isolated VM':action==='all'?'Starting three environments':'Checking the full lifecycle')+'</h2><p>'+(vm?'Verifying dmx, running the test, then removing the VM.':'Checking routes, service identities and HTTPS on this Mac.')+'</p></section>';
  }
  if(action==='stop')toolbar();
  else{
@@ -478,7 +479,7 @@ function topology(snapshot,interactive){
 function showReport(){
  if(!report)return;
  tabs('report');
- const s=report.steps[index],kind=report.wss?'Local Rust test':'Lighter container test';
+ const s=report.steps[index],kind=report.wss?'Local Rust test':report.backend;
  const recorded=isStatic||report===EXAMPLE;
  el.innerHTML=heading(recorded?'Recorded sample · '+kind:kind+' passed','Three environments, two renderers','Ledger and Letters share a renderer. Invoices gets its own.','')+
  '<section class="panel">'+stats([[s.count,'running at this step'],[Object.keys(s.instances).filter(k=>k.startsWith('provider/')||k.startsWith('project/')).length,'shared services'],[s.footprint===null?report.stopped+'/'+report.launches:mib(s.footprint),s.footprint===null?'stopped by end':'worker footprint']])+
@@ -521,7 +522,7 @@ function memory(){
  '<div class="pad"><h3>Host footprint during recovery</h3><p>Each trace starts when the memory-heavy container exits. The VM stays running.</p>'+svg+
  '<table><thead><tr><th>Trial</th><th>Before</th><th>Loaded</th><th>After</th><th>Recovered</th></tr></thead><tbody>'+
  trials.map((r,i)=>'<tr><td>0'+(i+1)+'</td>'+[r.base,r.loaded,r.after].map(v=>'<td>'+Math.round(v)+' MiB</td>').join('')+'<td>'+r.recovery.toFixed(1)+'%</td></tr>').join('')+'</tbody></table></div></section>'+
- '<p class="tip">'+MEMORY.note+'</p><p class="foot">Lighter 0.13.11 · Cooperative mode · 3 vCPUs · 4 GiB ceiling · Measured on this Mac. This study is separate from the short, repeatable routing test.</p>';
+ '<p class="tip">'+MEMORY.note+'</p><p class="foot">'+studyEngine+' · 3 vCPUs · 4 GiB ceiling · Measured on this Mac. This study is separate from the short, repeatable routing test.</p>';
  if(!isStatic){
   $('repeat').disabled=!!live;
   if(live)$('repeat').title='Stop the sandbox before repeating the study';
@@ -955,7 +956,7 @@ function bindUnits(scroll){
 function usageLegend({containers,host,limits}){
  if(!containers.some(s=>s.container))return '';
  return '<p class="legend">'+(limits?'VM limits · '+limits.cpus+' CPUs · '+bytes(limits.memory_mib*1048576)+'. ':'')+'Memory shows the working set. Disk covers writable layers only, excluding images and volumes. A dash means a reading is unavailable.'+
-  (host==null?'':' Lighter uses '+bytes(host)+' on macOS, including these workloads.')+'</p>';
+  (host==null?'':' dmx uses '+bytes(host)+' on macOS, including these workloads.')+'</p>';
 }
 // The manager reports holds and requests separately. A deadline is a snapshot,
 // never permission to clear a hold locally or to stop an environment.
@@ -1610,7 +1611,7 @@ window.receive=message=>{
    $('failure').textContent=message.error;projectActions();
  }
  if(message.kind==='cancelled'){live=null;memory();return}
- if(message.kind==='study'){live=null;MEMORY=message.data;memory();return}
+ if(message.kind==='study'){live=null;MEMORY=message.data;studyEngine='dmx 0.5.0';memory();return}
  if(message.kind==='report'){lastReport=report=message.report;live=null;index=2;showReport()}
  if(message.kind==='live'){live=message;if(!message.automatic||tab==='live')showLive();else toolbar()}
  if(message.kind==='stopped'){

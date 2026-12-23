@@ -1,9 +1,10 @@
-"""Exercise an isolated Cradle manager and Lighter VM. No client config changes.
+"""Exercise an isolated Cradle manager and dmx VM. No client config changes.
 
 Run after tools/build-mac.sh. Uses a pre-trusted local mkcert authority and two
 synthetic desktop grants. Optional --crash kills only this test's own manager.
 """
 
+import dmx_test
 import argparse
 import csv
 import statistics
@@ -85,9 +86,9 @@ def run(args):
     shutil.copy2(args.binary, exe)
     state = root / "state"
     (state / "cache").mkdir(parents=True)
-    cache = args.binary.parent / "state/cache/lighter.tgz"
+    cache = args.binary.parent / "state/cache/dmx.tgz"
     if cache.is_file():
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     for who in ("codex", "claude"):
         (state / (who + ".grant")).touch(mode=0o600, exist_ok=False)
         (state / (who + ".grant")).write_text("grant_" + secrets.token_hex(24))

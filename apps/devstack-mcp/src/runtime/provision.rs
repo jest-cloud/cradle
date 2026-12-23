@@ -1,7 +1,7 @@
 //! Recovery for interrupted web and Compose starts. The runtime lock covers
 //! provisioning through the durable binding, so an unbound provider cannot
 //! have been adopted by another start.
-use super::{Binding, Machine, Project, engine_id, lighter_pid};
+use super::{Binding, Machine, Project, dmx_pid, engine_id};
 use anyhow::{Result, ensure};
 use cradle_engine::machine::KEPT;
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,7 @@ impl<'a, T: StartJournal> Provision<'a, T> {
         journal: &'a T,
     ) -> Result<Self> {
         let pending = Pending {
-            pid: lighter_pid(root)?,
+            pid: dmx_pid(root)?,
             engine: engine_id(vm).await?,
             network: None,
             containers: Vec::new(),
@@ -427,7 +427,7 @@ impl super::Runtime {
         p: &Project,
         pending: &Pending,
     ) -> Result<()> {
-        ensure!(pending.pid == lighter_pid(root)? && pending.engine == engine_id(&self.vm).await?);
+        ensure!(pending.pid == dmx_pid(root)? && pending.engine == engine_id(&self.vm).await?);
         let env = p.env();
         let (containers, networks) = inventory(&self.vm).await?;
         let mut providers = BTreeMap::new();
@@ -482,7 +482,7 @@ pub(super) async fn rollback(
     retained: &BTreeMap<String, String>,
 ) -> Result<()> {
     let engine = engine_id(vm).await?;
-    let pid = lighter_pid(root)?;
+    let pid = dmx_pid(root)?;
     let (containers, networks) = inventory(vm).await?;
     let mut accounted = expected.clone();
     let mut plans = Vec::new();

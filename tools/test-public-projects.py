@@ -6,6 +6,7 @@ no VM. With --start, it also runs them, two at a time, in a private manager. Run
 tools/build-mac.sh. Starting needs a trusted local certificate, and images come from Docker Hub.
 """
 
+import dmx_test
 import argparse
 import concurrent.futures as futures
 import json
@@ -79,10 +80,9 @@ def main():
     # Leave port 443 to the Cradle that this Mac uses.
     (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
-    for name in ("lighter.tgz", "docker-buildx"):
-        cached = args.binary.parent / "state/cache" / name
-        if cached.is_file():
-            shutil.copy2(cached, state / "cache" / name)
+    archive = args.binary.parent / "state/cache/dmx.tgz"
+    if archive.is_file():
+        dmx_test.cache_runtime(archive, state)
     daemon = sp.Popen([exe, "--daemon"])
 
     def bridge(*argv):

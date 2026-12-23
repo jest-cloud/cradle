@@ -38,7 +38,7 @@ runtime setup, or uses the copies you already have, and checks each download aga
 
 | Tool | License |
 | --- | --- |
-| [Lighter](https://github.com/fieldwork-ai/lighter) | MIT or Apache-2.0. Its Linux guest and vendored parts have their own licenses, listed in the `THIRD-PARTY-NOTICES` file of each release |
+| [dmx](https://github.com/cothis/dmx) | Apache-2.0. See THIRD_PARTY.md in the CLI and Linux guest archives for their dependencies and licenses. |
 | [Docker CLI](https://github.com/docker/cli) | Apache-2.0 |
 | [mkcert](https://github.com/FiloSottile/mkcert) | BSD-3-Clause |
 

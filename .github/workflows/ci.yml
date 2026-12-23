@@ -3,7 +3,7 @@ name: CI
 # Tests every pull request and every push to main. Publishes nothing. Branch
 # protection needs one check: "required".
 #
-# Not covered here: tests marked #[ignore] and tools/test-*.py runs that need Lighter's VM (hosted
+# Not covered here: tests marked #[ignore] and tools/test-*.py runs that need a dmx VM (hosted
 # runners have no nested virtualization), local HTTPS trust or real client apps. Run those on a Mac.
 
 on:

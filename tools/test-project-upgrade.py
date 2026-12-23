@@ -4,6 +4,7 @@ Pass a previous preview helper or use the current helper for a fresh install.
 Uses a temporary manager and engine, a pre-cached VM archive and trusted HTTPS.
 """
 
+import dmx_test
 import argparse
 import json
 import runpy
@@ -37,7 +38,7 @@ def exercise(root, previous, current):
     state = root / "state"
     (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
-    shutil.copyfile(base / "dist/state/cache/lighter.tgz", state / "cache/lighter.tgz")
+    dmx_test.cache_runtime(base / "dist/state/cache/dmx.tgz", state)
     (state / "limits.json").write_text(
         json.dumps(
             {

@@ -1,8 +1,9 @@
-//! Managed VMs reuse a verified Lighter installation. Each launcher still
+//! Managed VMs reuse a verified dmx installation. Each launcher still
 //! has private temporary tools and an isolated Docker configuration.
+mod control;
 mod release;
 use anyhow::{Context, Result, bail, ensure};
-pub use release::file_sha256;
+pub use release::{GUEST_ARCHIVE, GUEST_DIGEST, GUEST_RELEASE, file_sha256};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -13,8 +14,9 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
 const GUEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.tar"));
-pub const RELEASE: &str = "https://github.com/fieldwork-ai/lighter/releases/download/v0.13.11/lighter-0.13.11-arm64.tar.gz";
-pub const DIGEST: &str = "8e0113ebd97ee8c8cbdcfd7bc5993a3cf7f4eadd6d683116c35270f4d07bd9ef";
+pub const RELEASE: &str =
+    "https://github.com/cothis/dmx/releases/download/v0.5.0/dmx-0.5.0-darwin-arm64.tar.gz";
+pub const DIGEST: &str = "4c0a6d590161e1fe626a43534b6415babb649c0018026c13980ebbb4e2058d88";
 
 pub const DEFAULT_MANAGED_MIB: u64 = 7168;
 pub const DEFAULT_MANAGED_CPUS: u64 = 5;
@@ -68,8 +70,9 @@ pub struct Machine {
     dir: Option<TempDir>,
     storage: Option<PathBuf>,
     docker: PathBuf,
-    lighter: PathBuf,
+    dmx: PathBuf,
     pub volume: std::sync::Mutex<Option<u32>>,
+    pid: Option<u32>,
     started: bool,
 }
 fn checked(out: std::process::Output, name: &str) -> Result<String> {
@@ -126,9 +129,8 @@ impl Machine {
             .strip_prefix("127.0.0.1:")
             .context("Expected a single loopback mapping")?
             .parse()?;
-        let pid = std::fs::read_to_string(self.storage().join("lighter.pid"))?
-            .trim()
-            .parse()?;
+        let pid = self.pid.context("Missing dmx daemon")?;
+        ensure!(Self::pid(&self.storage())? == pid, "dmx daemon changed");
         for _ in 0..25 {
             if tokio::task::spawn_blocking(move || owns_forward(pid, port)).await?? {
                 return Ok(port);
@@ -156,7 +158,7 @@ impl Machine {
             .env("TMPDIR", root.join("tmp"))
             .env("COPYFILE_DISABLE", "1")
             .env("DOCKER_CONFIG", root.join("docker"))
-            .env("LIGHTER_HOME", self.storage())
+            .env("DMX_HOME", self.storage())
             .env(
                 "DOCKER_HOST",
                 format!("unix://{}/docker.sock", self.storage().display()),
@@ -175,20 +177,6 @@ impl Machine {
                 .with_context(|| format!("starting {exe}"))?,
             exe,
         )
-    }
-    fn lighter(&self, args: &[&str]) -> Result<String> {
-        use std::os::unix::process::CommandExt;
-        let mut command = self.command(&self.lighter);
-        // Scope disk and configuration permissions to the launching child.
-        // Engine callers outside the daemon may have a permissive umask.
-        // SAFETY: umask is async-signal-safe and touches only the child.
-        unsafe {
-            command.pre_exec(|| {
-                libc::umask(0o077);
-                Ok(())
-            });
-        }
-        checked(command.args(args).output()?, "Lighter")
     }
     pub fn sampler_command(&self, quick: bool) -> Result<tokio::process::Command> {
         let mut c = tokio::process::Command::from(self.command(&std::env::current_exe()?));
@@ -232,16 +220,6 @@ impl Machine {
         }
         Ok(out)
     }
-    /// Set the VM's clock from the Mac's. It stands still while the Mac sleeps,
-    /// which breaks live reload, sign-in tokens and certificates.
-    pub async fn set_clock(&self) -> Result<()> {
-        let mut cmd = tokio::process::Command::from(self.command(&self.lighter));
-        let run = cmd.kill_on_drop(true).arg("resync").output();
-        let out = timeout(Duration::from_secs(10), run)
-            .await
-            .context("Setting the clock timed out")??;
-        checked(out, "Lighter").map(|_| ())
-    }
     /// Let this VM's Docker CLI find the program that talks to BuildKit.
     pub fn add_builder(&self, buildx: &Path) -> Result<()> {
         let folder = self.base().join("docker/cli-plugins");
@@ -266,79 +244,98 @@ impl Machine {
         .context("private engine timed out")??;
         checked(out, "Docker CLI")
     }
-    async fn prepare(&mut self, lab: bool, resources: Option<(u64, u64)>) -> Result<()> {
-        // Reconnection only verifies the existing configuration. In particular,
-        // never rewrite a live VM's memory ceiling or synthesize lost settings.
-        let Some((memory_mib, cpus)) = resources else {
-            Self::configured_memory(&self.storage())?;
-            return Ok(());
-        };
-        let storage = self.storage();
-        let memory = memory_mib.to_string();
-        let cpu_count = cpus.to_string();
-        let disk = DISK_GIB.to_string();
-        if !storage.join("config.json").try_exists()? {
-            self.lighter(&[
-                "config",
-                "--resources",
-                "cooperative",
-                "--cpus",
-                &cpu_count,
-                "--memory",
-                &memory,
-                "--disk",
-                if self.storage.is_some() { &disk } else { "8" },
-                "--publish",
-                "localhost",
-                "--gpu",
-                "off",
-                "--ane",
-                "off",
-                "--metal",
-                "off",
-                "--mps",
-                "off",
-                "--video",
-                "off",
-                "--unshare",
-                "/Users",
-                "--unshare",
-                "/Volumes",
-                "--unshare",
-                "/var/folders",
-            ])?;
-        } else {
-            // Lighter persists the configuration alongside the existing disk.
-            // Update only these fields, on the next cold boot.
-            let mut change = vec!["config"];
-            if Self::configured_cpus(&storage)? != cpus {
-                change.extend(["--cpus", &cpu_count]);
-            }
-            if Self::configured_memory(&storage)? != memory_mib {
-                change.extend(["--memory", &memory]);
-            }
-            if Self::configured_disk(&storage)? < DISK_GIB {
-                change.extend(["--disk", &disk]);
-            }
-            if change.len() > 1 {
-                ensure!(!Self::active(&storage)?, "Managed VM already active");
-                self.lighter(&change)?;
-            }
+    /// Never hand dmx an old backend's disk or a redirected data file.
+    pub fn check_storage(home: &Path) -> Result<()> {
+        let incompatible = "Incompatible engine disk. Use a new Cradle manager for dmx.";
+        ensure!(
+            !home.join("rootfs.ext4.from").try_exists()?
+                && !home.join("lighter.pid").try_exists()?,
+            "{incompatible}"
+        );
+        let configured = home.join("config.json").try_exists()?;
+        match home.join("data.img").symlink_metadata() {
+            Ok(meta) => ensure!(configured && meta.is_file(), "{incompatible}"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
         }
-        ensure!(
-            Self::configured_memory(&storage)? == memory_mib,
-            "Lighter did not apply the requested memory ceiling"
-        );
-        ensure!(
-            Self::configured_cpus(&storage)? == cpus,
-            "Lighter did not apply the requested CPU count"
-        );
-        self.started = true;
-        self.lighter(&["start", "--timeout", "65"])?;
-        ensure!(
-            self.storage().join("docker.sock").exists(),
-            "Missing isolated engine socket"
-        );
+        if configured {
+            Self::configured_memory(home)?;
+        }
+        Ok(())
+    }
+
+    fn configure(&self, resources: Option<(u64, u64)>) -> Result<()> {
+        use std::io::Write;
+        let home = self.storage();
+        Self::check_storage(&home)?;
+        let path = home.join("config.json");
+        let exists = path.try_exists()?;
+        if let Some((memory, cpus)) = resources {
+            ensure!(!Self::active(&home)?, "Managed VM already active");
+            let disk = if self.storage.is_some() { DISK_GIB } else { 8 };
+            let config = serde_json::json!({
+                "cpus":cpus, "memory":format!("{memory}M"), "disk_size":format!("{disk}G"),
+                "idle_timeout":1200, "shares":[]
+            });
+            if !exists || Self::config(&home)? != config {
+                let mut temp = tempfile::NamedTempFile::new_in(&home)?;
+                temp.write_all(&serde_json::to_vec(&config)?)?;
+                temp.persist(&path)?;
+            }
+            ensure!(
+                Self::configured_memory(&home)? == memory && Self::configured_cpus(&home)? == cpus
+            );
+        } else {
+            ensure!(exists, "Missing dmx configuration");
+        }
+        self.prepare_guest(resources.is_some())
+    }
+
+    async fn start_vm(&mut self) -> Result<()> {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = self.command(&self.dmx);
+        // SAFETY: umask is async-signal-safe and affects only the child.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::umask(0o077);
+                Ok(())
+            });
+        }
+        let mut cmd = tokio::process::Command::from(cmd);
+        let output = timeout(
+            Duration::from_secs(65),
+            cmd.kill_on_drop(true).args(["start", "--json"]).output(),
+        )
+        .await
+        .context("dmx startup timed out")??;
+        checked(output, "dmx")?;
+        self.check_daemon(true)?;
+        // The guest agent can answer before dockerd accepts connections.
+        timeout(Duration::from_secs(30), async {
+            loop {
+                if self
+                    .engine(&["info", "--format", "{{.ID}}"])
+                    .await
+                    .is_ok_and(|id| !id.is_empty())
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(150)).await;
+            }
+        })
+        .await
+        .context("Docker did not start in the private dmx VM")?;
+        Ok(())
+    }
+
+    async fn prepare(&mut self, lab: bool, resources: Option<(u64, u64)>) -> Result<()> {
+        if resources.is_none() {
+            if Self::active(&self.storage())? {
+                self.check_daemon(false)?;
+            }
+            return Ok(());
+        }
+        self.start_vm().await?;
         ensure!(self.awake().await?.is_empty(), "Engine was not empty");
         if !lab {
             return Ok(());
@@ -370,40 +367,51 @@ impl Machine {
         Self::launch(cached, None, false, None, Some((4096, 3))).await
     }
     /// The runtime retains locked images and project-scoped volumes on disk.
-    /// Lighter and the temporary tools still exit after the last consumer sleeps.
+    /// dmx and the temporary tools still exit after the last consumer sleeps.
     pub async fn managed(cached: Option<&Path>, storage: PathBuf) -> Result<Self> {
         Self::managed_with_memory(cached, storage, DEFAULT_MANAGED_MIB).await
     }
     pub fn active(storage: &Path) -> Result<bool> {
-        Ok(
-            storage.join("docker.sock").try_exists()?
-                || storage.join("lighter.pid").try_exists()?,
-        )
+        Ok(storage.join("docker.sock").try_exists()? || storage.join("dmx.sock").try_exists()?)
     }
-    fn configured_disk(storage: &Path) -> Result<u64> {
-        let config: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
-        config["disk_gib"].as_u64().context("Missing VM disk size")
+    fn config(storage: &Path) -> Result<serde_json::Value> {
+        let path = storage.join("config.json");
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() < 4096,
+            "Invalid dmx configuration"
+        );
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        // Only accept the exact private configuration Cradle writes. dmx
+        // otherwise defaults to sharing host directories and supports URL overrides.
+        ensure!(
+            config.as_object().is_some_and(|values| values.len() == 5)
+                && config["shares"] == serde_json::json!([])
+                && config["idle_timeout"] == 1200
+                && matches!(config["disk_size"].as_str(), Some("64G" | "8G"))
+                && config["cpus"].as_u64().is_some_and(|n| n > 0)
+                && config["memory"].is_string(),
+            "Unsafe or incompatible VM settings. Use a new Cradle manager for dmx."
+        );
+        Ok(config)
     }
     pub fn configured_cpus(storage: &Path) -> Result<u64> {
-        let config: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
-        config["cpus"].as_u64().context("Missing VM CPU count")
+        Self::config(storage)?["cpus"]
+            .as_u64()
+            .context("Missing VM CPU count")
     }
     pub fn configured_memory(storage: &Path) -> Result<u64> {
-        let config: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(storage.join("config.json"))?)?;
+        let config = Self::config(storage)?;
+        let mib = config["memory"]
+            .as_str()
+            .and_then(|s| s.strip_suffix('M'))
+            .and_then(|n| n.parse().ok())
+            .context("Missing VM memory ceiling")?;
         ensure!(
-            config["shares"] == serde_json::json!([])
-                && config["publish"] == "localhost"
-                && config["lan"] == false
-                && config["direct"] == false
-                && config["resources"] == "cooperative",
-            "Unsafe VM settings"
+            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&mib),
+            "Invalid dmx memory ceiling"
         );
-        config["memory_mib"]
-            .as_u64()
-            .context("Missing VM memory ceiling")
+        Ok(mib)
     }
     pub async fn managed_with_memory(
         cached: Option<&Path>,
@@ -462,12 +470,7 @@ impl Machine {
         let mut vm = Self::launch(Some(cached), None, false, Some(storage), None).await?;
         let dir = vm.storage();
         ensure!(!Self::active(&dir)? && dir.join("data.img").symlink_metadata()?.is_file());
-        vm.lighter(&["start", "--timeout", "65"])?;
-        vm.started = true;
-        ensure!(
-            dir.join("docker.sock").exists(),
-            "Missing recovered engine socket"
-        );
+        vm.start_vm().await?;
         Ok(vm)
     }
     /// Every container except those that belong to a sleeping environment.
@@ -516,7 +519,8 @@ impl Machine {
             dir: Some(dir),
             storage,
             docker,
-            lighter: PathBuf::new(),
+            dmx: PathBuf::new(),
+            pid: None,
             started: false,
             volume: std::sync::Mutex::new(None),
         };
@@ -531,7 +535,8 @@ impl Machine {
         let archive = cached.map(Path::to_owned);
         let cache = install_cache.map(Path::to_owned);
         let mut vm = tokio::task::spawn_blocking(move || {
-            vm.lighter = vm.release(archive.as_deref(), cache.as_deref())?;
+            vm.dmx = vm.release(archive.as_deref(), cache.as_deref())?;
+            vm.configure(resources)?;
             anyhow::Ok(vm)
         })
         .await??;
@@ -540,12 +545,12 @@ impl Machine {
     }
     fn stop_vm(&mut self) -> Result<()> {
         if self.started {
-            self.lighter(&["stop"])?;
+            self.quit()?;
             self.started = false;
             // An abrupt manager exit skips TempDir::drop. Reap only marked
             // launcher directories in this private engine after the VM exits.
             if let Some(storage) = &self.storage
-                && !storage.join("lighter.pid").exists()
+                && !storage.join("dmx.sock").exists()
                 && let Ok(entries) = std::fs::read_dir(storage)
             {
                 for e in entries.flatten() {
@@ -572,7 +577,7 @@ impl Machine {
 impl Drop for Machine {
     fn drop(&mut self) {
         if let Err(e) = self.stop_vm()
-            && self.storage().join("lighter.pid").exists()
+            && Self::active(&self.storage()).unwrap_or(true)
         {
             let retained = self.dir.take().unwrap().keep();
             eprintln!("Stop failed. Preserved VM at {}. {e:#}", retained.display());
@@ -702,7 +707,7 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains("engine memory limit"));
         }
-        for marker in ["lighter.pid", "docker.sock"] {
+        for marker in ["dmx.sock", "docker.sock"] {
             std::fs::write(storage.join(marker), "")?;
             let error = Machine::managed_with_memory(None, storage.clone(), 8192)
                 .await
@@ -720,8 +725,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.json");
         let mut config = serde_json::json!({
-            "resources":"cooperative","memory_mib":8192,
-            "shares":[],"publish":"localhost","lan":false,"direct":false
+            "cpus":5,"memory":"8192M","shares":[],"disk_size":"64G","idle_timeout":1200
         });
         std::fs::write(&path, config.to_string())?;
         assert_eq!(Machine::configured_memory(dir.path())?, 8192);
@@ -729,6 +733,34 @@ mod tests {
         std::fs::write(&path, config.to_string())?;
         assert!(Machine::configured_memory(dir.path()).is_err());
         assert_eq!(std::fs::read_to_string(path)?, config.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_foreign_disks_and_download_overrides_without_changes() -> Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let disk = root.join("data.img");
+        let config = root.join("config.json");
+        fs::write(&disk, b"keep")?;
+        assert!(Machine::check_storage(root).is_err());
+        fs::write(
+            &config,
+            r#"{"resources":"cooperative","shares":[],"memory_mib":7168}"#,
+        )?;
+        assert!(Machine::check_storage(root).is_err());
+        let mut safe = serde_json::json!({"cpus":5,"memory":"7168M","disk_size":"64G","idle_timeout":1200,"shares":[]});
+        fs::write(&config, safe.to_string())?;
+        Machine::check_storage(root)?;
+        fs::write(root.join("rootfs.ext4.from"), "prior runtime")?;
+        assert!(Machine::check_storage(root).is_err());
+        fs::remove_file(root.join("rootfs.ext4.from"))?;
+        safe["release_url"] = "https://example.invalid".into();
+        fs::write(&config, safe.to_string())?;
+        assert!(Machine::check_storage(root).is_err());
+        assert_eq!(fs::read_to_string(config)?, safe.to_string());
+        assert_eq!(fs::read_to_string(disk)?, "keep");
         Ok(())
     }
 
@@ -748,7 +780,7 @@ mod tests {
 
 #[cfg(test)]
 #[tokio::test]
-#[ignore = "requires the Linux fixture and a disposable Lighter VM"]
+#[ignore = "requires the Linux fixture and a disposable dmx VM"]
 async fn desktop_container_lifecycle() -> Result<()> {
     use crate::{docker::Operation, usage::Meter};
     let cache = std::env::var_os("CRADLE_TEST_ARCHIVE").map(PathBuf::from);

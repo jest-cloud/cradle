@@ -43,6 +43,18 @@ async fn state(s: &Session, detail: Option<Value>) -> Result<Value> {
     )
 }
 
+// Developer tests reuse the verified archives but create their own VM,
+// network, volumes and socket, independent of the project manager.
+fn test_archive() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let bridge = crate::projects::bridge().ok()?;
+    let cache = cradle_engine::state::state_dir(&bridge, home.as_deref())
+        .ok()?
+        .join("cache");
+    let cli = cache.join("dmx.tgz");
+    (cli.is_file() && cache.join(cradle_engine::machine::GUEST_ARCHIVE).is_file()).then_some(cli)
+}
+
 async fn command(action: &str, sandbox: &mut Option<Session>) -> Result<Value> {
     match action {
         "run" | "containers" => {
@@ -50,7 +62,7 @@ async fn command(action: &str, sandbox: &mut Option<Session>) -> Result<Value> {
             let report = if action == "run" {
                 crate::proof(Supervisor::new()?).await?
             } else {
-                crate::vm_proof(None).await?
+                crate::vm_proof(test_archive().as_deref()).await?
             };
             Ok(json!({"kind":"report","report":report}))
         }
@@ -160,8 +172,9 @@ async fn controller(
                 }
                 if action=="study"{
                     close(&mut live).await?;
+                    let archive = test_archive();
                     let result=tokio::select!{
-                        samples=crate::study::collect(None,false,|n|{
+                        samples=crate::study::collect(archive.as_deref(),false,|n|{
                             let _=proxy.send_event(Ui::Reply(json!({"kind":"progress","samples":n})));
                         })=>Some(samples.and_then(|s|crate::study::summarize(&s))),
                         next=commands.recv()=>{

@@ -654,10 +654,9 @@ mod tests {
         let root = tempfile::tempdir()?;
         let storage = root.path().join("engine");
         std::fs::create_dir(&storage)?;
-        let pid = storage.join("lighter.pid");
+        let pid = storage.join("dmx.sock");
         std::fs::write(&pid, "1234")?;
-        let config = json!({"shares":[],"lan":false,"direct":false,"publish":"localhost",
-            "resources":"cooperative","memory_mib":7168,"cpus":DEFAULT_MANAGED_CPUS});
+        let config = json!({"shares":[],"idle_timeout":1200,"disk_size":"64G","memory":"7168M","cpus":DEFAULT_MANAGED_CPUS});
         std::fs::write(storage.join("config.json"), config.to_string())?;
         let a = Admission::new(root.path());
         let change = |size| LimitsUpdate {

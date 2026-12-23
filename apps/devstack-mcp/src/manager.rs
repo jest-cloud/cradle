@@ -8,7 +8,6 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::SystemTime;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -1248,19 +1247,9 @@ impl Hub {
             return;
         }
         let mut tick = 0;
-        let (mut wall, mut awake) = (SystemTime::now(), std::time::Instant::now());
-        // A manager that takes over a running engine checks it once too.
-        let mut slept = true;
+        // dmx synchronizes the guest clock on wake.
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            slept |= jumped(wall, awake.elapsed(), SystemTime::now());
-            (wall, awake) = (SystemTime::now(), std::time::Instant::now());
-            if slept {
-                match self.pool.set_clock().await {
-                    Ok(()) => slept = false,
-                    Err(err) => eprintln!("Could not set the engine's clock: {err:#}"),
-                }
-            }
             if let Err(err) = self.pool.reap(false).await {
                 eprintln!("Retained provider cleanup paused: {err:#}");
             }
@@ -1895,8 +1884,8 @@ mod lifecycle_tests {
                 "persistent volume"
             );
             assert!(!engine.join("docker.sock").exists());
-            // The VM may be starting or the PID file may itself be stale.
-            std::fs::write(engine.join("lighter.pid"), pid.to_string())?;
+            // The VM may be starting or the control socket may be stale.
+            std::fs::write(engine.join("dmx.sock"), pid.to_string())?;
         }
         Ok(())
     }
@@ -2088,7 +2077,7 @@ mod lifecycle_tests {
         let status = e.call("codex", "stack_status", &json!({})).await;
         assert_eq!(status["data"]["state"], "sleeping");
         assert!(status["data"]["review_until"].is_null());
-        // Stop before dispatching to Lighter. Two opens leave one pending
+        // Stop before dispatching to dmx. Two opens leave one pending
         // wake. The separate Compose test verifies live service responses.
         monitor.abort();
         let _ = monitor.await;
@@ -2201,22 +2190,14 @@ mod lifecycle_tests {
     }
 }
 
-/// Whether the clock moved by more than the time that the Mac was awake.
-fn jumped(before: SystemTime, awake: Duration, after: SystemTime) -> bool {
-    let expected = before + awake;
-    let off = after
-        .duration_since(expected)
-        .unwrap_or_else(|early| early.duration());
-    off > Duration::from_secs(1)
-}
 const OUTDATED: &str = "Files that an image was built from changed, and the app still runs the older build. Call stack_plan and stack_start to rebuild it.";
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
     } else if reason.contains("Existing provider") {
         "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
-    } else if reason.contains("Choose Lighter") {
-        "Open Cradle Settings and set up the private Lighter runtime."
+    } else if reason.contains("Choose dmx") {
+        "Open Cradle Settings and set up the private dmx runtime."
     } else if reason.contains("disk space")
         || reason.to_lowercase().contains("no space left on device")
     {
@@ -2256,21 +2237,10 @@ fn start_failure(reason: &str) -> &'static str {
 
 #[cfg(test)]
 mod diagnostics {
-    use std::time::{Duration, SystemTime};
-
-    #[test]
-    fn only_a_sleeping_mac_or_a_changed_clock_counts_as_a_jump() {
-        let (start, awake) = (SystemTime::UNIX_EPOCH, Duration::from_secs(5));
-        for (seconds, expected) in [(5, false), (6, false), (0, true), (65, true)] {
-            let after = start + Duration::from_secs(seconds);
-            assert_eq!(super::jumped(start, awake, after), expected, "{seconds}");
-        }
-    }
-
     #[test]
     fn disk_failure_has_priority_over_incidental_volume_advice() {
         let message = super::start_failure(
-            "Lighter failed. FAIL disk space 9 GiB free. Images and volumes live in the VM",
+            "dmx failed. FAIL disk space 9 GiB free. Images and volumes live in the VM",
         );
         assert!(message.contains("disk space") && message.contains("10 GiB"));
         // Go and others write it in lower case.

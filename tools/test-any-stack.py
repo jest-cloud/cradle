@@ -5,6 +5,7 @@ not need to know what any of the services are. Run after tools/build-mac.sh, fro
 trusted local certificate. Images come from Docker Hub.
 """
 
+import dmx_test
 import argparse
 import json
 from pathlib import Path
@@ -275,9 +276,9 @@ def main():
     (root / ".cradle-worktree").touch()
     shutil.copy2(args.binary, exe)
     (state / "cache").mkdir(parents=True)
-    cache = args.binary.parent / "state/cache/lighter.tgz"
+    cache = args.binary.parent / "state/cache/dmx.tgz"
     if cache.is_file():
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     grant = state / "codex.grant"
     grant.touch(mode=0o600)
     grant.write_text("grant_" + secrets.token_hex(24))

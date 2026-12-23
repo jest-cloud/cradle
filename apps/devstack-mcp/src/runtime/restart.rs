@@ -1,7 +1,7 @@
 //! Resume only a fully bound VM. Neither a free port nor an absent process is
 //! sufficient authority to start a container. Inspect the entire stopped
 //! inventory before starting the first service, then verify the live routes.
-use super::{Binding, Machine, Pool, Project, engine_id, grace, lighter_pid};
+use super::{Binding, Machine, Pool, Project, dmx_pid, engine_id, grace};
 use crate::project::hash;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,7 @@ fn disk(engine: &Path) -> Result<String> {
         image.ino(),
         image.len(),
         image.created()?,
-        read("rootfs.ext4.from")?,
+        read("guest/manifest.json")?,
         read("config.json")?,
     ))?))
 }
@@ -318,7 +318,7 @@ impl Pool {
             start(&vm, &mut started, &item.id).await?;
         }
         ensure!(started == ids && inspect(&vm, &ids, "running").await? == all);
-        grace.pid = lighter_pid(root)?;
+        grace.pid = dmx_pid(root)?;
         Ok(vm)
     }
 }
@@ -340,7 +340,8 @@ mod tests {
     fn disk_requires_original_private_files() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
-        for name in ["data.img", "rootfs.ext4.from", "config.json"] {
+        fs::create_dir(dir.join("guest"))?;
+        for name in ["data.img", "guest/manifest.json", "config.json"] {
             let file = dir.join(name);
             fs::write(&file, b"fixture")?;
             fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;

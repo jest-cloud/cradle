@@ -1,13 +1,10 @@
-//! One-shot, read-only measurements from the private Lighter socket.
+//! One-shot, read-only measurements from the private dmx socket.
 //! No Docker context lookup, runtime startup or requests to project routes.
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path, time::Duration};
-use tokio::{
-    process::Command,
-    time::{Instant, timeout, timeout_at},
-};
+use tokio::time::{Instant, timeout, timeout_at};
 
 mod placement;
 pub use placement::{
@@ -122,7 +119,7 @@ impl Meter {
             }
         }
 
-        // Lighter can omit zero sizes from the list. Confirm them individually
+        // dmx can omit zero sizes from the list. Confirm them individually
         // and deserialize only Id and SizeRw, never the rest of inspect.
         // A slow or failed request must not discard other good measurements.
         let mut reads = stream::iter(missing)
@@ -199,46 +196,21 @@ impl Stats {
     }
 }
 
-// Use the same physical footprint measure as the qualification study. Ignore
-// stale PID files and withhold the result if either process disappears.
-pub async fn lighter_footprint(engine: &Path) -> Option<u64> {
-    async fn measure(engine: &Path) -> Result<u64> {
-        let pid = std::fs::read_to_string(engine.join("lighter.pid"))?
-            .trim()
-            .parse::<u32>()?;
-        ensure!(pid > 1 && pid <= i32::MAX as u32);
-        let pid_arg = pid.to_string();
-        let process = Command::new("/bin/ps")
-            .env_clear()
-            .kill_on_drop(true)
-            .args(["-p", &pid_arg, "-o", "comm="])
-            .output()
-            .await?;
-        ensure!(
-            process.status.success()
-                && String::from_utf8(process.stdout)?
-                    .trim()
-                    .ends_with("/lighter.app/Contents/MacOS/lighter")
-        );
-        let children = Command::new("/usr/bin/pgrep")
-            .env_clear()
-            .kill_on_drop(true)
-            .args(["-P", &pid_arg, "-x", "lighter"])
-            .output()
-            .await?;
-        ensure!(children.status.success());
-        let mut sum = crate::memory::footprint(pid)?;
-        for child in std::str::from_utf8(&children.stdout)?.lines() {
-            sum = sum
-                .checked_add(crate::memory::footprint(child.parse()?)?)
-                .context("Invalid footprint")?;
-        }
-        Ok(sum)
-    }
-    timeout(Duration::from_secs(1), measure(engine))
-        .await
-        .ok()?
-        .ok()
+// dmx hosts the VM in the daemon itself. Querying its control socket does
+// not start Docker or wake a stopped VM.
+pub async fn dmx_footprint(engine: &Path) -> Option<u64> {
+    let engine = engine.to_owned();
+    timeout(
+        Duration::from_secs(1),
+        tokio::task::spawn_blocking(move || {
+            let pid = crate::machine::Machine::pid(&engine)?;
+            crate::memory::footprint(pid)
+        }),
+    )
+    .await
+    .ok()?
+    .ok()?
+    .ok()
 }
 
 #[cfg(test)]

@@ -272,13 +272,13 @@ async fn compare() -> Result<()> {
     let archive = archive.as_deref().map(Path::new);
     ensure!(
         args.next().is_none() && archive.is_none_or(Path::is_file),
-        "expected one optional Lighter archive"
+        "expected one optional dmx archive"
     );
     emit(json!({"smoke":smoke, "duplicated_first":reversed,
         "unix_s":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs(),
         "macos":system("/usr/bin/sw_vers",&["-productVersion"]).await?,
         "ram_bytes":system("/usr/sbin/sysctl",&["-n","hw.memsize"]).await?,
-        "lighter":"0.13.11","vm_mib":4096,"vcpus":3}))?;
+        "dmx":"0.5.0","vm_mib":4096,"vcpus":3}))?;
     let first = collect(
         Plan {
             smoke,

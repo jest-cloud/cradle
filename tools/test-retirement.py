@@ -1,5 +1,6 @@
 """Exercise only throwaway Git repositories, a private manager and a test VM."""
 
+import dmx_test
 import json
 import runpy
 import secrets
@@ -39,10 +40,10 @@ def test(root):
     for name in ["codex", "claude"]:
         (state / f"{name}.grant").touch(mode=0o600, exist_ok=False)
         (state / f"{name}.grant").write_text("grant_" + secrets.token_hex(24))
-    cache = base / "dist/state/cache/lighter.tgz"
+    cache = base / "dist/state/cache/dmx.tgz"
     if cache.is_file():
         (state / "cache").mkdir()
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     main = root / "ledger"
     parent = root / "other"
     parent.mkdir()
@@ -178,18 +179,7 @@ def test(root):
             daemon.terminate()
             daemon.wait(20)
         if socket.exists():
-            (launcher,) = (socket.parents[1] / "cache").glob("lighter-*/bin/lighter")
-            sp.run(
-                [launcher, "stop"],
-                cwd=root,
-                timeout=60,
-                check=True,
-                env={
-                    "HOME": str(root),
-                    "LIGHTER_HOME": str(socket.parent),
-                    "PATH": "/usr/bin:/bin",
-                },
-            )
+            dmx_test.stop_engine(socket.parent)
 
 
 if __name__ == "__main__":

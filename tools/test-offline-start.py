@@ -4,6 +4,7 @@ macOS only. The profile applies to the test child and its descendants, never
 the session, desktop, network configuration or other running managers.
 """
 
+import dmx_test
 import json
 import os
 import runpy
@@ -36,7 +37,7 @@ def run(binary, archive):
     (root / ".cradle-worktree").touch()
     state = root / "state"
     (state / "cache").mkdir(parents=True)
-    shutil.copyfile(archive, state / "cache/lighter.tgz")
+    dmx_test.cache_runtime(archive, state)
     project = root / "ledger"
     compose["fixture"](project)
     foreign = root / "other.sock"
@@ -123,7 +124,7 @@ assert sock.connect_ex(("192.0.2.1",59999))==errno.EPERM""",
         # Older installations start with just the archive. Migrate on
         # first use and reuse the same files across a complete cold start.
         first = exercise([])
-        (cli,) = (state / "cache").glob("lighter-*/bin/lighter")
+        (cli,) = (state / "cache").glob("dmx-*/dmx")
         original = cli.stat().st_ino
         assert first == exercise(OFFLINE)
         assert cli.stat().st_ino == original

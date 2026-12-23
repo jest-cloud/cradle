@@ -5,6 +5,7 @@ one disposable VM, the existing HTTPS authority and a ten-minute wall clock.
 This does not launch or change either desktop application.
 """
 
+import dmx_test
 import argparse
 import json
 import os
@@ -39,7 +40,7 @@ def run(binary, stopped, engines=False):
             for p in (
                 root / "state/cradle.sock",
                 engine / "docker.sock",
-                engine / "lighter.pid",
+                engine / "dmx.sock",
             )
         ):
             shutil.rmtree(root)
@@ -56,9 +57,9 @@ def exercise(binary, root, stopped, engines):
     state.chmod(0o700)
     exe = root / "devstack-mcp"
     shutil.copy2(binary, exe)
-    cache = binary.parent / "state/cache/lighter.tgz"
+    cache = binary.parent / "state/cache/dmx.tgz"
     if cache.is_file():
-        shutil.copyfile(cache, state / "cache/lighter.tgz")
+        dmx_test.cache_runtime(cache, state)
     app = root / "lease"
     recovery = runpy.run_path(str(BASE / "tools/test-cold-recovery.py"))
     if stopped:
@@ -300,18 +301,7 @@ def exercise(binary, root, stopped, engines):
                 daemon.wait(30)
             engine = state / "engine"
             if (engine / "docker.sock").exists():
-                (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
-                sp.run(
-                    [launcher, "stop"],
-                    cwd=root,
-                    timeout=60,
-                    check=True,
-                    env={
-                        "HOME": str(root),
-                        "LIGHTER_HOME": str(engine),
-                        "PATH": "/usr/bin:/bin",
-                    },
-                )
+                dmx_test.stop_engine(engine)
 
 
 if __name__ == "__main__":

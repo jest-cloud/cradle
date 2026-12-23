@@ -39,7 +39,7 @@ fn main() {
             "Install {TARGET} first or set CRADLE_GUEST_SYSROOT."
         );
         println!(
-            "cargo:warning=Linux fixture disabled. For the Lighter test, build with tools/build-mac.sh."
+            "cargo:warning=Linux fixture disabled. For the dmx test, build with tools/build-mac.sh."
         );
         fs::write(tar, []).unwrap();
         return;

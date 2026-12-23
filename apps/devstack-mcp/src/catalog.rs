@@ -87,7 +87,7 @@ fn read_catalog(contents: &str) -> Result<Catalog> {
     let c: Catalog = toml::from_str(contents)?;
     ensure!(
         c.version == 1
-            && c.engine.context == "lighter"
+            && c.engine.context == "dmx"
             && (1..=16).contains(&c.budget.max_active)
             && c.budget.soft_mib >= 256
             && c.budget.headroom_mib > 0
@@ -97,7 +97,7 @@ fn read_catalog(contents: &str) -> Result<Catalog> {
                 c.time.lease_seconds,
                 c.time.review_seconds
             ) == (900, 300, 600, 1800),
-        "Review the catalog version, Lighter context, example budget and lifecycle defaults"
+        "Review the catalog version, dmx context, example budget and lifecycle defaults"
     );
     ensure!(
         (1..=64).contains(&c.providers.len()),

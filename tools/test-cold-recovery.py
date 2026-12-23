@@ -1,10 +1,11 @@
-"""Rehearse recovery using a synthetic environment, a private manager and Lighter.
+"""Rehearse recovery using a synthetic environment, a private manager and dmx.
 
 Requires existing local HTTPS trust, Docker CLI and a built bridge. This does
 not reboot macOS. It checks an identity conflict, a stopped VM and a VM
 loss with its manager still live. Never use a host manager as a fixture.
 """
 
+import dmx_test
 import argparse
 import json
 import os
@@ -87,7 +88,7 @@ def bindings(lab, cli):
     identity = docker("info", "--format", "{{.ID}}")
     assert identity
     return (
-        (engine / "lighter.pid").read_text().strip(),
+        str(dmx_test.daemon_pid(engine)),
         identity,
         cid,
         web["State"]["StartedAt"],
@@ -109,7 +110,7 @@ def interrupt_manager(lab):
 
 def stopped(engine):
     return all(
-        not os.path.lexists(engine / name) for name in ("docker.sock", "lighter.pid")
+        not os.path.lexists(engine / name) for name in ("docker.sock", "dmx.sock")
     )
 
 
@@ -122,32 +123,7 @@ def stop_vm(lab, *, live=False):
     else:
         assert lab.daemon.poll() is not None
     assert engine.resolve() == engine and (engine / "docker.sock").is_socket()
-    pid = int((engine / "lighter.pid").read_text())
-    assert pid > 1
-    (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
-    assert launcher.resolve().is_relative_to(engine.parent / "cache")
-    sp.run(
-        [launcher, "stop"],
-        cwd=lab.root,
-        check=True,
-        timeout=60,
-        env={
-            "HOME": str(lab.root),
-            "LIGHTER_HOME": str(engine),
-            "PATH": "/usr/bin:/bin",
-        },
-    )
-    # Lighter can acknowledge stop and remove its socket before macOS reaps
-    # the VM process. Until then the manager must treat this as ambiguous.
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)  # Existence check only. No signal is sent.
-        except ProcessLookupError:
-            if stopped(engine):
-                return
-        time.sleep(0.1)
-    raise TimeoutError("The fixture VM process, PID file or socket is still present")
+    dmx_test.stop_engine(engine)
 
 
 def saved_state(lab, env_id):
@@ -179,7 +155,7 @@ def exercise(lab, cli):
     marker, code = compose["probe"](url)
     assert url.startswith("https://") and code == "200" and len(marker) == 36
     original = bindings(lab, cli)
-    (launcher,) = (lab.state / "cache").glob("lighter-*/bin/lighter")
+    (launcher,) = (lab.state / "cache").glob("dmx-*/dmx")
     installed = launcher.stat().st_ino
     lab.bridge("--timed-pin", env_id, "30")
     review = client.call("handoff", lease_id=job["lease_id"], request_id=fresh())
@@ -300,7 +276,7 @@ def run(binary, cache):
     try:
         if cache.is_file():
             (lab.state / "cache").mkdir(exist_ok=True)
-            shutil.copyfile(cache, lab.state / "cache/lighter.tgz")
+            dmx_test.cache_runtime(cache, lab.state)
         exercise(lab, cli)
     finally:
         if lab.daemon.poll() is None:
@@ -320,4 +296,4 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / "dist/devstack-mcp")
     parser.add_argument("--cache", type=Path)
     args = parser.parse_args()
-    run(args.binary, args.cache or args.binary.parent / "state/cache/lighter.tgz")
+    run(args.binary, args.cache or args.binary.parent / "state/cache/dmx.tgz")

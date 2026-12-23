@@ -2,7 +2,7 @@ use crate::report::{self, MIB, Monitor, Sample, Window};
 use anyhow::{Context, Result, ensure};
 use cradle_engine::{
     machine::Machine,
-    usage::{Meter, lighter_footprint},
+    usage::{Meter, dmx_footprint},
 };
 use serde_json::{Value, json};
 use std::{
@@ -79,18 +79,18 @@ pub struct Recorder {
 impl Recorder {
     pub fn new(vm: &Machine) -> Result<Self> {
         // Obtain only the sampler environment generated for this disposable VM.
-        // Never read ambient LIGHTER_HOME, DOCKER_HOST or a manager directory.
+        // Never read ambient DMX_HOME, DOCKER_HOST or a manager directory.
         let home = vm
             .sampler_command(false)?
             .as_std()
             .get_envs()
-            .find_map(|(k, v)| v.filter(|_| k == "LIGHTER_HOME").map(PathBuf::from))
+            .find_map(|(k, v)| v.filter(|_| k == "DMX_HOME").map(PathBuf::from))
             .context("missing private sampler home")?;
         ensure!(home.symlink_metadata()?.is_dir() && home.ends_with("vm"));
         // Machine::boot creates vm/ inside an owner-only tempdir. Meter checks
         // the immediate parent of the socket as well.
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700))?;
-        let pid = std::fs::read_to_string(home.join("lighter.pid"))?;
+        let pid = Machine::pid(&home)?.to_string();
         let meter = Meter::new(&home)?;
         emit(json!({"vm_pid":pid.trim()}))?;
         Ok(Self {
@@ -103,12 +103,12 @@ impl Recorder {
 
     async fn host(&self) -> Result<u64> {
         ensure!(
-            std::fs::read_to_string(self.home.join("lighter.pid"))? == self.pid,
+            Machine::pid(&self.home)?.to_string() == self.pid,
             "VM changed"
         );
-        lighter_footprint(&self.home)
+        dmx_footprint(&self.home)
             .await
-            .context("incomplete Lighter footprint")
+            .context("incomplete dmx footprint")
     }
 
     async fn inventory(&self, ids: &[String]) -> Result<()> {

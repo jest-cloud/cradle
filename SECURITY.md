@@ -25,4 +25,4 @@ Within that boundary, please report anything that lets:
 
 Reports about code you approved doing what your own user account can already do are outside the boundary. The [engineering design](docs/Engineering.md) describes these rules in detail.
 
-Problems in [Lighter](https://github.com/fieldwork-ai/lighter), Docker or mkcert belong with those projects. Tell us too if Cradle uses them unsafely.
+Problems in [dmx](https://github.com/cothis/dmx), Docker or mkcert belong with those projects. Tell us too if Cradle uses them unsafely.

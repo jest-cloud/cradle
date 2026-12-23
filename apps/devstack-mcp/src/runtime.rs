@@ -40,7 +40,7 @@ impl Pool {
     pub fn new(root: &Path) -> Self {
         Self {
             admission: crate::admission::Admission::new(root),
-            cache: root.join("cache/lighter.tgz"),
+            cache: root.join("cache/dmx.tgz"),
             launch_turn: Mutex::new(()),
             inner: Mutex::new(None),
         }
@@ -63,7 +63,7 @@ impl Pool {
             crate::project::private_dir(&storage)?;
             ensure!(
                 self.cache.is_file(),
-                "Choose Lighter in Cradle Settings before starting an environment."
+                "Choose dmx in Cradle Settings before starting an environment."
             );
             let limits = crate::admission::Limits::read(root)?;
             let vm = Machine::managed_with_resources(
@@ -130,13 +130,6 @@ impl Pool {
             return Err(error);
         }
         result
-    }
-    /// Set the clock of a running engine after the Mac slept.
-    pub async fn set_clock(&self) -> Result<()> {
-        match self.inner.lock().await.as_ref() {
-            Some(running) => running.vm.set_clock().await,
-            None => Ok(()),
-        }
     }
     pub async fn stop(&self, p: &Project) -> Result<()> {
         let mut rt = self.inner.lock().await;
@@ -276,7 +269,7 @@ impl Binding {
         pid > 1
             && engine.symlink_metadata().is_ok_and(|m| m.is_dir())
             && engine.join("data.img").symlink_metadata().is_ok_and(|m| m.is_file())
-            && absent("lighter.pid") && absent("docker.sock")
+            && absent("dmx.sock") && absent("docker.sock")
             // SAFETY: signal zero probes a single positive PID without sending a signal.
             && unsafe { libc::kill(pid, 0) } == -1
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -303,7 +296,7 @@ impl Binding {
 
     async fn verify(&self, vm: &Machine, p: &Project, root: &Path) -> Result<()> {
         ensure!(
-            self.pid == lighter_pid(root)? && self.engine == engine_id(vm).await?,
+            self.pid == dmx_pid(root)? && self.engine == engine_id(vm).await?,
             "Engine identity changed"
         );
         ensure!(
@@ -320,10 +313,8 @@ impl Binding {
         Ok(())
     }
 }
-fn lighter_pid(root: &Path) -> Result<u32> {
-    Ok(std::fs::read_to_string(root.join("engine/lighter.pid"))?
-        .trim()
-        .parse()?)
+fn dmx_pid(root: &Path) -> Result<u32> {
+    Machine::pid(&root.join("engine"))
 }
 async fn engine_id(vm: &Machine) -> Result<String> {
     let id = vm.engine(&["info", "--format", "{{.ID}}"]).await?;
@@ -382,7 +373,7 @@ impl Runtime {
                 .vm
                 .engine(&["network", "inspect", "--format", "{{.Id}}", &p.env()])
                 .await?,
-            pid: lighter_pid(root)?,
+            pid: dmx_pid(root)?,
             engine: engine_id(&self.vm).await?,
             containers,
             primary: w.id.clone(),
@@ -430,7 +421,7 @@ impl Pool {
         let rt = guard.as_ref().context("Engine unavailable")?;
         ensure!(rt.active.get(&p.env()) == Some(&binding.primary));
         ensure!(
-            binding.pid == lighter_pid(self.root())?
+            binding.pid == dmx_pid(self.root())?
                 && binding.containers
                     == identities(&rt.vm, p, &binding.private, &binding.inactive).await?,
             "Service identity changed"
@@ -446,7 +437,7 @@ impl Pool {
         let env = p.env();
         let storage = root.join("engine");
         let grace = grace::Grace::load(root)?;
-        ensure!(!grace.providers.is_empty() && b.pid == lighter_pid(root)?);
+        ensure!(!grace.providers.is_empty() && b.pid == dmx_pid(root)?);
         let meter = cradle_engine::usage::Meter::new(&storage)?;
         let vm = Machine::reconnect(Some(&self.cache), storage).await?;
         ensure!(engine_id(&vm).await? == b.engine);
@@ -550,7 +541,7 @@ impl Pool {
             cradle_engine::usage::Meter::new(&storage)?;
             Machine::reconnect(self.cache.is_file().then_some(&self.cache), storage).await?
         };
-        let restarted = if cold { Some(lighter_pid(root)?) } else { None };
+        let restarted = if cold { Some(dmx_pid(root)?) } else { None };
         let expected: BTreeSet<_> = entries
             .iter()
             .flat_map(|(_, b)| b.containers.values().cloned())

@@ -416,7 +416,7 @@ if __name__ == "__main__":
     finally:
         if not any(
             (root / "state" / p).exists()
-            for p in ("cradle.sock", "engine/docker.sock", "engine/lighter.pid")
+            for p in ("cradle.sock", "engine/docker.sock", "engine/dmx.sock")
         ):
             shutil.rmtree(root)
     assert not root.exists(), f"Inspect unfinished test at {root}"

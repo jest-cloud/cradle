@@ -34,7 +34,7 @@ async function firstRun() {
   if (!m.readiness.runtime_cached) {
     requireStep(!m.readiness.docker && !m.readiness.mkcert && m.trust === 'setup', 'Profile already configured');
     clickButton('runtime-download');
-    requireStep($('runtimeReview').open && $('runtimeSource').textContent.includes('Download Lighter'), 'Runtime review missing');
+    requireStep($('runtimeReview').open && $('runtimeSource').textContent.includes('Download dmx'), 'Runtime review missing');
     clickButton('skipRuntime');
     requireStep(!$('runtimeReview').open && !busy, 'Could not cancel');
     clickButton('runtime-download');

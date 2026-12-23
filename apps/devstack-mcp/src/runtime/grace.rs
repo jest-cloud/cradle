@@ -1,7 +1,7 @@
 //! The runtime mutex covers attach, detach and expiry. A shared node has one
 //! identity even when its last worktree has detached. Its remaining edges are
 //! held on an isolated bridge, so the old checkout network can be removed.
-use super::{Machine, Pool, Runtime, engine_id, lighter_pid};
+use super::{Machine, Pool, Runtime, dmx_pid, engine_id};
 use crate::{
     admission::Admission,
     journal::Journal,
@@ -134,7 +134,7 @@ impl Grace {
             return Ok(());
         }
         ensure!(
-            self.pid == lighter_pid(root)? && self.engine == engine_id(vm).await?,
+            self.pid == dmx_pid(root)? && self.engine == engine_id(vm).await?,
             "Provider VM changed"
         );
         for (key, provider) in &self.providers {
@@ -298,7 +298,7 @@ impl Runtime {
             changed = true;
         }
         if changed {
-            staged.pid = lighter_pid(root)?;
+            staged.pid = dmx_pid(root)?;
             staged.engine = engine_id(&self.vm).await?;
             staged.refresh(now());
             staged.snapshot(root, &self.vm).await?;
@@ -343,8 +343,7 @@ impl Runtime {
         let (id, users) = &self.compose.nodes[key];
         ensure!(id == &provider.id && users.is_empty() && provider.until.is_some());
         ensure!(
-            self.grace.pid == lighter_pid(root)?
-                && self.grace.engine == engine_id(&self.vm).await?
+            self.grace.pid == dmx_pid(root)? && self.grace.engine == engine_id(&self.vm).await?
         );
         self.verify_dormant(key, id).await?;
         let id = id.clone();

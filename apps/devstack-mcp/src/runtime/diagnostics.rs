@@ -1,6 +1,6 @@
 //! Keep private runtime data out of MCP responses. The dashboard only gets
 //! fixed categories, never raw stderr, request paths, arguments or payloads.
-use super::{Binding, Pool, Project, engine_id, lighter_pid};
+use super::{Binding, Pool, Project, dmx_pid, engine_id};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
@@ -157,7 +157,7 @@ impl Pool {
         let rt = guard.as_ref().context("No engine")?;
         ensure!(
             rt.active.get(&p.env()) == Some(&b.primary)
-                && b.pid == lighter_pid(self.root())?
+                && b.pid == dmx_pid(self.root())?
                 && b.engine == engine_id(&rt.vm).await?
         );
         Ok(redact(&rt.vm.recent_output(id).await?))
@@ -174,7 +174,7 @@ impl Pool {
         let rt = guard.as_ref().context("No engine")?;
         ensure!(
             rt.active.get(&p.env()) == Some(&b.primary)
-                && b.pid == lighter_pid(self.root())?
+                && b.pid == dmx_pid(self.root())?
                 && b.engine == engine_id(&rt.vm).await?
         );
         let mut retried = false;

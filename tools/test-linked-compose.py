@@ -1,5 +1,6 @@
 """Three concurrent local sessions per client on a disposable manager and VM."""
 
+import dmx_test
 import concurrent.futures
 import json
 import os
@@ -68,10 +69,9 @@ def run(root):
     state = root / "state"
     state.mkdir(mode=0o700)
     (state / "cache").mkdir()
-    for name in ("lighter.tgz", "docker-buildx"):
-        cached = base / "dist/state/cache" / name
-        if cached.is_file():
-            shutil.copy2(cached, state / "cache" / name)
+    archive = base / "dist/state/cache/dmx.tgz"
+    if archive.is_file():
+        dmx_test.cache_runtime(archive, state)
     home = root / "clean-home"
     codex = home / ".codex/config.toml"
     claude = home / "Library/Application Support/Claude/claude_desktop_config.json"
@@ -269,18 +269,7 @@ def run(root):
             daemon.terminate()
             daemon.wait(20)
         if socket.exists():
-            (launcher,) = (socket.parents[1] / "cache").glob("lighter-*/bin/lighter")
-            sp.run(
-                [launcher, "stop"],
-                cwd=root,
-                timeout=60,
-                check=True,
-                env={
-                    "HOME": str(root),
-                    "LIGHTER_HOME": str(socket.parent),
-                    "PATH": "/usr/bin:/bin",
-                },
-            )
+            dmx_test.stop_engine(socket.parent)
 
 
 if __name__ == "__main__":
@@ -291,6 +280,6 @@ if __name__ == "__main__":
     finally:
         if (
             not (root / "state/engine/docker.sock").exists()
-            and not (root / "state/engine/lighter.pid").exists()
+            and not (root / "state/engine/dmx.sock").exists()
         ):
             shutil.rmtree(root)

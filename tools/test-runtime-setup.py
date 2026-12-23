@@ -117,7 +117,7 @@ def run():
             assert before["docker"] and before["mkcert"], "Requires both system CLIs"
         assert any(c["name"] == "other" for c in before["contexts"])
         call("--setup-runtime", "local", "declined", args.archive, success=False)
-        target = root / "state/cache/lighter.tgz"
+        target = root / "state/cache/dmx.tgz"
         assert not target.exists()
         if args.fresh:
             result = call("--setup-runtime", "download", "--confirmed-in-desktop")
@@ -127,10 +127,10 @@ def run():
             )
         assert result["ok"] and result["version"]
         assert target.is_file() and target.stat().st_size == args.archive.stat().st_size
-        (runtime,) = target.parent.glob("lighter-*")
-        cli = runtime / "bin/lighter"
-        image = runtime / "share/lighter/rootfs.ext4"
-        kernel = runtime / "share/lighter/Image"
+        (cli,) = target.parent.glob("dmx-*/dmx")
+        runtime = cli.parent
+        image = runtime / "guest/docker.img"
+        kernel = runtime / "guest/Image"
         original = (cli.stat().st_ino, image.stat().st_ino)
         # A fresh readiness VM must reuse the original installation. Deny
         # extraction in the child so re-extracting to a throwaway path fails too.
