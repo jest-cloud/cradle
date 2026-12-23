@@ -41,8 +41,8 @@ class Client:
         assert handshake["protocolVersion"] == version
         self.write({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
-        assert len(self.tools) == 11
-        print(label, "initialized, eleven tools")
+        assert len(self.tools) == 12
+        print(label, "initialized, twelve tools")
 
     def write(self, msg):
         self.p.stdin.write(json.dumps(msg) + "\n")
@@ -55,7 +55,7 @@ class Client:
         assert r["id"] == self.i and "result" in r, r.get("error")
         return r["result"]
 
-    def call(self, action, *, denied=None, **args):
+    def call(self, action, /, *, denied=None, **args):
         name = "stack_" + action
         args = {"worktree": self.worktree, **args}
         result = self.rpc("tools/call", {"name": name, "arguments": args})

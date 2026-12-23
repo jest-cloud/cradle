@@ -5,6 +5,17 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 
 impl Recipe {
+    pub fn can_offer(&self, name: &str) -> bool {
+        self.sharing.get(name).is_some_and(|r| r.from.is_none())
+            && self.services.get(name).is_some_and(|s| {
+                !s.image.is_empty()
+                    && s.depends_on.is_empty()
+                    && s.healthcheck
+                        .as_ref()
+                        .is_none_or(|h| h.test.iter().all(|t| !t.contains(syntax::OPEN)))
+            })
+            && !self.rules.probes.contains_key(name)
+    }
     pub fn existing(&self, name: &str) -> bool {
         self.sharing.get(name).is_some_and(|r| r.from.is_some())
     }

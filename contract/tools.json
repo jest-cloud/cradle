@@ -1,6 +1,248 @@
 {
   "tools": [
     {
+      "name": "stack_configure",
+      "description": "Preview or save one placement for an existing service. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "worktree": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^/",
+            "description": "Absolute path inside the local Git worktree selected by the user."
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "save"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "project",
+              "worktree"
+            ]
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "private",
+              "configured",
+              "inherit",
+              "offer",
+              "withdraw"
+            ]
+          }
+        },
+        "required": [
+          "worktree",
+          "service",
+          "revision",
+          "action",
+          "scope",
+          "placement"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "saved": {
+                "type": "boolean"
+              },
+              "affected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "service": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 96,
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                        },
+                        "project_private": {
+                          "type": "boolean"
+                        },
+                        "can_offer": {
+                          "type": "boolean"
+                        },
+                        "offered": {
+                          "type": "boolean"
+                        },
+                        "worktree": {
+                          "type": "string",
+                          "enum": [
+                            "inherit",
+                            "private",
+                            "configured"
+                          ]
+                        },
+                        "effective_private": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "project_private",
+                        "can_offer",
+                        "offered",
+                        "worktree",
+                        "effective_private"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "revision",
+                  "options"
+                ]
+              }
+            },
+            "required": [
+              "saved",
+              "affected",
+              "settings"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "UNREGISTERED",
+                  "UNCOMMITTED_WORK",
+                  "NOT_MERGED",
+                  "IN_USE",
+                  "UNPAIRED",
+                  "ACCESS_DENIED",
+                  "AMBIGUOUS_ROOT",
+                  "UNSUPPORTED_COMPOSE",
+                  "INVALID_POLICY",
+                  "APPROVAL_REQUIRED",
+                  "STALE_PLAN",
+                  "CONFLICT",
+                  "CAPACITY",
+                  "ENGINE_DOWN",
+                  "LEASE_EXPIRED",
+                  "NOT_READY",
+                  "CHECK_DENIED",
+                  "IDEMPOTENCY_CONFLICT",
+                  "UNKNOWN_JOB",
+                  "HTTPS_TRUST_REQUIRED",
+                  "HTTPS_UNAVAILABLE",
+                  "START_FAILED",
+                  "INTERNAL"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "next_action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable",
+              "next_action"
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "not": {
+              "required": [
+                "error"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "ok": {
+                "const": false
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "not": {
+              "required": [
+                "data"
+              ]
+            }
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
       "name": "stack_inspect",
       "description": "Read the authorized worktree's sanitized service inventory and linked members. Never starts an environment.",
       "inputSchema": {
@@ -44,6 +286,112 @@
                   "pattern": "^/",
                   "description": "Absolute path inside the local Git worktree selected by the user."
                 }
+              },
+              "suggestions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "service": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                    },
+                    "image": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "from": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "review",
+                        "unavailable",
+                        "different_version"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "image",
+                    "from",
+                    "status"
+                  ]
+                }
+              },
+              "settings": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96,
+                        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                      },
+                      "options": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "service": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 96,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                            },
+                            "project_private": {
+                              "type": "boolean"
+                            },
+                            "can_offer": {
+                              "type": "boolean"
+                            },
+                            "offered": {
+                              "type": "boolean"
+                            },
+                            "worktree": {
+                              "type": "string",
+                              "enum": [
+                                "inherit",
+                                "private",
+                                "configured"
+                              ]
+                            },
+                            "effective_private": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "service",
+                            "project_private",
+                            "can_offer",
+                            "offered",
+                            "worktree",
+                            "effective_private"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "revision",
+                      "options"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "policy": {
                 "type": "string",
@@ -125,6 +473,8 @@
             "required": [
               "environment_id",
               "members",
+              "suggestions",
+              "settings",
               "policy",
               "services",
               "checks",

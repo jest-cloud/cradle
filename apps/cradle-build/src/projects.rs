@@ -293,7 +293,9 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
                     || link_selection(cmd).is_some()
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
                         valid_project_id(project)
-                            && (controls::valid(verb)
+                            && (verb.strip_prefix("removeproject").is_some_and(|r| {
+                                r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit())
+                            }) || controls::valid(verb)
                                 || containers::parse(verb).is_some()
                                 || cancel_job(verb).is_some()
                                 || matches!(
@@ -355,6 +357,36 @@ impl Projects {
             self.placement = None;
         }
         match action {
+            cmd if cmd.starts_with("setting~") && scope.is_none() => {
+                let parts = cmd.split('~').collect::<Vec<_>>();
+                let [_, id, revision, service, level, placement] = parts.as_slice() else {
+                    anyhow::bail!("Invalid service setting.")
+                };
+                ensure!(valid_project_id(id));
+                let manager = bridge()?;
+                let current = call_at(&manager, &["--list"]).await?;
+                let p = checkout(&current["data"], id, "setting")?;
+                ensure!(
+                    p["service_settings"]["revision"] == *revision
+                        && p["service_settings"]["options"]
+                            .as_array()
+                            .is_some_and(|v| v.iter().any(|o| o["service"] == *service)),
+                    "Settings changed. Refresh and try again."
+                );
+                call_at(
+                    &manager,
+                    &[
+                        "--service-setting",
+                        p["root"].as_str().context("Missing worktree")?,
+                        revision,
+                        service,
+                        level,
+                        placement,
+                    ],
+                )
+                .await?;
+                note = "Service settings saved. Changes apply at the next start.";
+            }
             "runtime-local" | "runtime-download" | "runtime-check" if scope.is_none() => {
                 note = controls::setup(action).await?;
             }
@@ -595,13 +627,29 @@ impl Projects {
                         .await?;
                         note = "Cancellation requested. Cradle will finish the current engine operation first.";
                     }
+                    cmd if cmd.starts_with("removeproject") => {
+                        let revision = p["family"]["revision"]
+                            .as_str()
+                            .context("Choose the main worktree.")?;
+                        ensure!(
+                            cmd.strip_prefix("removeproject") == Some(revision),
+                            "Project changed. Refresh and try again."
+                        );
+                        call_at(
+                            &manager,
+                            &["--remove-project", id, revision, "--confirmed-in-desktop"],
+                        )
+                        .await?;
+                        note =
+                            "Project removed. Git files, worktrees and stored data are unchanged.";
+                    }
                     "retire" => {
                         ensure!(
                             p["can_retire"] == true && p["held"] != true && p["job"].is_null(),
                             "Refresh and clear active holds first."
                         );
                         call_at(&manager, &["--retire", id, "--confirmed-in-desktop"]).await?;
-                        note = "Retiring this environment. Git files and persistent data will be kept.";
+                        note = "Cleaning up Cradle settings. Git files and persistent data will be kept.";
                     }
                     "applyprivate" => {
                         let review = self.placement.take().context("Review this change again.")?;

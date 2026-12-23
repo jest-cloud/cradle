@@ -2,6 +2,7 @@
 //! remain local until someone selects Save project.
 use super::*;
 use crate::project::family::{Defaults, members, primary};
+use anyhow::Context;
 
 impl Hub {
     async fn activate_address(&self, p: &Project) -> Result<()> {
@@ -25,7 +26,10 @@ impl Hub {
         ensure!(primary(&p.root)?.0 == p.root, "Select the main worktree.");
         let defaults = Defaults::new(&p)?;
         let repo = p.repository()?;
-        Defaults::load(&self.root, &repo)?;
+        ensure!(
+            !Defaults::load(&self.root, &repo)?.is_some_and(|d| d.removing),
+            "Finish removing the project first."
+        );
         let mut view = self.enroll(p.clone()).await?;
         defaults.save(&self.root)?;
         self.activate_address(&p).await?;
@@ -110,6 +114,109 @@ impl Hub {
         Ok(pending)
     }
 
+    pub(super) fn family_info(&self, main: &Project, saved: &[Project]) -> Result<Value> {
+        ensure!(main.root.join(".git").is_dir());
+        let defaults =
+            Defaults::load(&self.root, &main.repository()?)?.context("Unconfigured project")?;
+        ensure!(defaults.main == main.identity);
+        let mut group = saved
+            .iter()
+            .filter(|p| main.compose.same_repository(&p.compose))
+            .collect::<Vec<_>>();
+        group.sort_by_key(|p| p.env());
+        let revision = crate::project::hash(serde_json::to_vec(&(&defaults, &group))?);
+        Ok(
+            json!({"revision":revision,"members":group.iter().map(|p|p.env()).collect::<Vec<_>>(),"removing":defaults.removing}),
+        )
+    }
+
+    pub(super) async fn remove_family(&self, a: &Value) -> Result<Value> {
+        let _lock = self.changes.lock().await;
+        ensure!(a["confirmed"] == true, "Confirm project removal.");
+        let saved = registered(&self.root)?;
+        let main = saved
+            .iter()
+            .find(|p| a["environment_id"] == p.env())
+            .context("Project no longer present")?;
+        let info = self.family_info(main, &saved)?;
+        ensure!(
+            a["revision"] == info["revision"] && main.present(),
+            "Project changed. Refresh and review the affected worktrees."
+        );
+        let mut defaults =
+            Defaults::load(&self.root, &main.repository()?)?.context("Missing project settings")?;
+        let mut group = saved
+            .iter()
+            .filter(|p| p.compose.same_repository(&main.compose))
+            .collect::<Vec<_>>();
+        let outside = saved
+            .iter()
+            .filter(|p| !p.compose.same_repository(&main.compose))
+            .cloned()
+            .collect::<Vec<_>>();
+        group.sort_by_key(|p| p.identity == main.identity);
+        // Preflight every member before starting any private teardown. Leaving
+        // the main entry until last makes an interrupted removal retryable.
+        for p in &group {
+            ensure!(
+                p.present() && p.repository()? == main.repository()?,
+                "Reconnect unavailable worktrees first."
+            );
+            ensure!(
+                !crate::compose::Recipe::provider_in_use(p, &outside, None)
+                    && !saved.iter().any(|q| q
+                        .compose
+                        .link
+                        .as_ref()
+                        .is_some_and(|l| l.identity == p.identity)),
+                "Another worktree depends on a service here. Disconnect it before removing this project."
+            );
+            if let Some(e) = self.entries.lock().await.get(&p.env()).cloned() {
+                let mut s = e.state.lock().await;
+                s.prune();
+                ensure!(
+                    !s.held()
+                        && s.pending.is_none()
+                        && s.retiring.is_none()
+                        && s.current.is_none()
+                        && matches!(
+                            s.state.as_str(),
+                            "ready" | "sleeping" | "failed" | "stopped"
+                        )
+                        && e.route.requests.load(SeqCst) == 0,
+                    "Finish active work and release holds before removing this project."
+                );
+            }
+        }
+        defaults.removing = true;
+        defaults.save(&self.root)?;
+        let count = group.len();
+        for p in group {
+            let e = self.entry(&mut *self.entries.lock().await, p);
+            let result = e
+                .retire(
+                    "desktop",
+                    "desktop_retire",
+                    &json!({"environment_id":p.env(),"confirmed":true,"request_id":id("req")}),
+                    self.entries.clone(),
+                )
+                .await;
+            ensure!(
+                result["ok"] == true,
+                "Project removal paused. Refresh and try again."
+            );
+            tokio::time::timeout(Duration::from_secs(45), async {
+                while self.entries.lock().await.contains_key(&p.env()) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .context("Cleanup is still in progress. Refresh to check it.")?;
+        }
+        defaults.archive(&self.root)?;
+        Ok(json!({"removed":count}))
+    }
+
     pub(crate) async fn watch_families(self: Arc<Self>) {
         if self.recovery_pause.is_some() {
             return;
@@ -142,7 +249,7 @@ impl Hub {
             let Ok(Some(defaults)) = Defaults::load(&self.root, &repo) else {
                 continue;
             };
-            if defaults.main != p.identity || !p.present() {
+            if defaults.removing || defaults.main != p.identity || !p.present() {
                 continue;
             }
             if let Err(e) = self.extend_family(p, &defaults, &saved).await {

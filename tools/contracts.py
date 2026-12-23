@@ -154,6 +154,21 @@ url = dict(
     format="uri",
     pattern=r"^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.]localhost(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?$",
 )
+service_settings = obj(dict(
+    revision=i,
+    options=arr(obj(dict(
+        service=i, project_private=dict(type="boolean"), can_offer=dict(type="boolean"), offered=dict(type="boolean"),
+        worktree=enum("inherit", "private", "configured"), effective_private=dict(type="boolean"),
+    ))),
+))
+add(
+    "configure",
+    "Preview or save one placement for an existing service. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
+    dict(worktree=root, service=i, revision=i, action=enum("preview", "save"),
+         scope=enum("project", "worktree"), placement=enum("private", "configured", "inherit", "offer", "withdraw")),
+    obj(dict(saved=dict(type="boolean"), affected=integer(0, 1000000), settings=service_settings)),
+    write=True,
+)
 add(
     "inspect",
     "Read the authorized worktree's sanitized service inventory and linked members. Never starts an environment.",
@@ -162,6 +177,8 @@ add(
         dict(
             environment_id=i,
             members=arr(root),
+            suggestions=arr(obj(dict(service=i, image=string(512), **{"from": i}, status=enum("review","unavailable","different_version")))),
+            settings=dict(anyOf=[service_settings, dict(type="null")]),
             policy=enum("missing", "pending", "approved", "changed"),
             services=arr(svc),
             checks=arr(i),
@@ -345,12 +362,24 @@ step(
     {},
     dict(**eid, worktree=r, checks=["ledger.smoke"], added=True),
 )
+current_settings = dict(revision="initial", options=[
+    dict(service="db", can_offer=True, offered=False, project_private=False, worktree="inherit", effective_private=False)
+])
+step(
+    "configure",
+    dict(service="db", scope="worktree", placement="private", revision="initial", action="preview"),
+    dict(saved=False, affected=1, settings=dict(revision="initial", options=[
+        dict(service="db", can_offer=True, offered=False, project_private=False, worktree="private", effective_private=True)
+    ])),
+)
 step(
     "inspect",
     {},
     dict(
         **eid,
         members=[r],
+        settings=current_settings,
+        suggestions=[],
         policy="approved",
         services=[
             dict(

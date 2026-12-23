@@ -664,6 +664,9 @@ impl Recipe {
             .filter(|n| self.provider.contains_key(n))
             .collect())
     }
+    pub fn same_repository(&self, other: &Self) -> bool {
+        !self.repo.is_empty() && self.repo == other.repo
+    }
     pub fn shares_machine(&self) -> bool {
         self.provider.values().any(|(scope, _)| scope == "machine")
     }

@@ -23,6 +23,8 @@ mod containers;
 mod desktop;
 mod enrollment;
 mod families;
+mod preferences;
+use preferences::Preferences;
 mod reclamation;
 #[cfg(test)]
 mod renewal;
@@ -69,6 +71,7 @@ struct Lease {
 }
 #[derive(Clone)]
 struct Plan {
+    revision: String,
     private: Vec<String>,
     owner: String,
     end: i64,
@@ -420,9 +423,12 @@ impl Entry {
                         _=>{self.route.refuse_again("It did not start or stop cleanly. Check it in Cradle.");continue}
                     }
                     if let Ok(src)=self.route.p.sources(){
-                        let quote=self.quote(true,true,&s.private).await;
+                        let Ok(private)=Preferences::read(&self.root,&self.route.p).and_then(|prefs|prefs.effective(&self.route.p,&s.private)) else{
+                            self.route.refuse("Check project service settings.");continue
+                        };
+                        let quote=self.quote(true,true,&private).await;
                         if let Some(reason)=quote.blocked {s.event(&reason);self.route.refuse(&reason);continue}
-                        s.state="waking".into();s.snapshot=src.key();s.job("browser","start");
+                        s.private=private;s.state="waking".into();s.snapshot=src.key();s.job("browser","start");
                         if self.save(&mut s).is_err(){self.pool.release(&self.route.p).await;s.finish(false,"Journal unavailable");s.state="sleeping".into();self.route.refuse("Cradle could not save its state.");continue}
                         drop(s);self.clone().begin(src.key());
                     }else{
@@ -675,8 +681,12 @@ impl Entry {
         }];
         let valid = verify_checkout(p).await;
         if tool == "stack_inspect" {
+            let suggestions = crate::offers::Directory::read(&self.root)
+                .and_then(|d| Ok(d.suggestions(p, &registered(&self.root)?)))
+                .unwrap_or_default();
+            let settings = Preferences::read(&self.root, p).ok().map(|v| v.view(p));
             return ok(
-                json!({"environment_id":env,"members":p.members(),"policy":if valid{"approved"}else{"changed"},"services":p.services(),"checks":p.checks(),"warnings":warnings}),
+                json!({"environment_id":env,"suggestions":suggestions,"settings":settings,"members":p.members(),"policy":if valid{"approved"}else{"changed"},"services":p.services(),"checks":p.checks(),"warnings":warnings}),
             );
         }
         if !valid && !matches!(tool, "stack_status" | "stack_logs" | "stack_release") {
@@ -754,12 +764,18 @@ impl Entry {
             return ok(result);
         }
         if tool == "stack_plan" {
+            let Ok(preferences) = Preferences::read(&self.root, p) else {
+                return fail("INVALID_POLICY", "Check project service settings.");
+            };
             let requested = a["private_services"].as_array();
             let private = match p
                 .compose
                 .overrides(p, requested.map_or(&[], |s| s.as_slice()))
             {
-                Ok(_) if requested.is_none() => s.private.clone(),
+                Ok(_) if requested.is_none() => match preferences.effective(p, &s.private) {
+                    Ok(names) => names,
+                    Err(_) => return fail("INVALID_POLICY", "Check service placement settings."),
+                },
                 Ok(names) => names,
                 Err(e) => return fail("INVALID_POLICY", &e.to_string()),
             };
@@ -781,6 +797,7 @@ impl Entry {
             s.plans.insert(
                 key.clone(),
                 Plan {
+                    revision: preferences.revision,
                     private: private.clone(),
                     owner: who.into(),
                     key: files.key(),
@@ -833,6 +850,9 @@ impl Entry {
             else {
                 return fail("STALE_PLAN", "Please plan this checkout again.");
             };
+            if !Preferences::read(&self.root, p).is_ok_and(|v| v.revision == plan.revision) {
+                return fail("STALE_PLAN", "Service settings changed. Plan again.");
+            }
             let digest = plan.key.clone();
             let private = plan.private.clone();
             if private != s.private && matches!(s.state.as_str(), "ready" | "waking" | "starting") {
@@ -1286,6 +1306,12 @@ impl Hub {
         {
             return failure("ENGINE_DOWN", pause.reason, pause.action);
         }
+        if tool == "stack_configure" {
+            return match self.configure_placement(who, &a).await {
+                Ok(v) => ok(v),
+                Err(e) => fail("INVALID_POLICY", &e.to_string()),
+            };
+        }
         if tool == "stack_add" {
             return self.add(who, &a).await;
         }
@@ -1305,6 +1331,12 @@ impl Hub {
             return match self.set_agents_can_add(allowed).await {
                 Ok(()) => ok(json!({"agents_can_add":allowed})),
                 Err(_) => fail("ENGINE_DOWN", "Could not save the setting."),
+            };
+        }
+        if who == "desktop" && tool == "desktop_remove_project" {
+            return match self.remove_family(&a).await {
+                Ok(value) => ok(value),
+                Err(e) => fail("CONFLICT", &e.to_string()),
             };
         }
         if who == "desktop" && matches!(tool, "desktop_enroll" | "desktop_project") {
@@ -1372,8 +1404,30 @@ impl Hub {
             let Ok(projects) = registered(&self.root) else {
                 return fail("INVALID_POLICY", "Could not read the registered projects.");
             };
+            let directory = crate::offers::Directory::read(&self.root).ok();
+            let mut suggestions = Map::new();
+            let mut families = Map::new();
+            let mut details = Map::new();
+            for p in &projects {
+                if let Ok(info) = self.family_info(p, &projects) {
+                    if let Some(dir) = &directory {
+                        suggestions.insert(p.env(), dir.suggestions(p, &projects));
+                    }
+                    for member in info["members"].as_array().unwrap() {
+                        families.insert(member.as_str().unwrap().to_owned(), p.env());
+                    }
+                    details.insert(p.env(), info);
+                }
+            }
             for p in projects {
                 let mut item = p.describe();
+                if let Some(main) = families.get(&p.env()) {
+                    item["project_main"] = json!(main);
+                    item["suggestions"] = json!(suggestions.get(main));
+                    if let Some(info) = details.remove(&p.env()) {
+                        item["family"] = info;
+                    }
+                }
                 let present = p.present();
                 item["missing"] = json!(!present);
                 item["timed_pins"] = json!(true);
@@ -1449,6 +1503,22 @@ impl Hub {
                     }
                 } else {
                     item["state"] = json!("stopped");
+                }
+                if present
+                    && item["project_main"].is_string()
+                    && let Ok(prefs) = Preferences::read(&self.root, &p)
+                {
+                    item["service_settings"] = prefs.view(&p);
+                    if let Ok(effective) = prefs.effective(&p, &private) {
+                        if matches!(
+                            item["state"].as_str(),
+                            Some("stopped" | "sleeping" | "failed")
+                        ) {
+                            private = effective;
+                        } else if effective != private {
+                            item["restart_needed"] = json!(true);
+                        }
+                    }
                 }
                 let quote = self
                     .pool
@@ -1702,6 +1772,7 @@ mod lifecycle_tests {
         s.plans.insert(
             "old".into(),
             Plan {
+                revision: String::new(),
                 private: vec![],
                 owner: "codex".into(),
                 end: now() + 300,

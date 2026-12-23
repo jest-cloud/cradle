@@ -45,6 +45,12 @@ pub fn valid(name: &str, a: &Value) -> bool {
                 "worktree" => v.as_str().is_some_and(|s| {
                     s.starts_with('/') && s.len() <= 4096 && !s.contains(['\0', '\n', '\r'])
                 }),
+                "scope" => matches!(v.as_str(), Some("project" | "worktree")),
+                "placement" => matches!(
+                    v.as_str(),
+                    Some("inherit" | "configured" | "private" | "offer" | "withdraw")
+                ),
+                "action" => matches!(v.as_str(), Some("preview" | "save")),
                 "into" => v.as_str().is_some_and(|s| {
                     s.len() <= 255
                         && s.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -217,7 +223,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            11
+            12
         );
         assert!(!initialized);
         req["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("unsupported");

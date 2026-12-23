@@ -10,7 +10,7 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 
 **Any stack.** Cradle runs the services in your project's [Compose file](docs/Compose.md), whatever language, framework or database they use. The file stays yours and keeps working with Docker Compose.
 
-**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon and gives agents [eleven MCP tools](contract/MCP.md). It accepts 27 of the 39 projects in Docker's public example collection as published, and [says why](docs/Compose.md#check-it-against-real-projects) for the rest.
+**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon and gives agents [twelve MCP tools](contract/MCP.md). It accepts 27 of the 39 projects in Docker's public example collection as published, and [says why](docs/Compose.md#check-it-against-real-projects) for the rest.
 
 ## Install
 

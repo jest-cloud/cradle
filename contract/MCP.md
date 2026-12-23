@@ -2,7 +2,7 @@
 
 [Engineering design](../docs/Engineering.md) / [Tool schemas](tools.json) / [Example session](walkthrough.json) / [Failure examples](errors.json)
 
-**Contract draft 0.2.** The [real-project integration](../docs/Real-projects.md) implements the eleven `devstack` tools for projects with a [Compose file](../docs/Compose.md). Cradle manages this integration in **Projects**. The rest of this document describes the broader target, including additional grant controls. Use the installed bridge path for local clients. The examples are templates.
+**Contract draft 0.2.** The [real-project integration](../docs/Real-projects.md) implements the twelve `devstack` tools for projects with a [Compose file](../docs/Compose.md). Cradle manages this integration in **Projects**. The rest of this document describes the broader target, including additional grant controls. Use the installed bridge path for local clients. The examples are templates.
 
 ## Connect from the desktop
 
@@ -42,7 +42,7 @@ Every call takes `worktree`, an absolute local checkout path. Service and check 
 
 | Tool | Additional arguments | Result and constraints |
 |---|---|---|
-| `stack_inspect` | None | Environment ID, authorized members, declared service graph, eligible private builds, policy state, checks and warnings. Reads no secret values. |
+| `stack_configure` | Save one service placement for a configured project or worktree | Pass the local service and revision from `stack_inspect` settings. Use `action: preview` to see impact, then `save` with the same revision. Choose `private` for a private copy, `configured` for the declared provider or `inherit` to reset a worktree. Replan after saving. Project `offer` and `withdraw` change whether other projects can discover the qualified service name and image. They do not authorize a connection. |\n| `stack_inspect` | None | Environment ID, authorized members, declared service graph, eligible private builds, policy state, checks and warnings. Reads no secret values. |
 | `stack_add` | None | Add the checkout, or update it after its branch, Compose file or Dockerfile changed. Return the Git root for later calls, environment ID, checks and whether it was new. Starts nothing. |
 | `stack_plan` | Optional `private_services` | Five-minute plan with each placement, reason, cost, warnings and typed blockers. No pulls, builds, approvals, reservations or changes to the environment. |
 | `stack_start` | `plan_id`, `request_id` | Start the environment from the reviewed plan. Validate and reserve atomically. Return the lease, expiry and start job. Each distinct request for the same running environment gets its own lease. |

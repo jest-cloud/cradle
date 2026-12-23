@@ -47,6 +47,40 @@ def exercise(lab):
     assert not git(first, "status", "--porcelain")
     assert len(list((lab.state / ".cradle/projects").glob("*/config.yaml"))) == 1
     assert save(lab, main)["worktree_count"] == 15
+    agent = lab.client(first)
+    settings = agent.call("inspect")["settings"]
+    assert settings["options"][0]["worktree"] == "inherit"
+    change = dict(service="db", scope="project", placement="private", revision=settings["revision"])
+    assert agent.call("configure", action="preview", **change)["affected"] == 15
+    assert agent.call("inspect")["settings"] == settings
+    saved = agent.call("configure", action="save", **change)["settings"]
+    assert saved["options"][0]["effective_private"]
+    agent.call("configure", action="save", denied="INVALID_POLICY", **change)
+    snapshot = lab.listed()
+    assert snapshot[str(first)]["service_settings"] == saved
+    assert snapshot[str(main)]["service_settings"]["options"][0]["project_private"]
+    lab.bridge("--service-setting", first, saved["revision"], "db", "worktree", "configured")
+    local = agent.call("inspect")["settings"]
+    assert not local["options"][0]["effective_private"]
+    assert local["options"][0]["project_private"]
+    agent.call("configure", action="save", service="db", scope="worktree", placement="inherit", revision=local["revision"])
+    reset = agent.call("inspect")["settings"]
+    assert reset["options"][0]["effective_private"] and reset["options"][0]["worktree"] == "inherit"
+    assert next(s for s in agent.call("plan")["placements"] if s["service"] == "demo.db")["scope"] == "worktree"
+    lab.bridge("--service-setting", main, lab.listed()[str(main)]["service_settings"]["revision"], "db", "project", "configured")
+    assert not agent.call("inspect")["settings"]["options"][0]["effective_private"]
+    print("Agent and desktop changes round-trip, including preview, stale edit and worktree reset.")
+    candidate = lab.root / "candidate"
+    test["repository"](candidate, test["SITE"] + test["SHARED"])
+    assert not lab.bridge("--discover-project", candidate)["suggestions"]
+    revision = agent.call("inspect")["settings"]["revision"]
+    advertised = agent.call("configure", scope="project", placement="offer", service="db",
+                            revision=revision, action="save")["settings"]
+    assert advertised["options"][0]["offered"]
+    assert lab.bridge("--discover-project", candidate)["suggestions"][0]["from"] == "demo.db"
+    lab.bridge("--service-setting", first, advertised["revision"], "db", "project", "withdraw")
+    assert not lab.bridge("--discover-project", candidate)["suggestions"]
+    print("Suggested a provider only while its owner opted in.")
     assert len(lab.listed()) == 15
     extra = worktree(main, "later")
     changed = worktree(main, "unsafe")
@@ -82,6 +116,23 @@ def exercise(lab):
     assert str(main) in lab.listed()
     assert not git(main, "status", "--porcelain")
     print("Git move and branch rename kept the address. Git removal cleaned up only the matching route.")
+    main_row = lab.listed()[str(main)]
+    family = main_row["family"]
+    assert len(family["members"]) == 15
+    # Stale and unconfirmed actions cannot remove anything.
+    for revision, confirm in [("invalid", "--confirmed-in-desktop"), (family["revision"], "cancel")]:
+        attempt = subprocess.run([lab.exe, "--remove-project", main_row["id"], revision, confirm],
+                                 capture_output=True, text=True)
+        assert attempt.returncode or '"ok":false' in attempt.stdout
+    assert len(lab.listed()) == 15
+    receipt = lab.bridge("--remove-project", main_row["id"], family["revision"], "--confirmed-in-desktop")
+    assert receipt["removed"] == 15
+    assert not lab.listed()
+    assert len(git(main, "worktree", "list", "--porcelain").split("worktree ")) >= 17
+    assert not git(main, "status", "--porcelain")
+    assert not git(extra, "status", "--porcelain")
+    assert not list((lab.state / "tls").glob("*/cert.pem"))
+    print("Removal checks passed. Git worktrees and source are intact.")
 
 
 if __name__ == "__main__":

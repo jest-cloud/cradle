@@ -1,6 +1,12 @@
 # Run your projects in Cradle
 
-A connected agent can add the checkout it works in by itself. See [let agents add checkouts](#let-agents-add-checkouts). To add one by hand, launch `dist/Cradle Build.app` and select **Show Cradle → Projects** from the menu bar. Choose **Add checkout** (or **Add checkout to host** when multiple managers are running) for each Git checkout you trust. The project needs a [Compose file](Compose.md) at its Git root. Approve the exact folder and review its hostname. Under **Projects → Environments**, select **Start environment**, then **Open site**. Cradle leaves the checkout and the default Docker context alone.
+Choose **Projects → Add project**. Pick the main Git folder or any linked worktree. Cradle finds the main worktree, even when its branch has a different name. Check the services, the files they will use and any shared data. Select **Save project**. No service starts when you save.
+
+Cradle prepares local HTTPS addresses for matching worktrees in the background. Choose **Start** or open an address to run the app. The main worktree gets the project address. The initial branch `feat/order-list` becomes `feat--order-list` in the linked address. A suffix resolves conflicts. Existing addresses stay in place.
+
+Use Git or your coding agent to manage worktrees. Cradle checks configured projects for new members approximately every 15 seconds. A worktree with a different Compose recipe, build inputs or dependency access may need its own configuration. Cradle leaves it out instead of extending access silently. A disconnected disk or missing folder is insufficient evidence of deletion.
+
+A connected agent can also [add a single worktree](#let-agents-add-checkouts). Existing single-worktree registrations remain separate until you choose **Add project** and save project settings. A local HTTPS trust setup may be needed once per Mac.
 
 ## Desktop setup and updates
 
@@ -26,11 +32,19 @@ Share services only between worktrees that trust each other. Shared services are
 
 ### Filter by project
 
-In **Projects**, choose a Git repository from **All projects**. The selection applies to **Worktrees**, **Containers** and **Environments** and stays in place when you refresh. **Settings** still applies to the manager.
+Choose a repository from **All projects** to filter Worktrees, Services, Containers and Environments. The selection stays in place when you refresh. Settings contains machine-level controls. On Worktrees, open the URL or choose Manage for details. A worktree without a runnable configuration has no Start action.
 
-**Worktrees** groups Git checkouts by repository. Cradle reads the worktree list for its own repository and for repositories with an approved checkout on a running manager. One approved checkout is enough to list the other worktrees of its repository, even when their folders have different names. Listing them grants no permissions. Use **Add checkout** to review one.
+### Service settings
 
-Each worktree row counts its private services. Choose **Manage** to open the corresponding environment. **Environments** lists approved checkouts. Switch to **All projects** to see leftovers from missing or retired checkouts.
+Select the project and open **Services**. The filters show all services or just Shared, Project or Worktree services. A provider appears once even if multiple clients or aliases use it.
+
+Under **Project defaults**, select **Configured provider** or **Private copy** for eligible services. Private copies use separate storage and may begin empty. To make an exception, expand the worktree, select the desired placement and save. **Use project settings** clears that exception. Changes apply on the next start. Sleep a running environment first to switch. An explicit cross-project binding cannot be converted into a private copy this way.
+
+Select **Suggest to other projects** to make a standalone project provider discoverable to other projects and agents on this manager. This exposes its qualified service name and image reference. **Stop suggesting** withdraws it from future suggestions. Neither action connects or disconnects clients. Read [how to connect an existing service](Data-isolation.md#use-an-existing-provider-from-another-repository). An image match alone cannot establish application compatibility.
+
+Agents can read `settings` and `suggestions` in `stack_inspect`, then preview and save one change with `stack_configure`. Use the returned revision. A stale edit requires a fresh inspection. Replan after changing settings. These controls manage placements of declared services. Define additional applications and their dependencies in Compose or a [local profile](Local-profiles.md).
+
+Installed builds keep project defaults and placement choices under `~/.cradle/projects/<repository-id>/`. The shared service directory is `~/.cradle/shared/config.yaml`. A linked development build keeps its own copies in its private state. Cradle reads existing repository settings as a fallback. The desktop project policy editor writes to external settings. Selecting **Add project** reapplies a changed policy to the main worktree. Different existing recipes need separate attention.
 
 <a id="find-a-container-and-manage-its-preview"></a>
 
@@ -54,7 +68,7 @@ Open a local Codex session or Claude Desktop **Code** session in the checkout an
 
 > Use devstack on this checkout. Show me what it shares, start the environment, run the listed checks, hand me the verified HTTPS link for review, then release your lease.
 
-The server advertises eleven tools. Each client has separate controls for connection and personal skills. **Install skills** adds the onboarding and worktree workflows in `~/.agents/skills` for Codex or `~/.claude/skills` for Claude. **Remove skills** preserves local edits. **Disconnect** removes the matching client entry and revokes its grant. If the tools are absent, reopen the client and start a fresh local session. See the [Codex MCP guide](https://developers.openai.com/codex/mcp/) and [Claude Desktop guide](https://code.claude.com/docs/en/desktop). Registering in Claude Desktop can also make the tools available in Chat. Global skills are optional.
+The server advertises twelve tools. Each client has separate controls for connection and personal skills. **Install skills** adds the onboarding and worktree workflows in `~/.agents/skills` for Codex or `~/.claude/skills` for Claude. **Remove skills** preserves local edits. **Disconnect** removes the matching client entry and revokes its grant. If the tools are absent, reopen the client and start a fresh local session. See the [Codex MCP guide](https://developers.openai.com/codex/mcp/) and [Claude Desktop guide](https://code.claude.com/docs/en/desktop). Registering in Claude Desktop can also make the tools available in Chat. Global skills are optional.
 
 The manager stores approvals, grants, certificates, configuration backups and runtime state in `dist/state`. Keep that directory private. The clients use the absolute path to `dist/devstack-mcp`. To revoke the registration use `dist/devstack-mcp --unpair codex` or `dist/devstack-mcp --unpair claude`. The new manager records leases, review holds, pins, request receipts, jobs and resource bindings in an encrypted local SQLite journal. After an interruption, Cradle verifies engine identity, network and container IDs and published ports before reconnecting. Interrupted jobs fail and previously running work is held for review. Inspect the latest event in Projects. If resource identities cannot be verified, recovery pauses and leaves those resources alone. The manager cannot retroactively recover a stack created by an older version without a journal.
 

@@ -8,6 +8,7 @@ mod file_lock;
 mod installation;
 mod journal;
 mod manager;
+mod offers;
 mod preview;
 mod profile;
 mod project;
@@ -50,7 +51,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 17;
+const DESKTOP_REVISION: u64 = 18;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -179,6 +180,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                     method,
                     "desktop_enroll"
                         | "desktop_project"
+                        | "desktop_remove_project"
                         | "desktop_agents"
                         | "desktop_limits"
                         | "desktop_retire"
@@ -471,6 +473,9 @@ async fn main() -> Result<()> {
             view["source_files"] = json!(snap.0.len());
             if whole {
                 view["worktree_count"] = json!(count);
+                view["suggestions"] = json!(
+                    offers::Directory::read(&state)?.suggestions(&p, &project::registered(&state)?)
+                );
             }
             if saving {
                 ensure!(
@@ -635,6 +640,37 @@ async fn main() -> Result<()> {
                 &grant(&state, "desktop")?,
                 "desktop_agents",
                 json!({"allowed":arg(1)? == "on","confirmed":true}),
+            )
+            .await?;
+            println!("{response}");
+            Ok(())
+        }
+        "--service-setting" => {
+            let settings = json!({"worktree":arg(1)?,"revision":arg(2)?,"service":arg(3)?,"scope":arg(4)?,"placement":arg(5)?,"action":"save"});
+            ensure!(
+                rpc::valid("stack_configure", &settings),
+                "Check service settings."
+            );
+            let response = request(
+                &state,
+                &grant(&state, "desktop")?,
+                "stack_configure",
+                settings,
+            )
+            .await?;
+            println!("{response}");
+            Ok(())
+        }
+        "--remove-project" => {
+            ensure!(
+                arg(3)? == "--confirmed-in-desktop",
+                "Confirm project removal in Cradle."
+            );
+            let response = request(
+                &state,
+                &grant(&state, "desktop")?,
+                "desktop_remove_project",
+                json!({"environment_id":arg(1)?,"revision":arg(2)?,"confirmed":true}),
             )
             .await?;
             println!("{response}");

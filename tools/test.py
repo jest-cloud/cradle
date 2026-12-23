@@ -25,7 +25,7 @@ def toml(p):
 
 tools = data("contract/tools.json")["tools"]
 schemas = {tool["name"]: tool for tool in tools}
-assert len(schemas) == len(tools) == 11
+assert len(schemas) == len(tools) == 12
 for tool in tools:
     for ty in ["inputSchema", "outputSchema"]:
         V.check_schema(tool[ty])

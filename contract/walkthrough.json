@@ -29,6 +29,48 @@
   },
   {
     "call": {
+      "name": "stack_configure",
+      "arguments": {
+        "worktree": "/work/ledger/invoices",
+        "service": "db",
+        "scope": "worktree",
+        "placement": "private",
+        "revision": "initial",
+        "action": "preview"
+      }
+    },
+    "result": {
+      "isError": false,
+      "structuredContent": {
+        "ok": true,
+        "data": {
+          "saved": false,
+          "affected": 1,
+          "settings": {
+            "revision": "initial",
+            "options": [
+              {
+                "service": "db",
+                "can_offer": true,
+                "offered": false,
+                "project_private": false,
+                "worktree": "private",
+                "effective_private": true
+              }
+            ]
+          }
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"ok\":true,\"data\":{\"saved\":false,\"affected\":1,\"settings\":{\"revision\":\"initial\",\"options\":[{\"service\":\"db\",\"can_offer\":true,\"offered\":false,\"project_private\":false,\"worktree\":\"private\",\"effective_private\":true}]}}}"
+        }
+      ]
+    }
+  },
+  {
+    "call": {
       "name": "stack_inspect",
       "arguments": {
         "worktree": "/work/ledger/invoices"
@@ -43,6 +85,20 @@
           "members": [
             "/work/ledger/invoices"
           ],
+          "settings": {
+            "revision": "initial",
+            "options": [
+              {
+                "service": "db",
+                "can_offer": true,
+                "offered": false,
+                "project_private": false,
+                "worktree": "inherit",
+                "effective_private": false
+              }
+            ]
+          },
+          "suggestions": [],
           "policy": "approved",
           "services": [
             {
@@ -110,7 +166,7 @@
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"members\":[\"/work/ledger/invoices\"],\"policy\":\"approved\",\"services\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.api\",\"ledger.assets\"],\"private_available\":true,\"source_paths\":[\"web/\"]},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.db\",\"ledger.cache\",\"ledger.pdf\"],\"private_available\":true,\"source_paths\":[\"api/\"]},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.pdf\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[\"pdf/\"]},{\"service\":\"ledger.db\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.cache\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]}],\"checks\":[\"ledger.smoke\"],\"warnings\":[]}}"
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"members\":[\"/work/ledger/invoices\"],\"settings\":{\"revision\":\"initial\",\"options\":[{\"service\":\"db\",\"can_offer\":true,\"offered\":false,\"project_private\":false,\"worktree\":\"inherit\",\"effective_private\":false}]},\"suggestions\":[],\"policy\":\"approved\",\"services\":[{\"service\":\"ledger.web\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.api\",\"ledger.assets\"],\"private_available\":true,\"source_paths\":[\"web/\"]},{\"service\":\"ledger.api\",\"scope\":\"worktree\",\"depends_on\":[\"ledger.db\",\"ledger.cache\",\"ledger.pdf\"],\"private_available\":true,\"source_paths\":[\"api/\"]},{\"service\":\"ledger.assets\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.pdf\",\"scope\":\"machine\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[\"pdf/\"]},{\"service\":\"ledger.db\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]},{\"service\":\"ledger.cache\",\"scope\":\"project\",\"depends_on\":[],\"private_available\":true,\"source_paths\":[]}],\"checks\":[\"ledger.smoke\"],\"warnings\":[]}}"
         }
       ]
     }

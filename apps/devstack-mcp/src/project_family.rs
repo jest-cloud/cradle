@@ -108,6 +108,8 @@ pub struct Defaults {
     repository: String,
     pub main: String,
     policy: String,
+    #[serde(default)]
+    pub removing: bool,
 }
 
 impl Defaults {
@@ -118,6 +120,7 @@ impl Defaults {
         );
         Ok(Self {
             version: 1,
+            removing: false,
             repository: p.repository()?,
             main: p.identity.clone(),
             policy: hash(serde_json::to_vec(&(&p.service, &p.manifest, &p.compose))?),
@@ -228,6 +231,17 @@ pub(super) fn tracked(state: &Path, common: &Path, admin: &Path) -> Result<Optio
 }
 
 impl Defaults {
+    pub fn archive(&self, state: &Path) -> Result<()> {
+        let config =
+            Self::path(state, &self.repository, false)?.context("Missing project settings")?;
+        let dir = config.parent().unwrap();
+        ensure!(self.removing && Self::load(state, &self.repository)?.as_ref() == Some(self));
+        // A settings directory can contain user-created files. Keep these
+        // recoverable outside the active registry, without following links.
+        fs::rename(dir, dir.with_file_name(id("removed")))?;
+        Ok(())
+    }
+
     pub fn remember(&self, state: &Path, p: &Project) -> Result<()> {
         if p.identity == self.main {
             return Ok(());
