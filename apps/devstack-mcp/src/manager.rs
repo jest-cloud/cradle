@@ -2079,8 +2079,6 @@ const OUTDATED: &str = "Files that an image was built from changed, and the app 
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
-    } else if reason.contains("MongoDB login") {
-        "Could not verify a separate MongoDB login. Check the owner's authentication and health check, the manager key and any existing database or user."
     } else if reason.contains("Existing provider") {
         "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
     } else if reason.contains("Choose Lighter") {

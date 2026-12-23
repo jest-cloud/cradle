@@ -65,23 +65,22 @@ services:
       db: {condition: service_healthy}
     environment:
       DATABASE: ${CRADLE_NAME}
+      DATABASE_URL: ${APP_DATABASE_URL}
   db:
     image: mongo:8
     x-cradle:
       share: existing
       from: library.store
-      mongo_uri: DATABASE_URL
+      isolation: external
 ```
 
-Choose **Projects → Add checkout** for the consumer. Review the source, provider key, database name and services receiving the login. Each borrowing checkout needs desktop approval. A repository or agent cannot grant itself access. Both projects can reach the same server over their own networks. Only approve code and images you trust together.
+Configure the consumer in Cradle. Verify the source, provider key and worktree name. Both projects can reach the same server over their own networks. Connect only projects you trust together.
 
-**MongoDB access.** The owner can use fixed database names across its own worktrees. The official MongoDB image needs authentication enabled, a working `mongosh`, port 27017 and the original `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD` in the server container. Use an owner health check that waits for initialization to finish. This mode cannot run an owner's per-worktree `setup`.
+**External isolation.** Use `isolation: external` when the owner uses fixed data across its worktrees and your project manages its own access. The owner must have no per-worktree setup command. Your application or coding agent must arrange separate database access before use. For MongoDB, give the app a user with read and write access only to its database, using the database name shown in Cradle. Supply `APP_DATABASE_URL` through your usual runtime settings, using the `db` hostname and the correct authentication database. Keep administrator credentials out of the consumer.
 
-- Cradle uses the administrator login inside the server to create one user with [readWrite](https://www.mongodb.com/docs/manual/reference/built-in-roles/) on the checkout's database. It checks the login and roles on wake. A pre-existing database without the matching account, a wrong password or unexpected permissions blocks access. Cradle never resets the password or takes over existing records.
-- `mongo_uri` names an environment variable. Leave it out of `environment` and `env_file`. Each private service listing `db` in `depends_on` receives the complete URI with the database, `authSource` and `directConnection=true`. Use `${CRADLE_NAME}` if the application also takes a separate database name. Never supply the administrator credentials to the consumer.
-- Sleep and retirement retain the records and scoped user. Keep the manager's private `mongo.key` with its original engine storage. A new checkout gets a separate identity. Retirement does not revoke a credential that someone copied out of the private service.
+Cradle does not create users, grant permissions, generate passwords or insert authenticated connection strings. A worktree name alone cannot restrict access. Sleep and cleanup leave existing accounts and data in place.
 
-**Other providers.** Omit `mongo_uri` for an owner that already separates worktrees with `setup` or `CRADLE_NAME`. Each direct caller must be private, list the alias in `depends_on` and use `${CRADLE_NAME}` in its environment. The review shows the owner's setup and interruption recovery commands when present. The application must actually use the name. This generic mechanism cannot enforce access controls.
+For owners that already separate worktrees with `setup` or `CRADLE_NAME`, omit `isolation`. Each direct caller must be private, list the alias in `depends_on` and use `${CRADLE_NAME}` in its environment. Check any project setup and recovery commands before use.
 
 | Service | When to reuse it |
 | --- | --- |

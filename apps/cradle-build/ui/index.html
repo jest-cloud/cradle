@@ -83,6 +83,9 @@ p{color:var(--gray);font-size:14px}h1+p,h2+p{margin-top:5px}
 .limits .tools button{min-height:34px}
 .limits #budgetHint{font-size:13px}
 dialog{max-width:440px;padding:26px;border:1px solid var(--line);border-radius:18px;color:var(--ink);box-shadow:0 22px 80px #16221e30;background:var(--paper)}
+#retireConfirm .mono{margin:10px 0 16px;overflow-wrap:anywhere;font-size:13px}
+#retireConfirm .tools{justify-content:flex-end;gap:10px;margin-top:22px}
+#retireConfirm .kept{color:var(--ink);margin-bottom:6px;font-weight:600}
 dialog::backdrop{background:#081e1d70}#confirm p{margin:12px 0 20px}#confirm .tools{justify-content:flex-end}
 .status{padding:40px 30px;margin:15% auto 0;text-align:center;max-width:620px}
 .wait{margin:0 auto 22px;width:34px;height:34px;border:3px solid #d6e3db;border-top-color:var(--green);border-radius:50%;animation:turn 1s linear infinite}
@@ -332,10 +335,11 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 <div class="tools"><button id="keepStarting" autofocus>Keep starting</button><button class="primary" id="cancelStart">Cancel start</button></div>
 </dialog>
 <dialog id="retireConfirm" aria-labelledby="retireTitle">
-<h2 id="retireTitle">Retire this environment?</h2>
+<h2 id="retireTitle">Clean up this checkout?</h2>
 <p class="mono" id="retirePath"></p>
-<p>Cradle will stop private services and forget the approval, URL and local certificate. Your files, Git history and persistent data will stay in place. This manual action skips the merge and clean checkout checks.</p>
-<div class="tools"><button id="cancelRetire">Cancel</button><button class="primary" id="doRetire">Retire environment</button></div>
+<p class="kept">Your files, Git history and saved data stay in place.</p>
+<p>Cradle will stop private services for this checkout and remove its entry, local URL and certificate.</p>
+<div class="tools"><button id="cancelRetire">Cancel</button><button class="primary" id="doRetire">Clean up</button></div>
 </dialog>
 <dialog id="confirm">
 <h2>Test in a temporary VM?</h2>
@@ -1010,7 +1014,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const action=(verb,label,style='')=>sample?'<button disabled class="'+style+'">'+label+'</button>':projectButton(scopePrefix(scope)+verb+'-'+id,label,style);
  const pending=['starting','waking','stopping','retiring'].includes(state);
  const title=escapeText(p.root.split('/').pop()+(p.branch?' · '+p.branch:''));
- const status=sample?'Sample · '+state:p.url?'Verified HTTPS':state==='ready'?'Verification pending':state;
+ const status=state==='retiring'?'Cleaning up':sample?'Sample · '+state:p.url?'Verified HTTPS':state==='ready'?'Verification pending':state;
  const leases=Number.isSafeInteger(p.leases)&&p.leases>0?p.leases+' active lease'+(p.leases===1?'':'s')+' · ':'';
  let controls='';
  if(p.url)controls+=action('open','Open site')+action('copyurl','Copy URL');
@@ -1025,7 +1029,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  if(updated&&p.url&&!p.job&&p.review_until==null)controls+=action('review','Review 30 min');
  if(updated&&!pending&&!p.url)controls+=action('repair','Repair HTTPS');
  if(p.missing)controls='';
- if(p.can_retire&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire',p.missing?'Clean up':'Retire environment','tool');
+ if(p.can_retire&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire','Clean up','tool');
  const cost=p.blocker||(p.additional_mib!=null?'+'+p.additional_mib+' MiB estimated'+(p.headroom_mib!=null?' · '+p.headroom_mib+' MiB available':''):'');
  const checks=updated&&p.url&&!p.job&&!p.missing?(p.checks||[]).map((check,i)=>action('check'+i,'Run '+escapeText(check))).join(''):'';
  const info='<div class="flex spread activity"><div>'+(cost?'<p>'+escapeText(cost)+'</p>':'')+'<details><summary>'+escapeText(p.latest_event||'Placements and recent activity')+'</summary>'+
@@ -1034,7 +1038,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const changes=p.changed_inputs?.length?'<div class="notice"><b>Changed since the latest plan</b>'+p.changed_inputs.map(path=>'<p class="mono">'+escapeText(path)+'</p>').join('')+'<p>Review these inputs, then plan again.</p></div>':'';
  const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
  const output=p.last_output?.length&&state==='failed'?'<details class="fold output" id="output-'+(scope||'local')+'-'+id+'"><summary>Last output</summary><p>Agents can’t read this, because it can hold secrets.</p><pre>'+escapeText(p.last_output.join('\n'))+'</pre></details>':'';
- const detail=p.missing?'The folder is gone or has been replaced. Reconnect it, or clean up this environment. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Stopping private services and removing the environment…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
+ const detail=p.missing?'The folder is gone or has been replaced. Reconnect it, or clean up this environment. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Cleaning up this checkout in Cradle…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
  const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
  const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
  return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
@@ -1112,7 +1116,7 @@ function environmentGroup(l,m,scope){
  const card=p=>projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l);
  const leftovers=visible.filter(p=>p.missing);
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
-  return '<section class="panel pad"><h3>'+escapeText(r.branch||'Retired checkout')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
+  return '<section class="panel pad"><h3>'+escapeText(r.branch||'Saved checkout data')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
  }).join('');
  const old=scope.selected?[]:l.needs_compose||[];
  const older=old.length?'<section class="panel pad"><h3>Add these projects again</h3><p>Cradle now runs every project from a Compose file at its Git root. These were added by an older version. Nothing in their folders changed, and Cradle deleted no data. Ask your agent to set each one up, or add a compose.yaml and choose <strong>Add checkout</strong>.</p>'+old.map(r=>'<p class="mono">'+escapeText(r)+'</p>').join('')+'</section>':'';
@@ -1297,12 +1301,11 @@ function reviewAsks(p){
  for(const v of p.compose){
   const name=escapeText(v.service),all=name+' is shared by '+escapeText(project)+'’s worktrees';
   if(v.sharing?.from){
-   const source=escapeText(v.sharing.from),uri=v.sharing.mongo_uri;
-   const clients=p.compose.filter(s=>s.dependencies?.includes(v.service)).map(s=>s.service);
-   const access=uri?'The owner may share its own data across worktrees. Cradle uses the server’s administrator login inside MongoDB to create a readWrite user for this database only. The login and data survive sleep and retirement.':'The app must use CRADLE_NAME to keep its data separate. It may otherwise read or change the owner’s data.';
+   const source=escapeText(v.sharing.from);
+   const access='Use your own account and CRADLE_NAME to separate data. Cradle cannot enforce access between projects.';
    const setup=v.sharing.setup?.length?'<small>Owner’s setup for this checkout</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>After interrupted setup</small>'+command(v.sharing.remove):''):'';
-   ask(name+' reuses '+source,'Only approve projects you trust together. The existing server joins this checkout’s network. '+access,
-    '<small>Existing provider</small>'+code(v.existing_key)+'<small>Checkout name</small>'+code(v.namespace)+(uri?'<small>Connection passed to '+escapeText(clients.join(', '))+'</small>'+code(uri):'')+setup,'warn');
+   ask(name+' reuses '+source,'The existing server joins this worktree’s network. Only connect projects you trust together. '+access,
+    '<small>Existing provider</small>'+code(v.existing_key)+'<small>Checkout name</small>'+code(v.namespace)+setup,'warn');
   }
   else if(v.sharing&&v.separate==='setup')ask(all,'Each worktree gets its own data in it. The project’s own command sets that up.','<small>Runs in '+name+' once for each worktree</small>'+command(v.sharing.setup)+(v.sharing.remove?.length?'<small>Undoes a setup that was interrupted</small>'+command(v.sharing.remove):''));
   else if(v.sharing&&v.separate==='name')ask(all,'The app has to use each worktree’s name to keep data apart. Cradle can’t check that it does.');
@@ -1485,6 +1488,7 @@ function testProjectCards(){
  projects({...dev,projects:[{...base,...clear,url:null,can_retire:true,missing:true}]});
  $('project-retire-'+id).click();
  check($('retireConfirm').open&&$('retirePath').textContent.includes('/sample/app'),'manual cleanup confirmation');
+ check($('retireTitle').textContent==='Clean up this checkout?'&&$('doRetire').textContent==='Clean up'&&$('retireConfirm').textContent.includes('saved data stay in place')&&!/retir/i.test($('retireConfirm').textContent),'cleanup explains retained data');
  $('cancelRetire').click();
  const ticket='job_'+'a'.repeat(40);
  projects({...dev,projects:[],retained:[{ticket,root:'/sample/removed',branch:'feat/item',last_activity:idle}]});
@@ -1778,8 +1782,8 @@ function testSettingsAndLinks(){
  const shown=row=>{reviewProject({...app,checks:[],compose:[row]});return el.textContent};
  let words=shown(db);
  check(words.includes('db is shared by')&&words.includes('make "$CRADLE_NAME" <b>')&&words.includes('undo now')&&!el.querySelector('code b'),'review shared data and its exact commands');
- words=shown({...db,scope:'machine',sharing:{from:'library.mongo',mongo_uri:'DATABASE_URL'},existing_key:'cradle-shared-test',namespace:'cradle_shop_test',separate:'mongodb'});
- check(words.includes('db reuses library.mongo')&&words.includes('readWrite')&&words.includes('DATABASE_URL')&&words.includes('cradle_shop_test')&&words.includes('cradle-shared-test')&&el.querySelector('.ask.warn')&&!words.includes('Every project'),'review existing MongoDB access');
+ words=shown({...db,scope:'machine',sharing:{from:'library.mongo',isolation:'external'},existing_key:'cradle-shared-test',namespace:'cradle_shop_test',separate:'name'});
+ check(words.includes('db reuses library.mongo')&&words.includes('your own account')&&words.includes('CRADLE_NAME')&&words.includes('cradle_shop_test')&&words.includes('cradle-shared-test')&&el.querySelector('.ask.warn')&&!words.includes('Every project'),'review existing MongoDB access');
  check(shown({...db,sharing:{setup:[],remove:[]},separate:'none'}).includes('Every worktree reads and writes the same data')&&el.querySelector('.ask.warn'),'warn when worktrees share the same data');
  words=shown({...db,sharing:{setup:[],remove:[]},separate:'name'});
  check(words.includes('Cradle can’t check that it does')&&!words.includes('the same data'),'data that the project separates by name');

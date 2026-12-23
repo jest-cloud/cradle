@@ -913,9 +913,9 @@ pub struct Sharing {
     /// their serialized rules are part of the existing storage identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// The private caller environment variable for a scoped MongoDB URI.
+    /// External access is managed by the consuming application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mongo_uri: Option<String>,
+    pub isolation: Option<String>,
     /// Runs inside the shared service, once for each worktree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<String>,
@@ -950,12 +950,12 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
                     _ => bail!("Choose project, existing or worktree for share."),
                 }
             }
-            "mongo_uri" if existing => {
-                let key = value
-                    .as_str()
-                    .filter(|s| setting_name(s) && !s.contains(['.', '-']))
-                    .context("Use an environment variable name for mongo_uri")?;
-                rules.mongo_uri = Some(key.to_owned());
+            "isolation" if existing => {
+                ensure!(
+                    value.as_str() == Some("external"),
+                    "Use isolation: external for access managed outside Cradle."
+                );
+                rules.isolation = Some("external".into());
             }
             "from" if existing => {
                 let source = value.as_str().context("Use from: project.service")?;
@@ -975,8 +975,8 @@ fn own_rules(value: &Value) -> Result<(bool, Option<Sharing>)> {
     }
     ensure!(
         !existing
-            || (rules.from.is_some() && map.len() == 2 + usize::from(rules.mongo_uri.is_some())),
-        "Use share: existing, from: project.service and optionally mongo_uri. The owner supplies setup and remove."
+            || (rules.from.is_some() && map.len() == 2 + usize::from(rules.isolation.is_some())),
+        "Use share: existing, from: project.service and optionally isolation: external. The owner supplies setup and remove."
     );
     ensure!(
         shared || rules == Sharing::default(),

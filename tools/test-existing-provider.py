@@ -38,7 +38,7 @@ OWNER = {
 }
 ALIAS = {
     "image": "mongo:8",
-    "x-cradle": {"share": "existing", "from": "library.store", "mongo_uri": "STORE_URI"},
+    "x-cradle": {"share": "existing", "from": "library.store", "isolation": "external"},
 }
 CACHE = {
     "image": "redis:7-alpine",
@@ -96,6 +96,7 @@ def checkout(path, owner=False):
         )
         services = {"web": web, "store": OWNER}
     else:
+        (path / ".env").write_text(f"CLIENT_PASS={secrets.token_hex(24)}\n")
         # Use the image's shell as a client. This service never runs mongod.
         services = {
             "web": web,
@@ -104,7 +105,10 @@ def checkout(path, owner=False):
                 "image": "mongo:8",
                 "entrypoint": ["sleep", "infinity"],
                 "depends_on": {"db": {"condition": "service_healthy"}},
-                "environment": {"STORE_DB": "${CRADLE_NAME}"},
+                "environment": {
+                    "STORE_DB": "${CRADLE_NAME}",
+                    "STORE_URI": "mongodb://reader:${CLIENT_PASS}@db:27017/${CRADLE_NAME}?directConnection=true",
+                },
             },
         }
     for name, provider in [("cache", CACHE), ("jobs", JOBS)]:
@@ -232,7 +236,7 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
             agent.call("add", denied="APPROVAL_REQUIRED")
             view = bridge("--discover", shop)
             db = next(s for s in view["compose"] if s["service"] == "db")
-            assert db["separate"] == "mongodb" and db["existing_key"] == key(owner, "store")
+            assert db["separate"] == "name" and db["existing_key"] == key(owner, "store")
             bridge("--approve", shop, view["approval"])
             agent.call("plan", private_services=["shop.db"], denied="INVALID_POLICY")
             for alias, service in [("db", "store"), ("cache", "cache"), ("jobs", "jobs")]:
@@ -248,6 +252,19 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
                           for name in ("store", "cache", "jobs")}
             primary = scoped(owner, first=True)
             query(store, "db.getSiblingDB('fixed').records.insertOne({_id:1})")
+            # This test stands in for the developer, outside Cradle.
+            # Send the fixture credential over stdin rather than in command arguments.
+            password = (shop / ".env").read_text().strip().split("=", 1)[1]
+            assert password not in json.dumps(view)
+            database = db["namespace"]
+            setup = AUTH + f"""
+const target = db.getSiblingDB({json.dumps(database)});
+target.createUser({{user:"reader",pwd:{json.dumps(password)},roles:["readWrite"]}});
+"""
+            result = sp.run(["docker", "--host", f"unix://{engine}", "exec", "-i", store,
+                             "mongosh", "--quiet", "--norc", "--file", "/dev/stdin"],
+                            input=setup, text=True, capture_output=True, timeout=60)
+            assert result.returncode == 0, "Could not prepare disposable application access"
             plan = agent.call("plan")
             for name in ("db", "cache", "jobs"):
                 placement = next(p for p in plan["placements"] if p["service"] == "shop." + name)

@@ -1,8 +1,5 @@
 //! Only normalized, approved service placements reach the private engine. Host
 //! paths, published Compose ports and project environment files are never used.
-#[path = "compose_mongo.rs"]
-mod mongo;
-
 use super::diagnostics::{LastOutput, ServiceFailure};
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
 use crate::compose::{Health, Placement, settings::Settings};
@@ -638,7 +635,7 @@ impl Runtime {
         let owners = r
             .approved_owners(&registered)
             .context("Existing provider approval changed")?;
-        let mut values = Settings::of(p)?;
+        let values = Settings::of(p)?;
         for row in &rows {
             if owners.contains_key(&row.service) {
                 ensure!(
@@ -856,7 +853,7 @@ impl Runtime {
                     .await?;
                 }
                 if let Some(rules) = r.sharing.get(&row.service)
-                    && (!rules.setup.is_empty() || rules.mongo_uri.is_some())
+                    && !rules.setup.is_empty()
                 {
                     if let Some(health) = r.filled_health(&row.service, &values)? {
                         check_health(
@@ -869,13 +866,8 @@ impl Runtime {
                         )
                         .await?;
                     }
-                    if let Some(key) = &rules.mongo_uri {
-                        let uri = mongo::connect(&self.vm, root, p, &row, &id).await?;
-                        values.connect(&row.service, key, uri);
-                    } else {
-                        self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
-                            .await?;
-                    }
+                    self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
+                        .await?;
                 }
                 anyhow::Ok(id)
             }

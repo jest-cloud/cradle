@@ -621,9 +621,7 @@ impl Recipe {
         let rules = self.sharing.get(name)?;
         let named =
             |s: &Service| serde_json::to_string(s).is_ok_and(|text| text.contains("\\u0001"));
-        Some(if rules.mongo_uri.is_some() {
-            "mongodb"
-        } else if !rules.setup.is_empty() {
+        Some(if !rules.setup.is_empty() {
             "setup"
         } else if self
             .services
@@ -811,18 +809,6 @@ impl Recipe {
         }
         for (key, value) in &s.environment {
             env.insert(key.clone(), settings.fill(value)?);
-        }
-        for dep in &s.depends_on {
-            if let Some(key) = self.sharing.get(dep).and_then(|r| r.mongo_uri.as_ref()) {
-                let (variable, uri) = settings
-                    .connections
-                    .get(dep)
-                    .context("Missing MongoDB login")?;
-                ensure!(
-                    key == variable && env.insert(key.clone(), uri.clone()).is_none(),
-                    "Remove the MongoDB URI from the caller's settings."
-                );
-            }
         }
         let mut files = Vec::new();
         for item in &s.supplies {

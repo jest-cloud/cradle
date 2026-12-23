@@ -48,7 +48,6 @@ impl Recipe {
 
     pub(super) fn check_existing_callers(&self) -> Result<()> {
         let mut sources = BTreeSet::new();
-        let mut injected = BTreeSet::new();
         for (name, source) in self.requests() {
             ensure!(
                 sources.insert(source),
@@ -60,18 +59,10 @@ impl Recipe {
                     continue;
                 }
                 used = true;
-                let uri = self.sharing[name].mongo_uri.as_ref();
-                if let Some(key) = uri {
-                    ensure!(
-                        !svc.environment.contains_key(key) && injected.insert((caller, key)),
-                        "{caller} already has {key}. Leave it to the MongoDB provider."
-                    );
-                }
                 ensure!(
                     !self.sharing.contains_key(caller)
                         && !self.provider.contains_key(caller)
-                        && (uri.is_some()
-                            || svc.environment.values().any(|v| v.contains(syntax::NAME))),
+                        && svc.environment.values().any(|v| v.contains(syntax::NAME)),
                     "{caller} uses {name}. Keep {caller} private and pass CRADLE_NAME in its environment to separate this checkout's data."
                 );
             }
@@ -170,17 +161,15 @@ impl Recipe {
                         .is_none_or(|h| h.test.iter().all(|s| !s.contains(syntax::OPEN))),
                 "Choose a standalone project provider with no readiness probe or .env substitutions in its healthcheck."
             );
-            if self.sharing[alias].mongo_uri.is_some() {
-                let image = svc.image.split([':', '@']).next().unwrap_or_default();
+            if self.sharing[alias].isolation.as_deref() == Some("external") {
                 ensure!(
-                    matches!(image, "mongo" | "docker.io/library/mongo" | "library/mongo")
-                        && r.sharing[service].setup.is_empty(),
-                    "mongo_uri needs the official MongoDB image without a per-worktree setup command."
+                    r.sharing[service].setup.is_empty(),
+                    "External isolation cannot run an owner setup command."
                 );
             } else {
                 ensure!(
                     r.separate(service) != Some("none"),
-                    "{source} has no worktree separation. For authenticated MongoDB, set mongo_uri. Otherwise review how it uses CRADLE_NAME first."
+                    "{source} has no worktree separation. Configure separate access outside Cradle before selecting isolation: external."
                 );
             }
             owners.insert(alias.to_owned(), owner);
@@ -235,7 +224,7 @@ services:
     environment: {DATABASE: "${CRADLE_NAME}"}
   db:
     image: mongo:8
-    x-cradle: {share: existing, from: library.store, mongo_uri: DATABASE_URL}
+    x-cradle: {share: existing, from: library.store, isolation: external}
   unrelated: {image: app}
 "#;
     fn project(base: &Path, name: &str, yaml: &str) -> Result<Project> {
@@ -285,12 +274,9 @@ services:
         let restored: Project = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
         restored.verify()?;
         assert_eq!(restored.sources()?, p.sources()?);
-        let mut settings = Settings::of(&p)?;
-        assert!(p.compose.launch("web", &settings).is_err());
-        settings.connect("db", "DATABASE_URL", "scoped".into());
+        let settings = Settings::of(&p)?;
         let env = p.compose.launch("web", &settings)?.env;
-        assert!(env.contains(&("DATABASE_URL".into(), "scoped".into())));
-        assert!(env.contains(&("DATABASE".into(), p.scoped_name())));
+        assert_eq!(env, vec![("DATABASE".into(), p.scoped_name())]);
         assert!(p.compose.launch("unrelated", &settings)?.env.is_empty());
 
         let admission = crate::admission::Admission::new(root.path());
@@ -308,6 +294,23 @@ services:
             CONSUMER.replace("library.store", "other.store"),
         )?;
         assert!(p.verify().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn consumer_supplies_its_own_connection() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let owner = project(root.path(), "library", OWNER)?;
+        let dir = root.path().join("shop");
+        fs::create_dir(&dir)?;
+        fs::write(dir.join(".env"), "APP_URI=runtime-only-fixture")?;
+        let yaml = CONSUMER.replace("{DATABASE:", "{DATABASE_URL: '${APP_URI}', DATABASE:");
+        let mut p = project(root.path(), "shop", &yaml)?;
+        p.compose.bind_existing(&[owner])?;
+        let env = p.compose.launch("web", &Settings::of(&p)?)?.env;
+        assert!(env.contains(&("DATABASE_URL".into(), "runtime-only-fixture".into())));
+        assert!(!p.describe().to_string().contains("runtime-only-fixture"));
+        assert!(!serde_json::to_string(&p)?.contains("runtime-only-fixture"));
         Ok(())
     }
 
@@ -348,9 +351,9 @@ services:
             CONSUMER.replace("mongo:8", "mongo:8\n    volumes: ['db:/data/db']"),
             CONSUMER.replace("mongo:8", "mongo:8\n    healthcheck: {test: [CMD, check]}"),
             CONSUMER.replace("existing,", "existing, setup: dangerous,"),
-            CONSUMER.replace("DATABASE:", "DATABASE_URL:"),
-            CONSUMER.replace("DATABASE_URL", "INVALID=NAME"),
-            CONSUMER.replace(", mongo_uri: DATABASE_URL", ""),
+            CONSUMER.replace("isolation: external", "mongo_uri: DATABASE_URL"),
+            CONSUMER.replace("external", "auto"),
+            CONSUMER.replace(", isolation: external", ""),
             CONSUMER.replace("    depends_on: {db: {condition: service_healthy}}", ""),
         ] {
             assert!(
@@ -390,7 +393,7 @@ services:
             ),
         )?;
         let yaml = CONSUMER
-            .replace(", mongo_uri: DATABASE_URL", "")
+            .replace(", isolation: external", "")
             .replace("mongo:8", "service:1");
         let mut p = project(root.path(), "shop", &yaml)?;
         p.compose.bind_existing(std::slice::from_ref(&owner))?;

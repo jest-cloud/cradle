@@ -57,14 +57,12 @@ impl super::Runtime {
         let row = steps.iter().find(|row| {
             row.service == name || service == p.qualified() && row.service == p.compose.web
         })?;
-        // Do not relay arbitrary startup output from a service that received
-        // a generated login. A client may print its connection string.
-        if p.compose.dependencies(&row.service).iter().any(|dep| {
-            p.compose
-                .sharing
-                .get(dep)
-                .is_some_and(|r| r.mongo_uri.is_some())
-        }) {
+        // A client of another project's provider may log its connection string.
+        if p.compose
+            .dependencies(&row.service)
+            .iter()
+            .any(|dep| p.compose.existing(dep))
+        {
             return None;
         }
         // Services shared by the whole Mac can belong to other projects.
