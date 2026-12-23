@@ -3,6 +3,8 @@
 --rehearse stops only the private manager and VM and verifies a same-boot
 recovery. --prepare leaves the fixture running for a future manual reboot.
 --resume PATH requires a changed macOS boot session and the original build.
+Use --binary to copy a packaged helper without replacing the development one.
+The runtime cache always comes from the current checkout.
 """
 
 import dmx_test
@@ -10,6 +12,7 @@ import argparse
 import json
 import os
 import runpy
+import shlex
 import shutil
 import socket
 import subprocess as sp
@@ -21,7 +24,6 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 TARGET = BASE / "target"
-BINARY = BASE / "dist/devstack-mcp"
 cold = runpy.run_path(str(BASE / "tools/test-cold-recovery.py"))
 fresh = cold["fresh"]
 
@@ -41,9 +43,9 @@ def epoch(value):
 
 
 class Fixture(cold["Lab"]):
-    def __init__(self, root, *, resume=False):
+    def __init__(self, root, binary, *, resume=False):
         if not resume:
-            super().__init__(root, BINARY)
+            super().__init__(root, binary)
             return
         self.root = root
         self.state = root / "state"
@@ -118,13 +120,13 @@ def snapshot(lab):
     }
 
 
-def prepare(rehearse):
+def prepare(rehearse, binary):
     root = Path(tempfile.mkdtemp(prefix="cr-reboot-", dir=TARGET))
     print("Private fixture", root, flush=True)
-    lab = Fixture(root)
+    lab = Fixture(root, binary)
     leave_running = False
     try:
-        archive = BINARY.parent / "state/cache/dmx.tgz"
+        archive = BASE / "dist/state/cache/dmx.tgz"
         if archive.is_file():
             (lab.state / "cache").mkdir(exist_ok=True)
             dmx_test.cache_runtime(archive, lab.state)
@@ -147,7 +149,10 @@ def prepare(rehearse):
         print("Saved the private data marker, bindings, URL and deadlines", flush=True)
         if not rehearse:
             print("After a manual restart, before", before["saved"]["review"], "run")
-            print("python3 tools/test-reboot.py --resume", repr(str(root)))
+            print(shlex.join([
+                "tools/serial", "python3", "tools/test-reboot.py",
+                "--binary", str(binary), "--resume", str(root),
+            ]))
             leave_running = True
             return
         cold["interrupt_manager"](lab)
@@ -162,19 +167,19 @@ def prepare(rehearse):
             stale.bind(str(lab.state / "engine" / name))
     # The same checkpoint must be refused as real reboot evidence.
     try:
-        resume(root)
+        resume(root, binary)
     except SameBoot:
         print("Same boot refused as Mac reboot evidence")
     else:
         raise AssertionError("Accepted an unchanged boot session")
-    resume(root, rehearsal_lease=job["lease_id"])
+    resume(root, binary, rehearsal_lease=job["lease_id"])
 
 
 class SameBoot(RuntimeError):
     pass
 
 
-def resume(root, *, rehearsal_lease=None):
+def resume(root, binary, *, rehearsal_lease=None):
     root = root.absolute()
     assert root.parent == TARGET and root.name.startswith("cr-reboot-")
     assert root.resolve(strict=True) == root and root.stat().st_uid == os.getuid()
@@ -192,14 +197,14 @@ def resume(root, *, rehearsal_lease=None):
     real = rehearsal_lease is None
     if real and before["boot"] == boot_id():
         raise SameBoot("No Mac reboot detected. Left the fixture untouched.")
-    assert (root / "devstack-mcp").read_bytes() == BINARY.read_bytes(), (
+    assert (root / "devstack-mcp").read_bytes() == binary.read_bytes(), (
         "Restore the build used to prepare this fixture"
     )
     assert before["saved"]["disk"] == (root / "state/engine/data.img").stat().st_ino
     assert (
         min(epoch(before["saved"][key]) for key in ("pin", "review")) > time.time()
     ), "The 30-minute verification window elapsed"
-    lab = Fixture(root, resume=True)
+    lab = Fixture(root, binary, resume=True)
     try:
         after = snapshot(lab)
         assert after["saved"] == before["saved"], (
@@ -242,13 +247,15 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=BASE / "dist/devstack-mcp")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--resume", type=Path)
     mode.add_argument("--rehearse", action="store_true")
     args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
     os.environ["CRADLE_RUNNING_ONLY"] = "1"
     if args.resume:
-        resume(args.resume)
+        resume(args.resume, binary)
     else:
-        prepare(args.rehearse)
+        prepare(args.rehearse, binary)
