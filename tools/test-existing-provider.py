@@ -390,6 +390,41 @@ assert command(sender, "PUBLISH events foreign") == b":1"
         same_servers()
         query(store, "if(db.getSiblingDB('fixed').records.countDocuments({})!==1) quit(1)")
         print("Consumer woke all three original servers first and both kept their records", flush=True)
+        # A project cannot disappear while its servers are still owned by
+        # that project. Promotion changes ownership without changing IDs.
+        source = row(owner)
+        refused = sp.run([exe, "--remove-project", source["id"], source["family"]["revision"],
+                          "--confirmed-in-desktop"], capture_output=True)
+        assert refused.returncode or json.loads(refused.stdout)["ok"] is False
+        for name in ("store", "cache", "jobs"):
+            settings = row(owner)["service_settings"]
+            assert bridge("--service-setting", owner, settings["revision"], name, "machine", "promote")["saved"]
+        assert len(bridge("--list")["machine_services"]) == 3
+        check_output(bridge("--list"))
+        same_servers()
+        source = row(owner)
+        assert bridge("--remove-project", source["id"], source["family"]["revision"],
+                      "--confirmed-in-desktop")["removed"] == 1
+        assert len(bridge("--list")["projects"]) == 1
+        query(reader, check, True)
+        same_servers()
+        unavailable = root / "disconnected"
+        owner.rename(unavailable)
+        bridge("--sleep", shop)
+        bridge("--quit")
+        manager.wait(90)
+        manager = daemon()
+        start(shop)
+        same_servers()
+        query(reader, check, True)
+        scoped(shop)
+        unavailable.rename(owner)
+        bridge("--save-project", owner, bridge("--discover-project", owner)["approval"])
+        start(owner)
+        same_servers()
+        scoped(owner)
+        query(store, "if(!db.getSiblingDB('fixed').records.findOne({_id:1})) quit(1)")
+        print("Three independent providers survived project removal, offline source, cold restart and re-add", flush=True)
         bridge("--sleep", shop)
         bridge("--retire", row(shop)["id"], "--confirmed-in-desktop")
         for _ in range(60):

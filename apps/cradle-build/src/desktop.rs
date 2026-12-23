@@ -232,7 +232,9 @@ fn make_view(
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
             if req.body().len() <= 240
-                || (req.body().starts_with("project-dependency~") && req.body().len() <= 1024)
+                || ((req.body().starts_with("project-dependency~")
+                    || req.body().starts_with("project-shared~"))
+                    && req.body().len() <= 1024)
                 || (req.body().starts_with("project-")
                     && req.body().contains("unit")
                     && req.body().len() <= 2304)

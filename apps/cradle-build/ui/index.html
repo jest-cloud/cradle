@@ -587,7 +587,7 @@ function amount(n,all,style=''){
 const isRunning=s=>s.state==='running';
 function snapshot(m){
  const local={...m.primary,root:m.development||m.primary?.root,local:true,manager:true,state:'running',
-  projects:m.projects,retained:m.retained,needs_compose:m.needs_compose,updated:m.updated,container_controls:m.container_controls,resources:m.resources,unavailable:m.unavailable};
+  projects:m.projects,machine_services:m.machine_services,retained:m.retained,needs_compose:m.needs_compose,updated:m.updated,container_controls:m.container_controls,resources:m.resources,unavailable:m.unavailable};
  const labs=[local,...(m.labs||[])];
  const managers=labs.filter(l=>l.manager);
  return {labs,managers,...measurements(managers)};
@@ -1149,7 +1149,8 @@ function environmentGroup(l,m,scope){
  const card=p=>'<div data-worktree-detail>'+projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+'</div>';
  const leftovers=visible.filter(p=>p.missing);
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
-  return '<section class="panel pad"><h3>'+escapeText(r.branch||'Saved checkout data')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
+  const storage=(r.storage||[]).map(s=>'<li>'+escapeText(s.service+' · '+s.scope+(s.volumes.length?' · '+s.volumes.join(', '):''))+'</li>').join('');
+  return '<section class="panel pad"><h3>'+escapeText(r.branch||'Saved worktree data')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Persistent data kept.</p>'+(storage?'<ul>'+storage+'</ul>':'')+'<p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
  }).join('');
  const old=scope.selected?[]:l.needs_compose||[];
  const older=old.length?'<section class="panel pad"><h3>Add these projects again</h3><p>Cradle now runs every project from a Compose file at its Git root. These were added by an older version. Nothing in their folders changed, and Cradle deleted no data. Ask your agent to set each one up, or add a compose.yaml and choose <strong>Add project</strong>.</p>'+old.map(r=>'<p class="mono">'+escapeText(r)+'</p>').join('')+'</section>':'';
@@ -1205,10 +1206,10 @@ function providerCatalog(m){
 function agentsPanel(m){
  const on=m.agents_can_add;
  if(typeof on!=='boolean'||!m.updated)return '';
- return '<section class="panel pad"><div class="flex spread"><h3>Agents can add checkouts</h3><div class="tools"><small>'+(on?'On':'Off')+'</small>'+
+ return '<section class="panel pad"><div class="flex spread"><h3>Agents can manage projects</h3><div class="tools"><small>'+(on?'On':'Off')+'</small>'+
   projectButton(on?'agents-off':'agents-on',on?'Turn off':'Turn on','tool')+'</div></div><p>'+
-  (on?'Connected agents can add the checkout they work in and start its environment.':'Add each checkout yourself before an agent can use it.')+
-  ' Linked services, HTTPS trust and new machine-wide sharing always need you.</p></section>';
+  (on?'Connected agents can add, configure and remove projects in Cradle, and change shared services.':'Only you can change project and shared service settings. Agents can still run configured projects.')+
+  ' Linking repositories and setting up HTTPS still need you.</p></section>';
 }
 /*CONFIGURATION*/
 function appPanel(m){
@@ -1230,6 +1231,9 @@ function settingsPanel(m){
 let serviceFilter='All';
 function serviceInventory(data,scope){
  const rows=new Map();
+ for(const lab of data.managers)for(const svc of lab.machine_services||[]){
+  rows.set(JSON.stringify([lab.id,svc.key]),{names:new Set([svc.from]),scope:'Shared',clients:[],visible:!scope.selected});
+ }
  for(const lab of data.managers)for(const p of lab.projects){
   if(p.missing)continue;
   for(const slot of p.instances||[]){
@@ -1251,6 +1255,16 @@ function serviceSuggestions(rows){
  const reason={review:'Same image. Check application compatibility and data separation before connecting.',different_version:'Different version. Check application support before sharing.',unavailable:'Provider unavailable. Reconnect the original project first.'};
  return '<section class="panel pad"><h2>Available services</h2>'+rows.map(row=>'<div class="livebox"><b>'+escapeText(row.service)+' · '+escapeText(row.from)+'</b><p class="mono">'+escapeText(row.image)+'</p><p>'+reason[row.status]+'</p></div>').join('')+
  '<p class="tip">Ask your agent to configure the existing service in your project. Suggestions never change a connection.</p></section>';
+}
+function machinePanel(m,scope){
+ if(!m.machine_revision||scope.selected||!['All','Shared'].includes(serviceFilter))return '';
+ const rows=(m.machine_services||[]).map(s=>'<div class="tools"><strong>'+escapeText(s.from)+'</strong><span class="mono">'+escapeText(s.image)+'</span><span>'+(s.always?'Always running':'Auto')+'</span>'+
+  '<button class="tool" data-policy="'+escapeText(s.from)+'~'+(s.always?'auto':'always')+'">'+(s.always?'Use auto sleep':'Keep running')+'</button></div>').join('');
+ return '<section class="panel pad"><h2>Shared on this Mac</h2>'+rows+
+  '<p class="tip">Auto lets a service sleep after its last user leaves. Always running keeps a started service awake until you shut down the manager.</p>'+
+  '<details class="fold" id="newMachine"><summary>Create shared service</summary><p>Available to projects on this Mac. Starts on first use. For custom setup or storage, make a running project service shared instead.</p>'+
+  '<form class="tools" id="createShared"><label>Name <input name="alias" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*" placeholder="cache"></label>'+
+  '<label>Image <input name="image" required maxlength="255" placeholder="redis:7-alpine"></label><button class="primary">Create shared service</button></form></details></section>';
 }
 function addServicePanel(m,scope){
  const mains=m.projects.filter(p=>scope.matches(p)&&p.service_settings&&p.id===p.project_main&&!p.missing);
@@ -1304,10 +1318,13 @@ function servicePreferences(m,scope){
   const choices=[['configured','Configured provider'],['private','Private copy']];
   if(level==='worktree')choices.unshift(['inherit','Use project settings']);
   const id=[p.id,p.service_settings.revision,option.service,level].join('~');
-  const offer=level==='project'&&option.can_offer?'<button class="tool" data-setting="'+escapeText(id)+'" data-offer="'+(option.offered?'withdraw':'offer')+'">'+(option.offered?'Stop suggesting':'Suggest to other projects')+'</button>':'';
+  const shared=(m.machine_services||[]).some(s=>p.instances?.some(slot=>slot.name===option.service&&slot.key===s.key));
+  const promote=option.can_offer&&!shared&&p.state==='ready'&&level==='worktree'?
+    '<details class="fold"><summary>Make shared</summary><p>Keep this server and its storage on this Mac even if the project is removed. Other trusted projects can connect. Its existing startup settings stay in the container.</p><button class="tool" data-setting="'+escapeText([p.id,p.service_settings.revision,option.service,'machine'].join('~'))+'" data-offer="promote">Make shared</button></details>':'';
+  const offer=level==='project'&&option.can_offer&&!shared?'<button class="tool" data-setting="'+escapeText(id)+'" data-offer="'+(option.offered?'withdraw':'offer')+'">'+(option.offered?'Stop suggesting':'Suggest to other projects')+'</button>':'';
   return '<div class="tools" style="margin:10px 0"><label>'+escapeText(option.service)+' <select aria-label="'+escapeText(option.service+' for '+(level==='project'?'project':p.branch))+'">'+
    choices.map(([v,title])=>'<option value="'+v+'" '+(v===current?'selected':'')+'>'+title+'</option>').join('')+'</select></label>'+
-   '<button data-setting="'+escapeText(id)+'" class="tool">Save changes</button>'+offer+'</div>';
+   '<button data-setting="'+escapeText(id)+'" class="tool">Save changes</button>'+offer+promote+'</div>';
  };
  const group=(p,level,label)=>'<details class="fold"><summary>'+escapeText(label)+(p.restart_needed?' · Restart needed':'')+'</summary>'+
    p.service_settings.options.map(o=>form(p,level,o)).join('')+'</details>';
@@ -1375,7 +1392,7 @@ function projects(m){
  const count=scope.groups.length?scope.visible.reduce((n,group)=>n+group.rows.length,0):labs.length;
  if(!development||scope.groups.length)pages.push(['worktrees','Worktrees',count,worktreesPanel(m,data,scope)]);
  const services=serviceInventory(data,scope);
- pages.push(['services','Services',services.length,servicePanel(services)+serviceSuggestions(scope.selected?scope.environments.find(p=>p.suggestions?.length)?.suggestions:[])+addServicePanel(m,scope)+servicePreferences(m,scope)]);
+ pages.push(['services','Services',services.length,servicePanel(services)+machinePanel(m,scope)+serviceSuggestions(scope.selected?scope.environments.find(p=>p.suggestions?.length)?.suggestions:[])+addServicePanel(m,scope)+servicePreferences(m,scope)]);
  pages.push(['containers','Containers',containers.length+(partial?'+':''),containersPanel(inventory,development)+legend]);
  const tip=development?'Use the host for agent registration, skills and HTTPS trust.':'';
  pages.push(['environments','Environments',environments.length,(singleDetail?'<button class="tool link" id="backToWorktrees">← Worktrees</button>':'')+cards+(tip?'<p class="tip">'+tip+'</p>':'')]);
@@ -1395,6 +1412,12 @@ function projects(m){
  if($('backToWorktrees'))$('backToWorktrees').onclick=()=>{showPage('worktrees');el.querySelector('[data-view="worktrees"]').focus()};
  bindProjectFilter(scope,m);
  bindDependencies();
+ if($('createShared'))$('createShared').onsubmit=e=>{
+  e.preventDefault();
+  const fields=e.currentTarget.elements;
+  send('project-shared~'+[m.machine_revision,fields.alias.value,'create_shared',fields.image.value].join('~'));
+ };
+ el.querySelectorAll('[data-policy]').forEach(b=>b.onclick=()=>send('project-shared~'+m.machine_revision+'~'+b.dataset.policy+'~'));
  el.querySelectorAll('[data-setting]').forEach(b=>b.onclick=()=>{
    const placement=b.dataset.offer||b.parentElement.querySelector('select').value;
    send('project-setting~'+b.dataset.setting+'~'+placement);
@@ -1519,7 +1542,7 @@ function checkoutError(message){
  const manager=message.scope==null?projectsData:projectsData?.labs?.find(l=>l.id===message.scope);
  const available=group&&manager?.projects?.filter(p=>!p.missing&&group.some(row=>row.root===p.root));
  const existing=available?.length;
- el.innerHTML='<div class="panel status"><h2>Couldn’t add this checkout</h2><p id="checkoutRoot"></p><p id="failure"></p>'+
+ el.innerHTML='<div class="panel status"><h2>Couldn’t configure this project</h2><p id="checkoutRoot"></p><p id="failure"></p>'+
   (existing?'<p id="knownBranches"></p>':'')+
   '<div class="tools">'+projectButton('list','Back to projects')+
   (existing?btn('viewExisting','Show environments','primary'):'')+'</div></div>';
@@ -1656,7 +1679,7 @@ function testProjectCards(){
  $('cancelRetire').click();
  const ticket='job_'+'a'.repeat(40);
  projects({...dev,projects:[],retained:[{ticket,root:'/sample/removed',branch:'feat/item',last_activity:idle}]});
- check(el.textContent.includes('Leftovers')&&el.textContent.includes('/sample/removed')&&el.textContent.includes('volumes kept'),'retained data');
+ check(el.textContent.includes('Leftovers')&&el.textContent.includes('/sample/removed')&&el.textContent.includes('Persistent data kept'),'retained data');
  check(!$('retireConfirm').open&&!busy,'cancel retirement');
  projects(populated);
  render({...clear,state:'sleeping',url:null});
@@ -1796,6 +1819,18 @@ function testProjectFilter(){
  fields.placement.value='add_private';
  fields.placement.onchange();
  check(!fields.image.readOnly&&!fields.image.value&&!addServicePanel({projects:[demo]},{matches:()=>false}),'reset image and respect project scope');
+ const long={...app,root:'/demo/'+'name-'.repeat(30),branch:'feat/'+'cart-'.repeat(30),wake_url:'https://'+'test-'.repeat(11)+'app.localhost'};
+ const narrow=document.createElement('div');
+ narrow.style.cssText='width:660px;position:absolute;left:-9000px;top:0';
+ const fixture={...m,projects:[long],repositories:[[long]],labs:[]};
+ const narrowData=snapshot(fixture);
+ narrow.innerHTML=worktreesPanel(fixture,narrowData,projectScope(fixture,narrowData));
+ document.body.append(narrow);
+ check(narrow.scrollWidth<=narrow.clientWidth&&narrow.querySelector('.tree-url')?.textContent===long.wake_url,'narrow worktree view keeps the full address');
+ narrow.remove();
+ const independent={machine_revision:'abc',machine_services:[{from:'shared.cache',key:'unused',image:'redis:7-alpine',always:false}]};
+ check(machinePanel(independent,{}).includes('Create shared service')&&!machinePanel(independent,{selected:app}),'manage machine services in All projects');
+ check(serviceInventory({managers:[{...independent,projects:[]}]},{}).length===1,'unused shared service visible');
  const fakeProviders=serviceInventory({managers:[{projects:[
   {...app,instances:[{key:'one',scope:'project',name:'db'}]},
   {...shop,instances:[{key:'one',scope:'machine',name:'store'}]}
@@ -1966,11 +2001,11 @@ function testSettingsAndLinks(){
  check(el.querySelectorAll('[data-limits]').length===1&&el.textContent.includes('temporary build allowance <img>')&&!el.querySelector('img'),'scoped limits and escaped build costs');
  el.querySelector('[data-limits]').click();
  check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'blocked environment links to local limits');
- check(!settings.textContent.includes('Agents can add checkouts'),'no agent control from an older manager');
+ check(!settings.textContent.includes('Agents can manage projects'),'no agent control from an older manager');
  for(const [on,shown,hidden] of [[true,'agents-off','agents-on'],[false,'agents-on','agents-off']]){
   projects({...m,agents_can_add:on});
   const page=el.querySelector('[data-page="settings"]');
-  check($('project-'+shown)&&!$('project-'+hidden)&&page.textContent.includes('Agents can add checkouts'),'agent control '+(on?'on':'off'));
+  check($('project-'+shown)&&!$('project-'+hidden)&&page.textContent.includes('Agents can manage projects'),'agent control '+(on?'on':'off'));
   check(document.documentElement.scrollWidth<=window.innerWidth,'agent control width');
  }
  projects({...m,agents_can_add:true,updated:false});

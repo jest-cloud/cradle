@@ -200,7 +200,13 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
                 p["url"] = Value::Null;
             }
         }
-        for field in ["retained", "needs_compose"] {
+        if reply["data"]["machine_revision"].is_string() {
+            data.insert(
+                "machine_revision".into(),
+                reply["data"]["machine_revision"].take(),
+            );
+        }
+        for field in ["retained", "needs_compose", "machine_services"] {
             if reply["data"][field].is_array() {
                 data.insert(field.into(), reply["data"][field].take());
             }

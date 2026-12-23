@@ -72,7 +72,7 @@ def exercise(source, root, client):
         ),
     )
     assert handshake["protocolVersion"] == "2025-11-25"
-    assert len(discovery["tools"]) == 12
+    assert len(discovery["tools"]) == 13
     count = 4 if codex else 2
     assert run("--skills")["files"] == count
     for name in ("devstack-worktree", "devstack-onboard"):
@@ -111,7 +111,7 @@ def exercise(source, root, client):
     assert parse(settings.read_text()) == parse(previous)
     if codex:
         assert "# keep me" in settings.read_text()
-    print(client, "install, handshake, twelve tools, skill removal and merge passed")
+    print(client, "install, handshake, thirteen tools, skill removal and merge passed")
 
     # Failed backups must leave the grant absent and settings intact.
     (state / "backups").rename(state / "saved")

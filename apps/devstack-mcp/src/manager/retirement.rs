@@ -85,15 +85,18 @@ impl Entry {
                 },
             );
         }
-        if !registered(&self.root).is_ok_and(|items| {
-            !crate::compose::Recipe::provider_in_use(p, &items, None)
-                && items.iter().all(|item| {
-                    item.compose
-                        .link
-                        .as_ref()
-                        .is_none_or(|link| link.identity != p.identity)
-                })
-        }) {
+        if !registered(&self.root)
+            .and_then(|items| crate::offers::sources(&self.root, items))
+            .is_ok_and(|items| {
+                !crate::compose::Recipe::provider_in_use(p, &items, None)
+                    && items.iter().all(|item| {
+                        item.compose
+                            .link
+                            .as_ref()
+                            .is_none_or(|link| link.identity != p.identity)
+                    })
+            })
+        {
             return fail(
                 "IN_USE",
                 "Remove links and existing provider references from dependent checkouts in Cradle first.",
@@ -198,7 +201,7 @@ impl Entry {
         // block a Tokio worker or strand the second job on a brief overlap.
         let _lock = tokio::task::spawn_blocking(move || crate::file_lock::FileLock::acquire(lock))
             .await??;
-        let approved = registered(&self.root)?;
+        let approved = crate::offers::sources(&self.root, registered(&self.root)?)?;
         ensure!(
             !crate::compose::Recipe::provider_in_use(p, &approved, None)
                 && approved.iter().all(|q| q

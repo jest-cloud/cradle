@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const TURNED_OFF: &str = "Ask the user to choose Add checkout in Cradle → Projects, or to turn on Agents can add checkouts under Settings there.";
+const TURNED_OFF: &str = "Ask the user to choose Add checkout in Cradle → Projects, or to turn on Agents can manage projects under Settings there.";
 const DESKTOP: &str = "Ask the user to choose Add checkout in Cradle → Projects and review it.";
 const COMPOSE: &str = "If the project has no Compose file, draft compose.yaml at the Git root from its own scripts and README, and show the user. Otherwise fix the field it names. Then call stack_add again.";
 

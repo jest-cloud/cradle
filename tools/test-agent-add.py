@@ -343,7 +343,7 @@ def desktop_setting(lab):
     z = lab.client(last)
     for action, code in [("inspect", "UNREGISTERED"), ("add", "ACCESS_DENIED")]:
         error = z.call(action, denied=code)
-        assert "Agents can add checkouts" in error["next_action"], error
+        assert "Agents can manage projects" in error["next_action"], error
         assert "stack_add" not in error["next_action"], error
     assert str(last) not in lab.listed()
     assert c.call("plan")["plan_id"]

@@ -5,6 +5,76 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 
 impl Recipe {
+    /// A provider description used only for placement, health and setup.
+    /// Do not copy private services, parameters, environment, mounts or paths.
+    pub fn standalone(
+        source: &str,
+        image: &str,
+        key: &str,
+        original: Option<&Project>,
+    ) -> Result<Project> {
+        let (project, name) = source
+            .split_once('.')
+            .context("Use a qualified service name.")?;
+        ensure!(super::compose_name(name) && !name.contains('.') && super::image_name(image));
+        let mut svc: super::Service = serde_json::from_value(serde_json::json!({"image":image}))?;
+        let mut rule = super::Sharing::default();
+        let mut cost = 256;
+        let mut repo = crate::project::hash(key);
+        let mut named = false;
+        if let Some(owner) = original {
+            let r = &owner.compose;
+            ensure!(
+                owner.name == project
+                    && r.can_offer(name)
+                    && r.provider[name].1 == key
+                    && r.image(name) == image,
+                "Only standalone project providers can be made shared."
+            );
+            rule = r.sharing[name].clone();
+            svc.healthcheck = r.health(name).cloned();
+            cost = r.cost.get(name).copied().unwrap_or(256);
+            repo = r.repo.clone();
+            named = r.separate(name) == Some("name");
+        }
+        let mut recipe = Recipe {
+            file: String::new(),
+            profile: None,
+            live_reload: Map::new(),
+            link: None,
+            rules: Default::default(),
+            web: String::new(),
+            port: 0,
+            order: vec![name.into()],
+            services: Map::from([(name.into(), svc)]),
+            provider: Map::from([(name.into(), ("project".into(), key.into()))]),
+            cost: Map::from([(name.into(), cost)]),
+            sharing: Map::from([(name.into(), rule)]),
+            repo,
+            notes: vec![],
+        };
+        // Preserve the consumer isolation requirement without copying a caller.
+        if named {
+            recipe.services.insert(
+                String::new(),
+                serde_json::from_value(serde_json::json!({
+                    "depends_on":[name],"environment":{"TENANT":syntax::NAME}
+                }))?,
+            );
+        }
+        Ok(Project {
+            root: Default::default(),
+            identity: crate::project::hash(source),
+            name: project.into(),
+            service: source.into(),
+            manifest: String::new(),
+            host: String::new(),
+            port: 0,
+            branch: String::new(),
+            compose: recipe,
+        })
+    }
+
     pub fn can_offer(&self, name: &str) -> bool {
         self.sharing.get(name).is_some_and(|r| r.from.is_none())
             && self.services.get(name).is_some_and(|s| {

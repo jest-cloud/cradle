@@ -1042,6 +1042,7 @@ impl Hub {
     }
     pub async fn new(root: PathBuf) -> Result<Self> {
         let journal = Arc::new(Journal::open(&root)?);
+        preferences::recover_edit(&root, &journal)?;
         let orphaned = journal
             .read::<(Value, State)>()?
             .iter()
@@ -1308,6 +1309,18 @@ impl Hub {
         {
             return failure("ENGINE_DOWN", pause.reason, pause.action);
         }
+        if who == "desktop" && tool == "desktop_shared" {
+            return match self.desktop_shared(&a).await {
+                Ok(data) => ok(data),
+                Err(e) => fail("INVALID_POLICY", &e.to_string()),
+            };
+        }
+        if tool == "stack_remove" {
+            return match self.agent_remove(&a).await {
+                Ok(info) => ok(info),
+                Err(e) => fail("CONFLICT", &e.to_string()),
+            };
+        }
         if tool == "stack_configure" {
             return match self.configure_placement(who, &a).await {
                 Ok(v) => ok(v),
@@ -1567,7 +1580,7 @@ impl Hub {
                 items.push(item)
             }
             return ok(
-                json!({"projects":items,"needs_compose":crate::project::older(&self.root),"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"retained":self.retained().ok()}),
+                json!({"projects":items,"machine_services":directory.as_ref().map(|d|d.inventory()),"machine_revision":directory.as_ref().map(|d|d.revision()),"needs_compose":crate::project::older(&self.root),"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"retained":self.retained().ok()}),
             );
         }
         let path = a["worktree"].as_str().unwrap_or("");
@@ -1955,6 +1968,21 @@ mod lifecycle_tests {
             root: root.into(),
             listener: Mutex::new(false),
         })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn active_browser_request_blocks_cleanup_and_preserves_the_route() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let entry = ready(root.path());
+        entry.route.requests.store(1, SeqCst);
+        let reply=entry.retire("desktop","desktop_retire",
+            &json!({"confirmed":true,"environment_id":entry.route.p.env(),"request_id":id("req")}),
+            Default::default()).await;
+        assert_eq!(reply["error"]["code"], "IN_USE");
+        assert!(!entry.route.closed.load(SeqCst));
+        assert_eq!(entry.route.port.load(SeqCst), 9);
+        assert_eq!(entry.state.lock().await.state, "ready");
+        Ok(())
     }
 
     // Reuse a ready checkout through the manager's plan/start flow. With no

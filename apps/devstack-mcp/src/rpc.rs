@@ -8,7 +8,7 @@ static TOOLS: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../contract/tools.json")).unwrap());
 const MODERN: &str = "2026-07-28";
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const GUIDE: &str = "Manage local development environments for Git worktrees, from the Compose file of any project. Call stack_inspect first with the absolute path of the checkout you are working in. For a read-only sharing review, inspect, plan only if approved, report placement and stop without changes. Never reset shared data. Offer a private service instead. For normal setup, if it is UNREGISTERED or its policy is changed, add or update it yourself with stack_add, use the Git root it returns and carry on. Only add the checkout you were asked to work in. Follow next_action when an addition needs the desktop. Then call stack_plan. Start an unblocked plan with a fresh request_id. Poll stack_status with job_id until done. If a status warning says the app runs an older build, plan and start again to rebuild it. Run the listed checks via stack_check and poll each job. Handoff only a verified HTTPS URL for requested review. Finally release your own lease. Use stack_retire only for explicitly requested cleanup of a merged worktree. Never expose handles, bypass TLS, or start services with shell commands.";
+const GUIDE: &str = "Manage local development environments for Git worktrees, from the Compose file of any project. Call stack_inspect first with the absolute path of the checkout you are working in. For a read-only sharing review, inspect, plan only if approved, report placement and stop without changes. Never reset shared data. Offer a private service instead. For normal setup, if it is UNREGISTERED or its policy is changed, add or update it yourself with stack_add, use the Git root it returns and carry on. Only add the checkout you were asked to work in. Follow next_action when an addition needs the desktop. Then call stack_plan. Start an unblocked plan with a fresh request_id. Poll stack_status with job_id until done. If a status warning says the app runs an older build, plan and start again to rebuild it. Run the listed checks via stack_check and poll each job. Handoff only a verified HTTPS URL for requested review. Finally release your own lease. Use stack_remove only for explicitly requested whole-project removal, with preview first. Use stack_retire only for explicitly requested cleanup of a merged worktree. Never expose handles, bypass TLS, or start services with shell commands.";
 fn identifier(v: &Value) -> bool {
     v.as_str().is_some_and(|s| {
         !s.is_empty()
@@ -45,13 +45,17 @@ pub fn valid(name: &str, a: &Value) -> bool {
                 "worktree" => v.as_str().is_some_and(|s| {
                     s.starts_with('/') && s.len() <= 4096 && !s.contains(['\0', '\n', '\r'])
                 }),
-                "scope" => matches!(v.as_str(), Some("project" | "worktree")),
+                "scope" => matches!(v.as_str(), Some("project" | "worktree" | "machine")),
                 "placement" => matches!(
                     v.as_str(),
                     Some(
                         "inherit"
                             | "configured"
                             | "private"
+                            | "create_shared"
+                            | "promote"
+                            | "always"
+                            | "auto"
                             | "offer"
                             | "withdraw"
                             | "connect"
@@ -66,6 +70,9 @@ pub fn valid(name: &str, a: &Value) -> bool {
                         && s.bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b"-_/:.@".contains(&b))
                 }),
+                "action" if name == "stack_remove" => {
+                    matches!(v.as_str(), Some("preview" | "remove"))
+                }
                 "action" => matches!(v.as_str(), Some("preview" | "save")),
                 "into" => v.as_str().is_some_and(|s| {
                     s.len() <= 255
@@ -239,7 +246,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            12
+            13
         );
         assert!(!initialized);
         req["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("unsupported");

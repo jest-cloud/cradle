@@ -10,7 +10,7 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 
 **Any stack.** Cradle runs the services in your project's [Compose file](docs/Compose.md), whatever language, framework or database they use. The file stays yours and keeps working with Docker Compose.
 
-**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon and gives agents [twelve MCP tools](contract/MCP.md). It accepts 27 of the 39 projects in Docker's public example collection as published, and [says why](docs/Compose.md#check-it-against-real-projects) for the rest.
+**Status** · [Cradle](apps/cradle-build) runs on macOS 15 or newer with Apple silicon and gives agents [thirteen MCP tools](contract/MCP.md). It accepts 27 of the 39 projects in Docker's public example collection as published, and [says why](docs/Compose.md#check-it-against-real-projects) for the rest.
 
 ## Install
 
@@ -137,6 +137,16 @@ tools/serial cargo clippy --workspace --all-targets --locked --release -- -D war
 Install the matching `aarch64-unknown-linux-musl` standard library for container builds. On the tested Rust version the bundle script can stage it under the Cargo target directory and verify its checksum automatically. Plain Cargo builds work in local-only mode if the Linux target is absent. After running the bundle script, append `-- --include-ignored` to the Cargo test command for the network-dependent Lighter test. The build detects the staged standard library. Set `CRADLE_GUEST_SYSROOT` for an alternate location.
 
 Use Python 3.11 or newer with [the validation dependencies](tools/requirements.txt) for `python3 tools/test.py`. Regenerate the MCP JSON examples and schemas with `python3 tools/contracts.py`. Run both from the repository root.
+
+To verify project settings and worktree discovery without a VM, run `tools/serial python3 tools/test-project-environments.py` after building. For the following end-to-end tests, use a Mac with trusted local HTTPS, a cached Lighter archive in `dist/state/cache` and the Docker CLI. Each test uses disposable repositories and its own private engine. Run one at a time.
+
+```sh
+tools/serial python3 tools/test-project-upgrade.py
+tools/serial python3 tools/test-project-upgrade.py --previous /path/to/previous/Cradle.app/Contents/Helpers/devstack-mcp
+tools/serial python3 tools/test-existing-provider.py --with-worker
+```
+
+The upgrade test accepts `--helper` to test a packaged helper instead of the development build. Use a previous build that supports local profiles for the rollback check.
 
 See [the measurements and their limits](results/README.md) before comparing engines. The [engineering design](docs/Engineering.md) explains the targets.
 

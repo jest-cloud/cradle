@@ -16,6 +16,7 @@ mod provision;
 mod restart;
 use provision::Provision;
 pub use provision::{Cancelled, Pending, StartJournal};
+pub(crate) use restart::Server;
 struct Runtime {
     grace: grace::Grace,
     compose: compose_runtime::Graph,
@@ -89,6 +90,14 @@ impl Pool {
                 .await?;
             let binding = running.binding(self.root(), p, &worker, private).await?;
             journal.bind(binding.clone()).await?;
+            for (key, mut machine) in
+                crate::offers::Directory::read(self.root())?.services(self.root())?
+            {
+                if machine.server.is_none() && binding.containers.contains_key(&key) {
+                    machine.server = Some(binding.server(&key)?);
+                    machine.save(self.root(), &key)?;
+                }
+            }
             self.admission.bind(p, private, &binding.containers).await;
             running.promote(self.root(), &self.admission).await?;
             if let Err(error) = running.tidy_images(p, self.root()).await {

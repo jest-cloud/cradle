@@ -203,10 +203,26 @@ def lifecycle(lab):
     assert restored["id"] == old["id"] and restored["wake_url"] == old["wake_url"]
     assert restored["instances"] == old["instances"]
     assert not (lab.state / "engine").exists()
-    print("Unavailable and replaced paths, active hold refusal, retry and re-add passed")
+    control=lab.client(main,"codex")
+    app.call("remove",action="preview",denied="CONFLICT")
+    plan=control.call("remove",action="preview")
+    assert not plan["removed"] and plan["affected"]==2 and plan["project_id"]==owner["id"]
+    control.call("remove",action="remove",revision="stale",project_id=plan["project_id"],denied="CONFLICT")
+    assert len(lab.listed())==2
+    lab.setting("off")
+    control.call("remove",action="remove",revision=plan["revision"],project_id=plan["project_id"],denied="CONFLICT")
+    lab.setting("on")
+    assert control.call("remove",action="remove",revision=plan["revision"],project_id=plan["project_id"])["removed"]
+    assert not lab.listed() and child.is_dir() and main.is_dir()
+    print("Unavailable and replaced paths, active hold refusal, retry, re-add and agent removal passed")
 
 
 def dependencies(lab):
+    initial = lab.bridge("--list")
+    assert not initial["projects"]
+    lab.bridge("--shared-setting", initial["machine_revision"], "queue", "create_shared", "redis:7-alpine")
+    shared = lab.bridge("--list")["machine_services"]
+    assert len(shared) == 1 and shared[0]["from"] == "shared.queue" and not shared[0]["always"]
     owner = lab.root / "source"
     consumer = lab.root / "consumer"
     test["repository"](owner)
@@ -225,6 +241,18 @@ def dependencies(lab):
         return agent.call("configure", scope="project", service=service, action=action, placement=placement,
                           revision=current["revision"], denied=denied, **details)
     image = "redis:7-alpine"
+    revision = client.call("inspect")["settings"]["revision"]
+    action = dict(scope="machine", service="shared.queue", placement="always", revision=revision)
+    assert not client.call("configure", action="preview", **action)["saved"]
+    assert client.call("configure", action="save", **action)["settings"]["shared"][0]["always"]
+    client.call("configure", action="save", denied="INVALID_POLICY", **action)
+    lab.bridge("--shared-setting", lab.bridge("--list")["machine_revision"], "shared.queue", "auto")
+    change(client, "queue", "connect", image=image, **{"from": "shared.queue"})
+    for path in [child,consumer]:
+        assert next(row["key"] for row in lab.listed()[str(path)]["instances"] if row["name"]=="queue") == shared[0]["key"]
+    change(client,"queue","remove")
+    assert lab.bridge("--list")["machine_services"] == shared
+    print("Shared service before first project, standalone binding, stale edit, auto and always passed")
     change(author, "web", "add_project", image=image, denied="INVALID_POLICY")
     assert not change(author, "cache", "add_project", "preview", image=image)["saved"]
     assert not author.call("inspect")["settings"]["additional"]
@@ -235,6 +263,8 @@ def dependencies(lab):
     assert dict(image=image, **{"from":name}) in available
     change(client, "cache", "connect", image="redis:6", denied="INVALID_POLICY", **{"from":name})
     assert change(client, "cache", "connect", image=image, **{"from":name})["affected"] == 2
+    change(client, "cache", "offer", denied="INVALID_POLICY")
+    change(client, "other", "connect", image=image, denied="INVALID_POLICY", **{"from": "missing.db"})
     snapshot = lab.listed()
     def cache(row):
         return next(s["key"] for s in row["instances"] if s["name"] == "cache")
@@ -261,6 +291,21 @@ def dependencies(lab):
     assert len(keys) == 2
     change(client, "search", "remove")
     assert all(not git(path,"status","--porcelain") for path in [child,consumer,owner])
+    home = lab.state / ".cradle"
+    configs = list(home.rglob("*.yaml"))
+    assert {"config.yaml", "dependencies.yaml"}.issubset({p.name for p in configs})
+    assert any(p.parent.name=="environments" for p in configs)
+    for file in configs:
+        assert "version: 1" in file.read_text(), file.name
+    directory = home / "shared/config.yaml"
+    original = directory.read_bytes()
+    revision = author.call("inspect")["settings"]["revision"]
+    directory.write_text("version: 77\nproviders: {}\n")
+    author.call("configure",scope="machine",action="save",placement="always",service="shared.queue",
+                revision=revision,denied="INVALID_POLICY")
+    assert directory.read_text().startswith("version: 77")
+    directory.write_bytes(original)
+    assert author.call("inspect")["settings"]["revision"] == revision
     assert not (lab.state / "engine").exists()
     print("Image-only add, preview, exact existing binding, version rejection, private copies, disconnect and removal passed")
 

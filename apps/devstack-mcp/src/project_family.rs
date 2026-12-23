@@ -99,6 +99,27 @@ pub(super) fn hostname(
     anyhow::bail!("Local address conflict. Check existing projects.")
 }
 
+/// Preview files without a header are version one. Unknown versions must
+/// never be interpreted as defaults or overwritten by an older editor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Version;
+impl From<Version> for u8 {
+    fn from(_: Version) -> Self {
+        1
+    }
+}
+impl TryFrom<u8> for Version {
+    type Error = &'static str;
+    fn try_from(value: u8) -> std::result::Result<Self, Self::Error> {
+        if value == 1 {
+            Ok(Version)
+        } else {
+            Err("Unsupported configuration version")
+        }
+    }
+}
+
 // Only the version and fingerprints are stored here. Runtime inputs, including
 // private environment values, must never be copied into the project defaults.
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -185,6 +206,8 @@ impl Defaults {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Member {
+    #[serde(default)]
+    version: Version,
     pub(super) original: PathBuf,
     pub(super) identity: String,
     admin: PathBuf,
@@ -259,6 +282,7 @@ impl Defaults {
         let dir = member_directory(state, &self.repository, true)?.unwrap();
         let file = member_path(&dir, &admin)?;
         let member = Member {
+            version: Version,
             identity: p.identity.clone(),
             original: p.root.clone(),
             admin,

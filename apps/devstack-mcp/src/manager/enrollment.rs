@@ -21,7 +21,12 @@ impl Hub {
         p.verify()?;
         let mut items = self.entries.lock().await;
         let registered = registered(&self.root)?;
-        for owner in p.compose.approved_owners(&registered)?.values() {
+        let sources = if p.compose.uses_existing() {
+            crate::offers::sources(&self.root, registered.clone())?
+        } else {
+            vec![]
+        };
+        for owner in p.compose.approved_owners(&sources)?.values() {
             ensure!(
                 items
                     .get(&owner.env())

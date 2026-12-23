@@ -357,6 +357,15 @@ impl Projects {
             self.placement = None;
         }
         match action {
+            cmd if cmd.starts_with("shared~") && scope.is_none() => {
+                let parts = cmd.split('~').collect::<Vec<_>>();
+                let [_, revision, name, mode, image] = parts.as_slice() else {
+                    anyhow::bail!("Invalid shared service.")
+                };
+                ensure!(matches!(*mode, "create_shared" | "always" | "auto"));
+                call(&["--shared-setting", revision, name, mode, image]).await?;
+                note = "Shared service settings saved.";
+            }
             cmd if cmd.starts_with("dependency~") && scope.is_none() => {
                 let parts = cmd.split('~').collect::<Vec<_>>();
                 let [_, id, revision, service, placement, image, source] = parts.as_slice() else {
@@ -474,9 +483,9 @@ impl Projects {
             "agents-on" | "agents-off" => {
                 let allow = action == "agents-on";
                 let message = if allow {
-                    "Let connected agents add the checkouts they work in? They can then run that code in Cradle’s private engine, with network access, without asking you first."
+                    "Let connected agents add, configure and remove projects in Cradle and change shared services? They can run project code in the private engine with network access. Removing a project keeps files and persistent data."
                 } else {
-                    "Stop agents from adding or updating checkouts? Checkouts already in Cradle stay. You can still add new ones yourself."
+                    "Stop agents from changing projects and shared services? Agents can still run configured projects."
                 };
                 let output=Command::new("/usr/bin/osascript")
                     .args(["-e",&format!(r#"display dialog "{message}" with title "Cradle · Agents" buttons {{"Cancel", "Continue"}} default button "Cancel" cancel button "Cancel" with icon caution"#)])
@@ -485,9 +494,9 @@ impl Projects {
                     let value = if allow { "on" } else { "off" };
                     call(&["--agents", value, "--confirmed-in-desktop"]).await?;
                     note = if allow {
-                        "Agents can add checkouts."
+                        "Agents can manage projects."
                     } else {
-                        "Agents can no longer add checkouts."
+                        "Agents can no longer change project or shared service settings."
                     };
                 } else {
                     note = "Agent settings unchanged.";

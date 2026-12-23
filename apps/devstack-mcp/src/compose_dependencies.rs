@@ -21,8 +21,11 @@ struct Dependency {
     provider: Option<String>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(transparent)]
-pub struct Dependencies(Map<Dependency>);
+#[serde(deny_unknown_fields)]
+pub struct Dependencies {
+    version: crate::project::family::Version,
+    services: Map<Dependency>,
+}
 
 impl Dependencies {
     fn path(state: &Path, root: &Path) -> Result<Option<PathBuf>> {
@@ -41,7 +44,14 @@ impl Dependencies {
             m.is_file() && m.len() <= 65536,
             "Invalid project dependencies."
         );
-        Ok(serde_yaml_ng::from_slice(&fs::read(path)?).context("Check dependencies.yaml.")?)
+        let data = fs::read(path)?;
+        if let Ok(services) = serde_yaml_ng::from_slice::<Map<Dependency>>(&data) {
+            return Ok(Self {
+                version: Default::default(),
+                services,
+            });
+        }
+        serde_yaml_ng::from_slice(&data).context("Check dependencies.yaml.")
     }
     pub fn save(&self, state: &Path, root: &Path) -> Result<()> {
         let path = Self::path(state, root)?.context("Configure this project first.")?;
@@ -50,7 +60,7 @@ impl Dependencies {
         atomic(&path, data.as_bytes())
     }
     pub fn view(&self) -> Vec<Value> {
-        self.0
+        self.services
             .iter()
             .map(|(name, d)| json!({"service":name,"image":d.image,"placement":d.placement}))
             .collect()
@@ -66,12 +76,15 @@ impl Dependencies {
             .context("Choose a service placement.")?;
         if placement == "remove" {
             ensure!(
-                self.0.remove(name).is_some(),
+                self.services.remove(name).is_some(),
                 "Only additional dependencies can be removed here."
             );
             return Ok(());
         }
-        ensure!(!self.0.contains_key(name), "This service already exists.");
+        ensure!(
+            !self.services.contains_key(name),
+            "This service already exists."
+        );
         let image = a["image"]
             .as_str()
             .filter(|s| image_name(s))
@@ -88,7 +101,7 @@ impl Dependencies {
             );
             (None, None)
         };
-        self.0.insert(
+        self.services.insert(
             name.into(),
             Dependency {
                 image: image.into(),
@@ -101,10 +114,10 @@ impl Dependencies {
     }
     pub fn apply(&self, r: &mut Recipe) -> Result<()> {
         ensure!(
-            r.services.len() + self.0.len() <= 32,
+            r.services.len() + self.services.len() <= 32,
             "Up to 32 services are supported."
         );
-        for (name, d) in &self.0 {
+        for (name, d) in &self.services {
             ensure!(
                 compose_name(name)
                     && image_name(&d.image)
@@ -153,7 +166,7 @@ impl Dependencies {
                 _ => anyhow::bail!("Unknown dependency placement."),
             }
         }
-        if !self.0.is_empty() {
+        if !self.services.is_empty() {
             r.check_existing_callers()?;
             r.identify_shared()?;
         }

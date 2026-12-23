@@ -6,7 +6,7 @@ Cradle prepares local HTTPS addresses for matching worktrees in the background. 
 
 Use Git or your coding agent to manage worktrees. Cradle checks configured projects for new members approximately every 15 seconds. A worktree with a different Compose recipe, build inputs or dependency access may need its own configuration. Cradle leaves it out instead of extending access silently. A disconnected disk or missing folder is insufficient evidence of deletion.
 
-A connected agent can also [add a single worktree](#let-agents-add-checkouts). Existing single-worktree registrations remain separate until you choose **Add project** and save project settings. A local HTTPS trust setup may be needed once per Mac.
+A connected agent can also [add a single worktree](#let-agents-manage-projects). Existing single-worktree registrations remain separate until you choose **Add project** and save project settings. A local HTTPS trust setup may be needed once per Mac.
 
 ## Desktop setup and updates
 
@@ -44,6 +44,16 @@ Select **Suggest to other projects** to make a standalone project provider disco
 
 Agents can read `settings` and `suggestions` in `stack_inspect`, then preview and save one change with `stack_configure`. Use the returned revision. A stale edit requires a fresh inspection. Replan after changing settings.
 
+### Share a server across projects
+
+Under **All projects → Services**, choose **Create shared service** to define an image-only server before its first use. Connect a project using **Add service**. For custom initialization, application settings, health checks or named storage, start a project provider first. In **Services → Service settings**, expand the running worktree and choose **Make shared** for that provider. Check the scope before saving. The original project and its consumers can now use the same container even if the project is later removed. Only share between projects that you trust.
+
+**Suggest to other projects** exposes a project service for discovery. Its project must remain configured until you disconnect consumers or use **Make shared**. Making a service shared preserves the running container, setup rules, volume identities and original settings. Cradle does not create a replacement on a mismatch, reload data, read another project's credentials to wake it, or apply later changes to the original project's environment to the promoted server. Keep a separate backup of important data. The shared service remains on this Mac. Removing a project never removes this service.
+
+Choose **Keep running** to retain a started shared server after its last consumer sleeps. **Use auto sleep** restores the five-minute idle policy. The setting does not start a dormant VM. An explicit manager shutdown still stops services. Use a dedicated host if you need continuous availability.
+
+With MCP, inspect a configured worktree and use `stack_configure` with `scope: machine`. Choose `create_shared` with a name and image, `promote` with a running local service name, or `always` or `auto` with an exact name from `settings.shared`. Preview first, check the affected worktree count and save with the same revision. New image-only definitions are available as `shared.<name>`. Existing providers keep their qualified name.
+
 ### Add a dependency
 
 In **Services**, expand **Add service** under the intended project. This works from a single project or **All projects**. Give the service a local name such as `cache`. Choose a separate instance per worktree, one per project, or an existing service offered by another project on this Mac. For a new service, enter its image, for example `redis:7-alpine`. Cradle adds the dependency to the web service in every configured worktree. The change takes effect on demand. Save while all worktrees of the affected project are asleep and free of holds.
@@ -76,7 +86,7 @@ Open a local Codex session or Claude Desktop **Code** session in the checkout an
 
 > Use devstack on this checkout. Show me what it shares, start the environment, run the listed checks, hand me the verified HTTPS link for review, then release your lease.
 
-The server advertises twelve tools. Each client has separate controls for connection and personal skills. **Install skills** adds the onboarding and worktree workflows in `~/.agents/skills` for Codex or `~/.claude/skills` for Claude. **Remove skills** preserves local edits. **Disconnect** removes the matching client entry and revokes its grant. If the tools are absent, reopen the client and start a fresh local session. See the [Codex MCP guide](https://developers.openai.com/codex/mcp/) and [Claude Desktop guide](https://code.claude.com/docs/en/desktop). Registering in Claude Desktop can also make the tools available in Chat. Global skills are optional.
+The server advertises thirteen tools. Each client has separate controls for connection and personal skills. **Install skills** adds the onboarding and worktree workflows in `~/.agents/skills` for Codex or `~/.claude/skills` for Claude. **Remove skills** preserves local edits. **Disconnect** removes the matching client entry and revokes its grant. If the tools are absent, reopen the client and start a fresh local session. See the [Codex MCP guide](https://developers.openai.com/codex/mcp/) and [Claude Desktop guide](https://code.claude.com/docs/en/desktop). Registering in Claude Desktop can also make the tools available in Chat. Global skills are optional.
 
 The manager stores approvals, grants, certificates, configuration backups and runtime state in `dist/state`. Keep that directory private. The clients use the absolute path to `dist/devstack-mcp`. To revoke the registration use `dist/devstack-mcp --unpair codex` or `dist/devstack-mcp --unpair claude`. The new manager records leases, review holds, pins, request receipts, jobs and resource bindings in an encrypted local SQLite journal. After an interruption, Cradle verifies engine identity, network and container IDs and published ports before reconnecting. Interrupted jobs fail and previously running work is held for review. Inspect the latest event in Projects. If resource identities cannot be verified, recovery pauses and leaves those resources alone. The manager cannot retroactively recover a stack created by an older version without a journal.
 
@@ -91,19 +101,21 @@ Read the latest event in **Projects** and check which manager owns the environme
 
 Do not delete the journal, replace the engine, or run a container or volume prune to clear a hold.
 
-### Let agents add checkouts
+### Let agents manage projects
+
+A connected agent can preview and save service settings, including shared services, with `stack_configure`. For an explicit [project removal](Worktree-cleanup.md), it must preview the main worktree with `stack_remove` and submit the matching ID and revision. Only connect clients you trust to make these changes.
 
 A connected agent adds the checkout it works in with `stack_add`, then plans and starts the environment. If the branch, Compose file or Dockerfile changes, the agent can update the checkout while its environment sleeps. The checkout’s activity shows which client did it.
 
-Adding a checkout lets its code run in the private engine with network access. To add every checkout yourself, choose **Projects → Settings → Agents can add checkouts → Turn off**. Checkouts already in Cradle stay.
+Adding a checkout lets its code run in the private engine with network access. To manage projects and shared services yourself, choose **Projects → Settings → Agents can manage projects → Turn off**. Agents can still run configured projects.
 
-These always need you.
+The following operations need desktop configuration when adding a worktree with `stack_add`.
 
 - The first time a repository [shares a service](Data-isolation.md) or reads [settings and secrets](Compose.md#settings-and-secrets). Other worktrees with the same setup can follow without you.
 - Linking a service from another checkout, or changing a linked checkout.
 - Allowing [Compose live reload](#live-reload-for-a-private-compose-service) in a checkout or changing its approved build or policy.
 - Setting up HTTPS trust.
-- Each checkout that [borrows an existing provider](Data-isolation.md#use-an-existing-provider-from-another-repository) from another repository.
+- A new Compose definition that [borrows an existing provider](Data-isolation.md#use-an-existing-provider-from-another-repository) from another repository.
 - A Compose setup that shares a stateless service machine-wide, until a checkout of the same repository has that exact setup approved.
 
 ### Manual controls
@@ -139,7 +151,7 @@ The renderer has no published ports or dependencies. Machine-wide providers need
 
 To share a database or anything else that keeps data, use [`x-cradle` in the Compose file](Data-isolation.md).
 
-**Link a replacement.** Approve both Git roots on the same manager. Sleep the consuming environment, expand **Link a service from another checkout**, then choose **Review link**. Review the source and port before approving. The consumer starts a private copy of the selected leaf under its own dependency name. Other checkouts continue to use their original service. A link cannot depend on another link. Use **Review unlink** before changing or retiring the source approval.
+**Link a replacement.** Configure both projects on the same manager. Sleep the consuming environment, expand **Link a service from another worktree**, then choose **Review link**. Review the source and port before approving. The consumer starts a private copy of the selected leaf under its own dependency name. Other checkouts continue to use their original service. A link cannot depend on another link. Use **Review unlink** before changing or retiring the source approval.
 
 See [cleanup and retained data](Worktree-cleanup.md) for the difference between sleep and retirement.
 

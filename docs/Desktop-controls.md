@@ -44,7 +44,7 @@ If the budget was at its maximum, it follows the new ceiling. For example, an 8,
 
 In **Projects**, choose **Cancel start…** on an environment you started from the desktop. Confirm the manager and checkout. **Keep starting** dismisses the dialog. Cancellation is available during provisioning for a sole desktop start, before Cradle records its live binding. Agent and browser starts, joined jobs and active holds stay protected.
 
-Cradle finishes the current engine operation, checks the recorded container and network identities, and removes only the pending startup’s resources. Other environments, persistent data and the checkout approval stay in place. A stale confirmation cannot cancel a later start. Closing a client or releasing a lease does not cancel a job.
+Cradle finishes the current engine operation, checks the recorded container and network identities, and removes only the pending startup’s resources. Other environments, persistent data and the worktree settings stay in place. A stale confirmation cannot cancel a later start. Closing a client or releasing a lease does not cancel a job.
 
 If ownership is uncertain, Cradle pins the checkout and pauses new starts on that manager. It preserves the VM and provisioning record for verification on restart. The [disposable cancellation test](../tools/test-start-recovery.py) covers both outcomes with `--cancellation`.
 
@@ -58,7 +58,7 @@ Private log entries show only fixed categories such as a timeout or permission f
 
 Under **Change service sharing**, select a shared service. Review the dependent callers, extra memory and the private services that will restart. A running checkout must be free of pins, reviews, active leases, jobs and requests. **Apply and restart environment** affects the selected checkout. Other environments keep their provider. On an inactive checkout, **Save placement** applies at the next start.
 
-The manager checks the approval, source snapshot and current service identities again. A stale review requires a new plan. If capacity drops after the environment sleeps, it stays asleep until its placement fits.
+The manager checks the configuration, source snapshot and current service identities again. A stale review requires a new plan. If capacity drops after the environment sleeps, it stays asleep until its placement fits.
 
 ## Pin or quit
 

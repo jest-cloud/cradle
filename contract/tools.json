@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "stack_configure",
-      "description": "Preview or save a service setting. To add an image-only dependency use project scope with add_private or add_project and image. For connect pass the exact image and from in available. Use remove for an additional dependency. Application data and credentials are your responsibility. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
+      "description": "Preview or save a service setting. Explicit machine scope supports create_shared with name and image, promote for a running local provider, and always or auto with a qualified shared name. Always keeps a started server awake until manager shutdown. To add an image-only dependency use project scope with add_private or add_project and image. For connect pass the exact image and from in available. Use remove for an additional dependency. Application data and credentials are your responsibility. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -37,12 +37,17 @@
             "type": "string",
             "enum": [
               "project",
-              "worktree"
+              "worktree",
+              "machine"
             ]
           },
           "placement": {
             "type": "string",
             "enum": [
+              "create_shared",
+              "promote",
+              "always",
+              "auto",
               "private",
               "configured",
               "inherit",
@@ -89,6 +94,11 @@
               "saved": {
                 "type": "boolean"
               },
+              "restart_required": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
               "affected": {
                 "type": "integer",
                 "minimum": 0,
@@ -103,6 +113,34 @@
                     "minLength": 1,
                     "maxLength": 96,
                     "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                  },
+                  "shared": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "always": {
+                          "type": "boolean"
+                        },
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 96,
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                        }
+                      },
+                      "required": [
+                        "always",
+                        "image",
+                        "from"
+                      ]
+                    }
                   },
                   "available": {
                     "type": "array",
@@ -207,6 +245,7 @@
                 },
                 "required": [
                   "revision",
+                  "shared",
                   "available",
                   "additional",
                   "options"
@@ -215,6 +254,7 @@
             },
             "required": [
               "saved",
+              "restart_required",
               "affected",
               "settings"
             ]
@@ -318,6 +358,181 @@
       }
     },
     {
+      "name": "stack_remove",
+      "description": "Remove a whole project from Cradle only when explicitly requested. Preview with the main worktree, report affected worktrees and retained storage, then remove with project_id and revision. Stops private services and removes routes and active configuration. Never removes Git files or stored data.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "worktree": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^/",
+            "description": "Absolute path inside the local Git worktree selected by the user."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "remove"
+            ]
+          },
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+          }
+        },
+        "required": [
+          "worktree",
+          "action"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+              },
+              "affected": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "project_id",
+              "revision",
+              "affected",
+              "removed"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "UNREGISTERED",
+                  "UNCOMMITTED_WORK",
+                  "NOT_MERGED",
+                  "IN_USE",
+                  "UNPAIRED",
+                  "ACCESS_DENIED",
+                  "AMBIGUOUS_ROOT",
+                  "UNSUPPORTED_COMPOSE",
+                  "INVALID_POLICY",
+                  "APPROVAL_REQUIRED",
+                  "STALE_PLAN",
+                  "CONFLICT",
+                  "CAPACITY",
+                  "ENGINE_DOWN",
+                  "LEASE_EXPIRED",
+                  "NOT_READY",
+                  "CHECK_DENIED",
+                  "IDEMPOTENCY_CONFLICT",
+                  "UNKNOWN_JOB",
+                  "HTTPS_TRUST_REQUIRED",
+                  "HTTPS_UNAVAILABLE",
+                  "START_FAILED",
+                  "INTERNAL"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "next_action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable",
+              "next_action"
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "not": {
+              "required": [
+                "error"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "ok": {
+                "const": false
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "not": {
+              "required": [
+                "data"
+              ]
+            }
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "idempotentHint": false
+      }
+    },
+    {
       "name": "stack_inspect",
       "description": "Read the authorized worktree's sanitized service inventory and linked members. Never starts an environment.",
       "inputSchema": {
@@ -413,6 +628,34 @@
                         "minLength": 1,
                         "maxLength": 96,
                         "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                      },
+                      "shared": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "always": {
+                              "type": "boolean"
+                            },
+                            "image": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            },
+                            "from": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 96,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                            }
+                          },
+                          "required": [
+                            "always",
+                            "image",
+                            "from"
+                          ]
+                        }
                       },
                       "available": {
                         "type": "array",
@@ -517,6 +760,7 @@
                     },
                     "required": [
                       "revision",
+                      "shared",
                       "available",
                       "additional",
                       "options"

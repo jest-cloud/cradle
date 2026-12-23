@@ -129,6 +129,51 @@ async fn inspect(
     Ok(records)
 }
 
+/// An independent service keeps only immutable resource identities. Its
+/// startup environment stays with the original Docker container.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Server {
+    pub id: String,
+    disk: String,
+    fixed: String,
+}
+impl Binding {
+    pub(crate) fn server(&self, key: &str) -> Result<Server> {
+        let id = self
+            .containers
+            .get(key)
+            .context("Start the original shared service first.")?;
+        let proof = self.proof.as_ref().context("Missing provider proof")?;
+        ensure!(!self.inactive.contains(id), "Start the service first.");
+        Ok(Server {
+            id: id.clone(),
+            disk: proof.disk.clone(),
+            fixed: proof
+                .services
+                .get(id)
+                .context("Missing provider identity")?
+                .fixed
+                .clone(),
+        })
+    }
+}
+impl Server {
+    pub(super) async fn verify(&self, root: &Path, vm: &Machine, running: bool) -> Result<()> {
+        ensure!(
+            disk(&root.join("engine"))? == self.disk,
+            "Shared service disk changed"
+        );
+        let ids = BTreeSet::from([self.id.clone()]);
+        let rows = inspect(vm, &ids, if running { "running" } else { "exited" }).await?;
+        let current = &rows[&self.id];
+        ensure!(
+            current.fixed == self.fixed && (running || current.networks.is_empty()),
+            "Shared service storage or networks changed"
+        );
+        Ok(())
+    }
+}
+
 impl Proof {
     pub(super) async fn record<'a>(
         root: &Path,
@@ -213,8 +258,10 @@ impl Pool {
             ensure!(p.present(), "Checkout identity changed");
             p.verify()?;
             if p.compose.uses_existing() {
-                p.compose
-                    .approved_owners(&crate::project::registered(root)?)?;
+                p.compose.approved_owners(&crate::offers::sources(
+                    root,
+                    crate::project::registered(root)?,
+                )?)?;
             }
             b.proof
                 .as_ref()

@@ -156,6 +156,7 @@ url = dict(
 )
 service_settings = obj(dict(
     revision=i,
+    shared=arr(obj(dict(always=dict(type="boolean"), image=string(512), **{"from": i}))),
     available=arr(obj(dict(image=string(512), **{"from": i}))),
     additional=arr(obj(dict(service=i,image=string(512),placement=enum("add_private","add_project","connect")))),
     options=arr(obj(dict(
@@ -165,14 +166,23 @@ service_settings = obj(dict(
 ))
 add(
     "configure",
-    "Preview or save a service setting. To add an image-only dependency use project scope with add_private or add_project and image. For connect pass the exact image and from in available. Use remove for an additional dependency. Application data and credentials are your responsibility. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
+    "Preview or save a service setting. Explicit machine scope supports create_shared with name and image, promote for a running local provider, and always or auto with a qualified shared name. Always keeps a started server awake until manager shutdown. To add an image-only dependency use project scope with add_private or add_project and image. For connect pass the exact image and from in available. Use remove for an additional dependency. Application data and credentials are your responsibility. Use the revision and local service name from stack_inspect settings. Project scope changes defaults across worktrees. Worktree scope supports inherit. Configured restores the configured provider. Use project offer or withdraw only when asked to change discoverability on this Mac. Never starts a service.",
     dict(worktree=root, service=i, revision=i, action=enum("preview", "save"),
-         scope=enum("project", "worktree"), placement=enum("private", "configured", "inherit", "offer", "withdraw", "connect", "add_project", "add_private", "remove"),
+         scope=enum("project", "worktree", "machine"), placement=enum("create_shared", "promote", "always", "auto", "private", "configured", "inherit", "offer", "withdraw", "connect", "add_project", "add_private", "remove"),
          image={**string(512),"pattern":"^[a-zA-Z0-9._/:@-]+$"}, **{"from": i}),
-    obj(dict(saved=dict(type="boolean"), affected=integer(0, 1000000), settings=service_settings)),
+    obj(dict(saved=dict(type="boolean"), restart_required=integer(0,1000000), affected=integer(0, 1000000), settings=service_settings)),
     ["image", "from"],
     write=True,
 )
+add(
+    "remove",
+    "Remove a whole project from Cradle only when explicitly requested. Preview with the main worktree, report affected worktrees and retained storage, then remove with project_id and revision. Stops private services and removes routes and active configuration. Never removes Git files or stored data.",
+    dict(worktree=root, action=enum("preview","remove"), project_id=i,revision=i),
+    obj(dict(project_id=i,revision=i,affected=integer(1,1000000),removed=dict(type="boolean"))),
+    ["project_id","revision"],
+    write=True,
+)
+tools[-1]["annotations"].update(destructiveHint=True,idempotentHint=False)
 add(
     "inspect",
     "Read the authorized worktree's sanitized service inventory and linked members. Never starts an environment.",
@@ -366,13 +376,14 @@ step(
     {},
     dict(**eid, worktree=r, checks=["ledger.smoke"], added=True),
 )
-current_settings = dict(revision="initial", additional=[], available=[], options=[
+step("remove",dict(action="preview"),dict(project_id="env_ledger_7h2x",revision="project-1",affected=2,removed=False))
+current_settings = dict(revision="initial", additional=[], available=[], shared=[], options=[
     dict(service="db", can_offer=True, offered=False, project_private=False, worktree="inherit", effective_private=False)
 ])
 step(
     "configure",
     dict(service="db", scope="worktree", placement="private", revision="initial", action="preview"),
-    dict(saved=False, affected=1, settings=dict(revision="initial", additional=[], available=[], options=[
+    dict(saved=False, restart_required=0, affected=1, settings=dict(revision="initial", additional=[], available=[], shared=[], options=[
         dict(service="db", can_offer=True, offered=False, project_private=False, worktree="private", effective_private=True)
     ])),
 )

@@ -34,6 +34,10 @@ impl Hub {
             .into_iter()
             .map(|(key, (p, s))| {
                 json!({"ticket":key.trim_start_matches("closed/"),"root":p.root,"branch":p.branch,
+                "storage":p.compose.plan(&p,&s.private).into_iter().filter_map(|row|{
+                    let volumes=p.compose.mounts(&row.service).map(|(name,_,_)|name.to_owned()).collect::<Vec<_>>();
+                    (!volumes.is_empty() || p.compose.sharing.contains_key(&row.service)).then(||json!({"service":row.service,"scope":row.scope,"volumes":volumes}))
+                }).collect::<Vec<_>>(),
                 "last_activity":iso(s.activity)})
             })
             .collect())
@@ -64,6 +68,10 @@ mod tests {
         let kept = hub.retained()?;
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0]["ticket"], "fixture");
+        assert_eq!(
+            kept[0]["storage"],
+            json!([{"service":"db","scope":"worktree","volumes":["data"]}])
+        );
         let mut different = p.clone();
         different.identity = "b".repeat(64);
         hub.reuse_retained(&different)?;

@@ -95,7 +95,8 @@ impl Hub {
                 let mut p = Project::discover(&root)?;
                 ensure!(p.root == root);
                 if p.compose.uses_existing() {
-                    p.compose.bind_existing(saved)?;
+                    p.compose
+                        .bind_existing(&crate::offers::sources(&self.root, saved.to_vec())?)?;
                 }
                 ensure!(defaults.matches(&p) && p.same_policy(main));
                 Ok(p)
@@ -130,8 +131,37 @@ impl Hub {
         )
     }
 
+    /// Agents must identify the main worktree, preview the complete set and
+    /// send its exact revision back. Never allow a caller to choose a peer ID.
+    pub(super) async fn agent_remove(&self, a: &Value) -> Result<Value> {
+        ensure!(
+            super::adding::agents_can_add(&self.root),
+            "Agent project changes are disabled."
+        );
+        let p = resolve(&self.root, a["worktree"].as_str().unwrap_or(""))?;
+        let info = self.family_info(&p, &registered(&self.root)?)?;
+        let count = info["members"].as_array().context("No worktrees")?.len();
+        let remove = a["action"] == "remove";
+        if remove {
+            ensure!(
+                a["project_id"] == p.env() && a["revision"] == info["revision"],
+                "Preview this project again before removing it."
+            );
+            self.remove_family(&json!({"confirmed":true,"environment_id":p.env(),"revision":info["revision"],"agent":true})).await?;
+        } else {
+            ensure!(a["action"] == "preview");
+        }
+        Ok(
+            json!({"project_id":p.env(),"revision":info["revision"],"affected":count,"removed":remove}),
+        )
+    }
+
     pub(super) async fn remove_family(&self, a: &Value) -> Result<Value> {
         let _lock = self.changes.lock().await;
+        ensure!(
+            a["agent"] != true || super::adding::agents_can_add(&self.root),
+            "Agent project changes are disabled."
+        );
         ensure!(a["confirmed"] == true, "Confirm project removal.");
         let saved = registered(&self.root)?;
         let main = saved
@@ -154,6 +184,7 @@ impl Hub {
             .filter(|p| !p.compose.same_repository(&main.compose))
             .cloned()
             .collect::<Vec<_>>();
+        let outside = crate::offers::sources(&self.root, outside)?;
         group.sort_by_key(|p| p.identity == main.identity);
         // Preflight every member before starting any private teardown. Leaving
         // the main entry until last makes an interrupted removal retryable.

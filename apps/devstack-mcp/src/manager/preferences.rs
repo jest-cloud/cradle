@@ -10,6 +10,8 @@ use std::{fs, path::Path};
 #[serde(deny_unknown_fields)]
 struct Choices {
     #[serde(default)]
+    version: crate::project::family::Version,
+    #[serde(default)]
     project: Map<bool>,
     #[serde(default)]
     worktrees: Map<Map<Option<bool>>>,
@@ -67,7 +69,7 @@ impl Preferences {
             let local=self.local(p,&name);
             json!({"service":name,"can_offer":p.compose.can_offer(&name),"offered":self.directory.advertised(p,&name,&row.key),"project_private":default,"worktree":match local{Some(true)=>"private",Some(false)=>"configured",None=>"inherit"},"effective_private":local.unwrap_or(default)})
         }).collect::<Vec<_>>();
-        json!({"revision":self.revision,"options":options,"additional":self.dependencies.view(),"available":self.directory.choices()})
+        json!({"revision":self.revision,"options":options,"additional":self.dependencies.view(),"available":self.directory.choices(),"shared":self.directory.controls()})
     }
     pub fn effective(&self, p: &Project, previous: &[String]) -> Result<Vec<String>> {
         // Preserve existing one-off placements until that specific service is configured.
@@ -145,7 +147,101 @@ impl Preferences {
     }
 }
 
+const EDIT: &str = "#dependency-edit";
+
+/// One manager serializes project edits. A crash between writing the local
+/// dependency file and updating all members must not leave a mixed policy.
+/// The encrypted journal contains no application-side settings or files.
+#[derive(Serialize, Deserialize)]
+struct Edit {
+    before: Dependencies,
+    after: Dependencies,
+    rows: Vec<(Project, Project)>,
+}
+
+pub(super) fn recover_edit(root: &Path, journal: &Journal) -> Result<()> {
+    let Some(edit) = journal.grace::<Edit>(EDIT)? else {
+        return Ok(());
+    };
+    let (main, next) = edit
+        .rows
+        .iter()
+        .find(|(p, _)| p.root.join(".git").is_dir())
+        .context("Reconnect the original project to finish saving its dependencies.")?;
+    let old = Defaults::new(main)?;
+    let new = Defaults::new(next)?;
+    let config = Defaults::load(root, &main.repository()?)?.context("Missing project settings.")?;
+    ensure!(
+        config == old || config == new,
+        "Project settings changed during recovery."
+    );
+    let deps = Dependencies::read(root, &main.root)?;
+    ensure!(
+        deps == edit.before || deps == edit.after,
+        "Dependencies changed during recovery."
+    );
+    let current = registered(root)?;
+    for (a, b) in &edit.rows {
+        ensure!(
+            a.identity == b.identity
+                && a.present()
+                && old.matches(a)
+                && new.matches(b)
+                && current.iter().any(|v| v == a || v == b),
+            "Project changed during dependency recovery."
+        );
+        if let Some((_, s)) = journal.grace::<(Project, State)>(&a.env())? {
+            ensure!(
+                s.binding.is_none() && s.pending.is_none() && s.retiring.is_none() && !s.held(),
+                "Finish active work before recovering this edit."
+            );
+        }
+    }
+    // The defaults file is the commit point. Until then restore the previous
+    // configuration. A second interruption can replay this same operation.
+    let committed = config == new;
+    let restore = if committed { &edit.after } else { &edit.before };
+    restore.save(root, &main.root)?;
+    for (a, b) in &edit.rows {
+        let selected = if committed { b } else { a };
+        atomic(
+            &selected.config(root),
+            &serde_json::to_vec_pretty(selected)?,
+        )?;
+        let mut sleeping = State::new();
+        sleeping.state = "sleeping".into();
+        journal.put(&selected.env(), &(selected, sleeping))?;
+    }
+    journal.delete(EDIT)
+}
+
 impl Hub {
+    pub(super) async fn desktop_shared(&self, a: &Value) -> Result<Value> {
+        let _lock = self.changes.lock().await;
+        let mut directory = crate::offers::Directory::read(&self.root)?;
+        ensure!(
+            a["revision"] == directory.revision(),
+            "Refresh shared settings first."
+        );
+        let name = a["service"].as_str().context("Choose a service.")?;
+        match a["placement"].as_str() {
+            Some("create_shared") => {
+                let (key, item) =
+                    directory.create(name, a["image"].as_str().context("Choose an image.")?)?;
+                item.save(&self.root, &key)?;
+            }
+            Some("auto" | "always") => {
+                directory.run_policy(name, a["placement"] == "always")?;
+            }
+            _ => anyhow::bail!("Choose a shared service action."),
+        }
+        ensure!(
+            crate::offers::Directory::read(&self.root)?.revision() == a["revision"],
+            "Shared settings changed."
+        );
+        directory.save(&self.root)?;
+        Ok(json!({"saved":true}))
+    }
     pub(super) async fn configure_placement(&self, who: &str, a: &Value) -> Result<Value> {
         let _lock = self.changes.lock().await;
         ensure!(
@@ -161,6 +257,73 @@ impl Hub {
         );
         p.verify()?;
         let mut settings = Preferences::read(&self.root, &p)?;
+        if a["scope"] == "machine" {
+            ensure!(
+                a["revision"] == settings.revision,
+                "Refresh shared settings first."
+            );
+            let name = a["service"].as_str().context("Choose a service.")?;
+            let mode = a["placement"]
+                .as_str()
+                .context("Choose a shared service action.")?;
+            ensure!(a["from"].is_null() && (mode == "create_shared" || a["image"].is_null()));
+            let mut record = None;
+            let key = match mode {
+                "promote" => {
+                    let entry = self
+                        .entries
+                        .lock()
+                        .await
+                        .get(&p.env())
+                        .cloned()
+                        .context("Start this worktree first.")?;
+                    let state = entry.state.lock().await;
+                    ensure!(
+                        state.state == "ready" && state.current.is_none(),
+                        "Start the project and wait until ready."
+                    );
+                    let (key, owner) = settings.directory.promote(
+                        &p,
+                        name,
+                        state
+                            .binding
+                            .as_ref()
+                            .context("Start this service first.")?,
+                    )?;
+                    record = Some(owner);
+                    key
+                }
+                "create_shared" => {
+                    let (key, owner) = settings
+                        .directory
+                        .create(name, a["image"].as_str().context("Choose an image.")?)?;
+                    record = Some(owner);
+                    key
+                }
+                "always" | "auto" => settings.directory.run_policy(name, mode == "always")?,
+                _ => anyhow::bail!("Choose a machine service action."),
+            };
+            let affected = registered(&self.root)?
+                .iter()
+                .filter(|q| q.compose.plan(q, &[]).iter().any(|row| row.key == key))
+                .count();
+            let save = a["action"] == "save";
+            ensure!(save || a["action"] == "preview");
+            if save {
+                ensure!(
+                    Preferences::read(&self.root, &p)?.revision == settings.revision,
+                    "Shared settings changed. Refresh first."
+                );
+                if let Some(machine) = record {
+                    machine.save(&self.root, &key)?;
+                }
+                settings.directory.save(&self.root)?;
+                settings = Preferences::read(&self.root, &p)?;
+            }
+            return Ok(
+                json!({"saved":save,"restart_required":0,"affected":affected,"settings":settings.view(&p)}),
+            );
+        }
         if matches!(
             a["placement"].as_str(),
             Some("add_private" | "add_project" | "remove" | "connect")
@@ -174,6 +337,7 @@ impl Hub {
         settings.change(&p, a)?;
         let offering = matches!(a["placement"].as_str(), Some("offer" | "withdraw"));
         let mut affected = 0;
+        let mut restarts = 0;
         for member in registered(&self.root)? {
             if (a["scope"] == "worktree" && member.identity != p.identity)
                 || (a["scope"] == "project"
@@ -190,6 +354,12 @@ impl Hub {
                 "A worktree needs different settings. Configure it separately."
             );
             settings.effective(&member, &[])?;
+            if !offering && let Some(e) = self.entries.lock().await.get(&member.env()).cloned() {
+                let s = e.state.lock().await;
+                if s.binding.is_some() && settings.effective(&member, &s.private)? != s.private {
+                    restarts += 1;
+                }
+            }
             affected += 1;
         }
         let saved = a["action"] == "save";
@@ -206,7 +376,9 @@ impl Hub {
             }
             settings = Preferences::read(&self.root, &p)?;
         }
-        Ok(json!({"saved":saved,"affected":affected,"settings":settings.view(&p)}))
+        Ok(
+            json!({"saved":saved,"affected":affected,"restart_required":restarts,"settings":settings.view(&p)}),
+        )
     }
 
     async fn configure_dependency(
@@ -273,9 +445,11 @@ impl Hub {
                     && next.branch == old.branch,
                 "The project changed while preparing the dependency."
             );
+            next.port = old.port;
             next.compose.preserve_bindings(&old.compose)?;
             if next.compose.uses_existing() {
-                next.compose.bind_existing(&registered)?;
+                next.compose
+                    .bind_existing(&crate::offers::sources(&self.root, registered.clone())?)?;
             }
             ensure!(
                 !crate::compose::Recipe::provider_in_use(old, &registered, Some(&next))
@@ -325,8 +499,21 @@ impl Hub {
                 Preferences::read(&self.root, p)?.revision == settings.revision,
                 "The settings changed. Refresh and retry."
             );
-            settings.dependencies.save(&self.root, &p.root)?;
+            ensure!(
+                self.journal.grace::<Edit>(EDIT)?.is_none(),
+                "Finish recovering the previous dependency edit."
+            );
+            let edit = Edit {
+                before: before.clone(),
+                after: settings.dependencies.clone(),
+                rows: changes
+                    .iter()
+                    .map(|(a, b)| ((*a).clone(), b.clone()))
+                    .collect(),
+            };
+            self.journal.put(EDIT, &edit)?;
             let apply = async {
+                settings.dependencies.save(&self.root, &p.root)?;
                 for (_, next) in &changes {
                     self.enroll(next.clone()).await?;
                     self.activate_address(next).await?;
@@ -342,10 +529,61 @@ impl Hub {
                         .context("Reopen project settings to finish recovery.")?;
                     self.activate_address(old).await?;
                 }
+                self.journal.delete(EDIT)?;
                 return Err(e);
             }
+            self.journal.delete(EDIT)?;
             settings = Preferences::read(&self.root, &updated)?;
         }
-        Ok(json!({"saved":save,"affected":changes.len(),"settings":settings.view(&updated)}))
+        Ok(
+            json!({"saved":save,"restart_required":0,"affected":changes.len(),"settings":settings.view(&updated)}),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interrupted_dependency_edit_recovers_on_both_sides_of_commit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().canonicalize()?;
+        let a = crate::project::tests::shop(root)?;
+        let before = Dependencies::default();
+        let mut after = before.clone();
+        after.change(
+            &json!({"placement":"add_project","image":"redis:7-alpine","service":"cache"}),
+            &Default::default(),
+        )?;
+        let b = Project::with_dependencies(&a.root, &after)?;
+        let journal = Journal::open(root)?;
+        for committed in [false, true] {
+            Defaults::new(&a)?.save(root)?;
+            journal.put(
+                EDIT,
+                &Edit {
+                    before: before.clone(),
+                    after: after.clone(),
+                    rows: vec![(a.clone(), b.clone())],
+                },
+            )?;
+            after.save(root, &a.root)?;
+            atomic(&a.config(root), &serde_json::to_vec_pretty(&b)?)?;
+            if committed {
+                Defaults::new(&b)?.save(root)?;
+            }
+            recover_edit(root, &journal)?;
+            recover_edit(root, &journal)?;
+            assert_eq!(
+                registered(root)?,
+                [if committed { b.clone() } else { a.clone() }]
+            );
+            assert_eq!(
+                &Dependencies::read(root, &a.root)?,
+                if committed { &after } else { &before }
+            );
+            assert!(journal.grace::<Edit>(EDIT)?.is_none());
+        }
+        Ok(())
     }
 }

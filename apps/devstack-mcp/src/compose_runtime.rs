@@ -627,11 +627,13 @@ impl Runtime {
             "Environment already present"
         );
         let rows = r.steps(p, private);
-        let registered = if r.uses_existing() {
+        let machines = crate::offers::Directory::read(root)?.services(root)?;
+        let mut registered = if r.uses_existing() {
             crate::project::registered(root)?
         } else {
             vec![]
         };
+        registered.extend(machines.values().map(|v| v.owner.clone()));
         let owners = r
             .approved_owners(&registered)
             .context("Existing provider approval changed")?;
@@ -663,6 +665,21 @@ impl Runtime {
         let mut images = BTreeMap::new();
         for row in &rows {
             ensure!(!provision.cancelled().await, "Start cancelled");
+            if let Some(provider) = machines.get(&row.key) {
+                if let Some(server) = &provider.server {
+                    if let Some((id, _)) = self.compose.nodes.get(&row.key) {
+                        ensure!(id == &server.id, "Shared service identity changed.");
+                    }
+                    continue;
+                }
+                // A newly defined machine service is image-only. The source
+                // recipe contains no build, commands, mounts or host inputs.
+                let owner = &provider.owner;
+                let source = owner.compose.plan(owner, &[]).remove(0);
+                let image = prepare(&self.vm, owner, &source, &values).await?;
+                images.insert(row.service.clone(), image);
+                continue;
+            }
             if !self.compose.nodes.contains_key(&row.key) && !owners.contains_key(&row.service) {
                 let mut result = prepare(&self.vm, p, row, &values).await;
                 if let Err(error) = &result
@@ -732,6 +749,10 @@ impl Runtime {
                             .await?
                             == "true"
                     );
+                    if let Some(server) = machines.get(&row.key).and_then(|m| m.server.as_ref()) {
+                        ensure!(server.id == id, "Shared service identity changed.");
+                        server.verify(root, &self.vm, true).await?;
+                    }
                     if owners.contains_key(&row.service) {
                         let format = r#"{{.Id}} {{index .Config.Labels "cradle.placement"}}"#;
                         ensure!(
@@ -749,7 +770,43 @@ impl Runtime {
                     self.compose.add(&env, &row.key, &id)?;
                     id
                 } else {
-                    let (id, fresh) = if let Some(owner) = owners.get(&row.service) {
+                    let (id, fresh) = if let Some(machine) = machines.get(&row.key) {
+                        if let Some(server) = &machine.server {
+                            server.verify(root, &self.vm, false).await?;
+                            let format = format!(
+                                "{{{{index .Config.Labels \"{}\"}}}}",
+                                cradle_engine::machine::KEPT
+                            );
+                            let stamp = self
+                                .vm
+                                .engine(&["container", "inspect", "-f", &format, &server.id])
+                                .await?;
+                            ensure!(
+                                stamp.len() == 64 && stamp.bytes().all(|c| c.is_ascii_hexdigit()),
+                                "Missing shared service settings."
+                            );
+                            let id = provision
+                                .wake(&self.vm, &row.key, &stamp, true)
+                                .await?
+                                .context("Original shared service unavailable.")?;
+                            ensure!(id == server.id, "Original shared service was replaced.");
+                            (id, false)
+                        } else {
+                            let owner = &machine.owner;
+                            let source = owner.compose.plan(owner, &[]).remove(0);
+                            create(
+                                &self.vm,
+                                owner,
+                                &source,
+                                &images[&row.service],
+                                &network,
+                                &values,
+                                provision,
+                                false,
+                            )
+                            .await?
+                        }
+                    } else if let Some(owner) = owners.get(&row.service) {
                         let original = owner
                             .compose
                             .plan(owner, &[])

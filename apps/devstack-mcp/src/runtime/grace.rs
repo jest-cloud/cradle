@@ -78,10 +78,18 @@ impl Grace {
             }
         }
     }
-    fn eligible(&self, at: i64, shutdown: bool) -> Vec<String> {
+    fn eligible(
+        &self,
+        at: i64,
+        shutdown: bool,
+        policies: &crate::offers::Directory,
+    ) -> Vec<String> {
         self.providers
             .iter()
-            .filter(|(_, p)| p.until.is_some_and(|end| shutdown || end <= at))
+            .filter(|(key, p)| {
+                p.until
+                    .is_some_and(|end| shutdown || (end <= at && !policies.always(key)))
+            })
             .map(|(k, _)| k.clone())
             .collect()
     }
@@ -415,7 +423,12 @@ impl Pool {
         let mut changed = false;
         loop {
             let mut progress = false;
-            for key in runtime.grace.eligible(now(), shutdown) {
+            let policies = if shutdown {
+                Default::default()
+            } else {
+                crate::offers::Directory::read(self.root())?
+            };
+            for key in runtime.grace.eligible(now(), shutdown, &policies) {
                 let removed = self
                     .admission
                     .retire_provider(&key, async || runtime.expire(self.root(), &key).await)
@@ -497,6 +510,29 @@ mod tests {
     }
 
     #[test]
+    fn always_preserves_the_last_provider_until_explicit_shutdown_or_auto() -> Result<()> {
+        let mut policies = crate::offers::Directory::default();
+        let (key, _) = policies.create("events", "redis:7-alpine")?;
+        let mut grace = Grace::default();
+        grace.providers.insert(
+            key.clone(),
+            Provider {
+                id: "id".into(),
+                cost: 256,
+                downstream: Default::default(),
+                bridge: None,
+                until: None,
+            },
+        );
+        grace.refresh(0);
+        policies.run_policy("shared.events", true)?;
+        assert!(grace.eligible(4000, false, &policies).is_empty());
+        assert_eq!(grace.eligible(0, true, &policies), [key.clone()]);
+        policies.run_policy("shared.events", false)?;
+        assert_eq!(grace.eligible(4000, false, &policies), [key]);
+        Ok(())
+    }
+    #[test]
     fn grace_survives_restart_and_downstream_clock_starts_on_final_release() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut grace = Grace::default();
@@ -522,15 +558,21 @@ mod tests {
         let journal = Journal::open(root.path())?;
         assert!(journal.read::<crate::project::Project>()?.is_empty());
         let mut loaded = Grace::load(root.path())?;
-        assert!(loaded.eligible(1299, false).is_empty());
-        assert_eq!(loaded.eligible(1300, false), ["api", "worker"]);
+        assert!(loaded.eligible(1299, false, &Default::default()).is_empty());
+        assert_eq!(
+            loaded.eligible(1300, false, &Default::default()),
+            ["api", "worker"]
+        );
         loaded.providers.remove("worker");
         loaded.refresh(1301);
-        assert_eq!(loaded.eligible(1400, false), ["api"]);
+        assert_eq!(loaded.eligible(1400, false, &Default::default()), ["api"]);
         loaded.providers.remove("api");
         loaded.refresh(1400);
-        assert!(loaded.eligible(1699, false).is_empty());
-        assert_eq!(loaded.eligible(1700, false), ["renderer"]);
+        assert!(loaded.eligible(1699, false, &Default::default()).is_empty());
+        assert_eq!(
+            loaded.eligible(1700, false, &Default::default()),
+            ["renderer"]
+        );
         loaded.providers.clear();
         loaded.save(root.path())?;
         assert!(Grace::load(root.path())?.providers.is_empty());

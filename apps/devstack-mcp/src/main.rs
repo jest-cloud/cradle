@@ -51,7 +51,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 20;
+const DESKTOP_REVISION: u64 = 21;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -180,6 +180,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                     method,
                     "desktop_enroll"
                         | "desktop_project"
+                        | "desktop_shared"
                         | "desktop_remove_project"
                         | "desktop_agents"
                         | "desktop_limits"
@@ -447,7 +448,8 @@ async fn main() -> Result<()> {
             };
             let mut p = project::Project::discover(&root)?;
             if p.compose.uses_existing() {
-                p.compose.bind_existing(&project::registered(&state)?)?;
+                p.compose
+                    .bind_existing(&offers::sources(&state, project::registered(&state)?)?)?;
                 ensure!(
                     action != "--approve" || args.get(2).is_some(),
                     "Review this existing provider before approval."
@@ -643,6 +645,14 @@ async fn main() -> Result<()> {
             )
             .await?;
             println!("{response}");
+            Ok(())
+        }
+        "--shared-setting" => {
+            let a = json!({"revision":arg(1)?,"service":arg(2)?,"placement":arg(3)?,"image":args.get(4)});
+            println!(
+                "{}",
+                request(&state, &grant(&state, "desktop")?, "desktop_shared", a).await?
+            );
             Ok(())
         }
         "--service-setting" => {
