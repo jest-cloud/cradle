@@ -330,7 +330,7 @@ def exercise(root, previous, current, lighter=None):
                         break
                     time.sleep(0.25)
                 assert failed["state"] == "failed" and not failed.get("url")
-                assert "disk" in (launch.stderr.decode() + str(failed.get("events"))).lower()
+                assert "Restore the original disk" in str(failed.get("events"))
                 assert not disk.exists() and not engine.exists()
             finally:
                 assert not disk.exists()

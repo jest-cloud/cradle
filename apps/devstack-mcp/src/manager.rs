@@ -2198,6 +2198,8 @@ fn start_failure(reason: &str) -> &'static str {
         "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
     } else if reason.contains("Choose dmx") {
         "Open Cradle Settings and set up the private dmx runtime."
+    } else if reason.contains("engine disk") || reason.contains("Shared service disk changed") {
+        "Cradle could not verify the original engine disk. Restore the original disk and its settings together before starting. Do not reset or remove this project."
     } else if reason.contains("disk space")
         || reason.to_lowercase().contains("no space left on device")
     {
@@ -2237,6 +2239,20 @@ fn start_failure(reason: &str) -> &'static str {
 
 #[cfg(test)]
 mod diagnostics {
+    #[test]
+    fn missing_or_changed_disk_explains_recovery_without_exposing_paths() {
+        for reason in [
+            "Restore the original Cradle engine disk before starting. /private/path",
+            "Invalid engine disk record",
+            "The engine disk changed. Restore the original disk before starting.",
+            "Shared service disk changed",
+        ] {
+            let message = super::start_failure(reason);
+            assert!(message.contains("Restore the original disk"));
+            assert!(!message.contains("/private"));
+        }
+    }
+
     #[test]
     fn disk_failure_has_priority_over_incidental_volume_advice() {
         let message = super::start_failure(
