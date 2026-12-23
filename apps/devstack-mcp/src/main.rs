@@ -50,7 +50,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 15;
+const DESKTOP_REVISION: u64 = 16;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -430,6 +430,13 @@ async fn main() -> Result<()> {
         }
         "--discover" | "--approve" => {
             let mut p = project::Project::discover(Path::new(arg(1)?))?;
+            if p.compose.uses_existing() {
+                p.compose.bind_existing(&project::registered(&state)?)?;
+                ensure!(
+                    action != "--approve" || args.get(2).is_some(),
+                    "Review this existing provider before approval."
+                );
+            }
             let start = if action == "--approve" { 3 } else { 2 };
             if args.len() > start {
                 ensure!(

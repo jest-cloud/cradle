@@ -468,9 +468,14 @@ impl Admission {
         let mut placements = Vec::new();
         for (key, service, scope, claim, build) in quote_rows(p, private) {
             let exists = used.contains_key(&key);
+            let borrowed = service
+                .split_once('.')
+                .is_some_and(|(_, name)| p.compose.existing(name));
             let estimate = book.peaks.estimate(&claim.fingerprint, claim.baseline);
             let mut amount = if exists { 0 } else { estimate };
-            let mut reason = if scope == "worktree" {
+            let mut reason = if borrowed {
+                "Requires the existing provider. Cradle cannot create a replacement"
+            } else if scope == "worktree" {
                 "Private to this checkout"
             } else {
                 "Approved compatible provider"
@@ -489,7 +494,7 @@ impl Admission {
             cost += amount;
             reservation.rows.insert(key, claim);
             placements.push(json!({
-                "service":service,"scope":scope,"action":if exists{"reuse"}else if sleeping{"wake"}else{"start"},
+                "service":service,"scope":scope,"action":if exists{"reuse"}else if sleeping || borrowed{"wake"}else{"start"},
                 "reason":reason, "additional_mib":amount
             }));
         }

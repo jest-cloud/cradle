@@ -124,6 +124,7 @@ impl<'a, T: StartJournal> Provision<'a, T> {
         vm: &Machine,
         name: &str,
         kept: &str,
+        existing_only: bool,
     ) -> Result<Option<String>> {
         ensure!(!self.cancelled().await, "Start cancelled");
         let format = format!(
@@ -142,6 +143,7 @@ impl<'a, T: StartJournal> Provision<'a, T> {
             ])
             .await?;
         if found.is_empty() {
+            ensure!(!existing_only, "Existing provider has never been started");
             return Ok(None);
         }
         let old: Asleep = serde_json::from_str(&found)?;
@@ -149,6 +151,18 @@ impl<'a, T: StartJournal> Provision<'a, T> {
             full_id(&old.id) && old.status == "exited" && !old.kept.is_empty(),
             "Unexpected container for a sleeping environment"
         );
+        if existing_only {
+            ensure!(
+                old.kept == kept && old.token.starts_with("resource_"),
+                "Existing provider image or settings changed"
+            );
+            let ownership =
+                r#"{{index .Config.Labels "cradle.placement"}} {{len .NetworkSettings.Networks}}"#;
+            ensure!(
+                vm.engine(&["inspect", "-f", ownership, &old.id]).await? == format!("{name} 0"),
+                "Existing provider ownership changed"
+            );
+        }
         if old.kept != kept {
             vm.engine(&["container", "rm", &old.id]).await?;
             return Ok(None);

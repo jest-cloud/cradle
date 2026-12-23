@@ -2,6 +2,8 @@
 //! to discover it: includes and the shell's own variables must not count.
 #[path = "catalog.rs"]
 pub mod catalog;
+#[path = "compose_existing.rs"]
+mod existing;
 #[path = "compose_inputs.rs"]
 pub mod inputs;
 #[path = "compose_links.rs"]
@@ -452,7 +454,8 @@ impl Recipe {
         for (name, s) in &services {
             for dep in &s.healthy {
                 ensure!(
-                    services.get(dep).is_some_and(|v| v.healthcheck.is_some()),
+                    services.get(dep).is_some_and(|v| v.healthcheck.is_some())
+                        || doc.sharing.get(dep).is_some_and(|s| s.from.is_some()),
                     "Service {name} requires a CMD healthcheck on {dep}"
                 );
             }
@@ -519,6 +522,7 @@ impl Recipe {
                 );
             }
         }
+        self.check_existing_callers()?;
         self.repo = repo.to_owned();
         self.identify_shared()
     }
@@ -528,6 +532,10 @@ impl Recipe {
             let Some(rules) = self.sharing.get(&name) else {
                 continue;
             };
+            if rules.from.is_some() {
+                // Only a desktop review can fill this placement.
+                continue;
+            }
             let svc = &self.services[&name];
             let upstream: Vec<_> = svc
                 .depends_on
@@ -586,7 +594,7 @@ impl Recipe {
             let s=&self.services[&row.service];
             serde_json::json!({"service":format!("{}.{}",p.name,row.service),"scope":row.scope,
                 "depends_on":s.depends_on.iter().map(|dep|format!("{}.{dep}",p.name)).collect::<Vec<_>>(),
-                "private_available":true,"source_paths":self.source_paths(&row.service)})
+                "private_available":!self.existing(&row.service),"source_paths":self.source_paths(&row.service)})
         }).collect()
     }
     pub fn review(&self, p: &Project) -> Vec<serde_json::Value> {
@@ -598,10 +606,12 @@ impl Recipe {
             "reason":self.reason(&row.service),"image":svc.image,"estimate_mib":row.cost,"build":svc.build.as_ref().map(Build::context),
             "dockerfile":svc.build.as_ref().map(Build::dockerfile),"digest":svc.inputs,"linked":self.link.as_ref().filter(|l|l.slot==row.service),
             "live_reload":self.live_reload.get(&row.service),
-            "sharing":self.sharing.get(&row.service),"separate":self.separate(&row.service),"mounts":svc.mounts,
+            "sharing":self.sharing.get(&row.service),
+            "existing_key":self.existing(&row.service).then_some(&row.key),
+            "namespace":self.existing(&row.service).then(||p.scoped_name()),"separate":self.separate(&row.service),"mounts":svc.mounts,
             "supplies":svc.supplies.iter().map(|s|(s.file.as_deref(),&s.target)).collect::<Vec<_>>(),"flags":svc.flags,"once":self.runs_once(&row.service),
-            "link_target":!self.live_reload.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
-            "link_source":!self.live_reload.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
+            "link_target":!self.sharing.contains_key(&row.service) && !self.live_reload.contains_key(&row.service) && row.service!=self.web && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.services.values().any(|s|s.depends_on.contains(&row.service)),
+            "link_source":!self.sharing.contains_key(&row.service) && !self.live_reload.contains_key(&row.service) && svc.depends_on.is_empty() && svc.volumes.is_empty() && self.link.is_none(),"volumes":svc.volumes,"healthy":svc.healthy,
             "dependencies":self.services[&row.service].depends_on})
             })
             .collect()
@@ -611,7 +621,9 @@ impl Recipe {
         let rules = self.sharing.get(name)?;
         let named =
             |s: &Service| serde_json::to_string(s).is_ok_and(|text| text.contains("\\u0001"));
-        Some(if !rules.setup.is_empty() {
+        Some(if rules.mongo_uri.is_some() {
+            "mongodb"
+        } else if !rules.setup.is_empty() {
             "setup"
         } else if self
             .services
@@ -640,6 +652,10 @@ impl Recipe {
                 .and_then(|s| s.strip_prefix(&format!("{}.", p.name)))
                 .context("Unknown service")?;
             ensure!(self.services.contains_key(name));
+            ensure!(
+                !self.existing(name),
+                "{name} requires its existing provider. Remove the private override."
+            );
             if self.can_override(name) {
                 names.insert(name.to_owned());
             }
@@ -795,6 +811,18 @@ impl Recipe {
         }
         for (key, value) in &s.environment {
             env.insert(key.clone(), settings.fill(value)?);
+        }
+        for dep in &s.depends_on {
+            if let Some(key) = self.sharing.get(dep).and_then(|r| r.mongo_uri.as_ref()) {
+                let (variable, uri) = settings
+                    .connections
+                    .get(dep)
+                    .context("Missing MongoDB login")?;
+                ensure!(
+                    key == variable && env.insert(key.clone(), uri.clone()).is_none(),
+                    "Remove the MongoDB URI from the caller's settings."
+                );
+            }
         }
         let mut files = Vec::new();
         for item in &s.supplies {

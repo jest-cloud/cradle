@@ -86,16 +86,17 @@ impl Entry {
             );
         }
         if !registered(&self.root).is_ok_and(|items| {
-            items.iter().all(|item| {
-                item.compose
-                    .link
-                    .as_ref()
-                    .is_none_or(|link| link.identity != p.identity)
-            })
+            !crate::compose::Recipe::provider_in_use(p, &items, None)
+                && items.iter().all(|item| {
+                    item.compose
+                        .link
+                        .as_ref()
+                        .is_none_or(|link| link.identity != p.identity)
+                })
         }) {
             return fail(
                 "IN_USE",
-                "Unlink this service from its consumer in Cradle first.",
+                "Remove links and existing provider references from dependent checkouts in Cradle first.",
             );
         }
         let mut result = if who == "desktop"
@@ -197,12 +198,14 @@ impl Entry {
         // block a Tokio worker or strand the second job on a brief overlap.
         let _lock = tokio::task::spawn_blocking(move || crate::file_lock::FileLock::acquire(lock))
             .await??;
+        let approved = registered(&self.root)?;
         ensure!(
-            registered(&self.root)?.iter().all(|q| q
-                .compose
-                .link
-                .as_ref()
-                .is_none_or(|l| l.identity != p.identity)),
+            !crate::compose::Recipe::provider_in_use(p, &approved, None)
+                && approved.iter().all(|q| q
+                    .compose
+                    .link
+                    .as_ref()
+                    .is_none_or(|l| l.identity != p.identity)),
             "A new approval uses the retiring checkout"
         );
         let config = p.config(&self.root);
