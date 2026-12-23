@@ -128,11 +128,69 @@ def exercise(lab):
     receipt = lab.bridge("--remove-project", main_row["id"], family["revision"], "--confirmed-in-desktop")
     assert receipt["removed"] == 15
     assert not lab.listed()
-    assert len(git(main, "worktree", "list", "--porcelain").split("worktree ")) >= 17
+    assert sum(line.startswith("worktree ") for line in git(main, "worktree", "list", "--porcelain").splitlines()) == 17
     assert not git(main, "status", "--porcelain")
     assert not git(extra, "status", "--porcelain")
     assert not list((lab.state / "tls").glob("*/cert.pem"))
     print("Removal checks passed. Git worktrees and source are intact.")
+
+
+def lifecycle(lab):
+    main = lab.root / "sample"
+    test["repository"](main, test["SITE"] + test["SHARED"])
+    child = worktree(main, "feature")
+    save(lab, main)
+    deadline = time.monotonic() + 60
+    while len(list(lab.state.glob("env_*.json"))) != 2:
+        assert time.monotonic() < deadline
+        time.sleep(0.25)
+    rows = lab.listed()
+    old = rows[str(child)]
+    env = lab.state / (old["id"] + ".json")
+    cert = lab.state / "tls" / old["host"] / "cert.pem"
+    owner = rows[str(main)]
+    app = lab.client(child)
+    original = app.call("inspect")["settings"]
+    app.call("configure", scope="worktree", action="save", service="db", placement="offer",
+             revision=original["revision"], denied="INVALID_POLICY")
+    assert app.call("inspect")["settings"] == original
+    # Simulate an unavailable volume without changing Git's worktree list.
+    offline = lab.root / "offline"
+    child.rename(offline)
+    time.sleep(17)
+    assert lab.listed()[str(child)]["missing"]
+    assert env.is_file() and cert.is_file()
+    test["repository"](child)
+    assert lab.listed()[str(child)]["missing"]
+    app.call("inspect", denied="UNREGISTERED")
+    replacement = lab.root / "replacement"
+    child.rename(replacement)
+    offline.rename(child)
+    assert not lab.listed()[str(child)]["missing"]
+    assert app.call("inspect")["environment_id"] == old["id"]
+    # The identity and the list of worktrees must remain unchanged on a refusal.
+    lab.bridge("--pin", child)
+    args = ["--remove-project", owner["id"], owner["family"]["revision"], "--confirmed-in-desktop"]
+    refused = subprocess.run([lab.exe, *args], text=True, capture_output=True)
+    assert refused.returncode or '"ok":false' in refused.stdout
+    assert len(lab.listed()) == 2
+    lab.bridge("--unpin", old["id"])
+    receipt = lab.bridge(*args)
+    assert receipt["removed"] == 2
+    assert not lab.listed() and not cert.exists() and not env.exists()
+    assert not git(main, "status", "--porcelain")
+    assert not git(child, "status", "--porcelain")
+    assert not git(replacement, "status", "--porcelain")
+    save(lab, main)
+    deadline = time.monotonic() + 60
+    while not env.exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.25)
+    restored = lab.listed()[str(child)]
+    assert restored["id"] == old["id"] and restored["wake_url"] == old["wake_url"]
+    assert restored["instances"] == old["instances"]
+    assert not (lab.state / "engine").exists()
+    print("Unavailable and replaced paths, active hold refusal, retry and re-add passed")
 
 
 if __name__ == "__main__":
@@ -140,6 +198,7 @@ if __name__ == "__main__":
         lab = test["Lab"](Path(tmp), base / "dist/devstack-mcp")
         try:
             exercise(lab)
+            lifecycle(lab)
         except subprocess.CalledProcessError as error:
             print(error.stderr)
             raise

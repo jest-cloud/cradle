@@ -178,8 +178,19 @@ def run(review_only):
     def key(path, service):
         return next(s["key"] for s in row(path)["instances"] if s["name"] == service)
 
-    def start(path, expected="ready"):
-        bridge("--start", path)
+    def visit(path, prefetch=False):
+        url = row(path)["wake_url"]
+        flags = ["-H", "Sec-Purpose: prefetch"] if prefetch else ["-H", "Sec-Fetch-Mode: navigate"]
+        response = sp.check_output(["/usr/bin/curl", "--noproxy", "*", "--max-time", "15",
+                                    "--silent", "--show-error", "--output", "/dev/null",
+                                    "--write-out", "%{http_code}", *flags, url], text=True)
+        assert response == "503", response
+
+    def start(path, expected="ready", browser=False):
+        if browser:
+            visit(path)
+        else:
+            bridge("--start", path)
         for _ in range(450):
             item = row(path)
             if item["state"] == expected:
@@ -230,7 +241,11 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
     manager = daemon()
     try:
         assert sp.run([exe, "--discover", shop], capture_output=True).returncode != 0
-        bridge("--approve", owner, bridge("--discover", owner)["approval"])
+        bridge("--save-project", owner, bridge("--discover-project", owner)["approval"])
+        assert row(owner)["state"] == "sleeping"
+        visit(owner, prefetch=True)
+        assert row(owner)["state"] == "sleeping" and not engine.exists()
+        print("Prefetch left the first address asleep", flush=True)
         agent = Client({"command": str(exe), "args": ["--client", "codex"]}, str(shop), "test")
         try:
             agent.call("add", denied="APPROVAL_REQUIRED")
@@ -246,7 +261,7 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
             if review_only:
                 passed = True
                 return
-            start(owner)
+            start(owner, browser=True)
             store = key(owner, "store")
             server_ids = {docker("inspect", "-f", "{{.Id}}", key(owner, name))
                           for name in ("store", "cache", "jobs")}
@@ -274,10 +289,46 @@ target.createUser({{user:"reader",pwd:{json.dumps(password)},roles:["readWrite"]
         start(shop)
         reader = key(shop, "reader")
         same_servers()
-        assert scoped(shop, first=True) != primary
+        secondary = scoped(shop, first=True)
+        assert secondary != primary
         scoped(owner)
+        # Both tenants can use the same logical queue and channel. Include a
+        # negative control that demonstrates why unprefixed Pub/Sub is unsafe.
+        docker("exec", key(shop, "web"), "python", "-c", """
+import socket, sys
+first, second = sys.argv[1:]
+def client():
+    return socket.create_connection(("cache", 6379), 5).makefile("rwb", buffering=0)
+def command(stream, line):
+    stream.write(line.encode() + bytes([13,10]))
+    def read():
+        data = stream.readline().strip()
+        if data.startswith(b"*"):
+            return [read() for _ in range(int(data[1:]))]
+        if data.startswith(b"$"):
+            return stream.readline().strip() if data != b"$-1" else None
+        return data
+    return read()
+sender = client()
+for name in (first, second):
+    assert command(sender,"RPUSH "+name+":queue "+name) == b":1"
+for name in (second, first):
+    assert command(sender,"LPOP "+name+":queue") == name.encode()
+listener = client()
+assert command(listener,"SUBSCRIBE "+first+":events")[0] == b"subscribe"
+assert command(sender,"PUBLISH "+second+":events sample") == b":0"
+assert command(sender,"PUBLISH "+first+":events sample") == b":1"
+raw = client()
+assert command(raw, "SUBSCRIBE events")[0] == b"subscribe"
+assert command(sender, "PUBLISH events foreign") == b":1"
+""", primary, secondary)
+        print("Redis queues and channels separated. Unprefixed negative control crossed tenants.", flush=True)
         query(reader, "own.records.insertOne({_id:1})", True)
         check = "if (!own.records.findOne({_id:1})) quit(1)"
+        bridge("--sleep", owner)
+        query(reader, check, True)
+        start(owner, browser=True)
+        same_servers()
         bridge("--sleep", owner)
         query(reader, check, True)
         bridge("--sleep", shop)
