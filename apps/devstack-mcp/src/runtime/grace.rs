@@ -527,7 +527,10 @@ mod tests {
         grace.refresh(0);
         policies.run_policy("shared.events", true)?;
         assert!(grace.eligible(4000, false, &policies).is_empty());
-        assert_eq!(grace.eligible(0, true, &policies), [key.clone()]);
+        assert_eq!(
+            grace.eligible(0, true, &policies),
+            std::slice::from_ref(&key)
+        );
         policies.run_policy("shared.events", false)?;
         assert_eq!(grace.eligible(4000, false, &policies), [key]);
         Ok(())
