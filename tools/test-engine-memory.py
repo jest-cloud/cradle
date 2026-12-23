@@ -58,6 +58,9 @@ def guest_memory(lab, expected, cpus):
         timeout=20,
     ))
     assert running["state"] == "running" and running["cpus"] == cpus, running
+    assert not running["launchd"] and running["docker_socket"] == str(socket)
+    assert running["disk"]["path"] == str(engine / "data.img")
+    assert not running.get("shares")
     assert running["max_memory"] == f"{expected / 1024:.1f}G", running
     cli = next(
         path

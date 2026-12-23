@@ -10,6 +10,8 @@ A connected agent can also [add a single worktree](#let-agents-manage-projects).
 
 ## Desktop setup and updates
 
+For a fresh install, choose **Set up dmx** in Settings. For projects on an older Lighter disk, [keep the previous app](Desktop-controls.md#switching-from-lighter). An in-place engine change is unsupported.
+
 Click the Cradle icon in the menu bar. Each host shows its active environment count. Choose **Cradle** for the primary manager or a running worktree by name, then select a checkout to start, sleep or wake its environment. **Open in Browser** and **Copy URL** use the verified HTTPS address. Choose **Show Cradle** for setup and detailed diagnostics. Closing the window leaves project environments available. Sleep active environments before stopping the manager.
 
 If **Manager update ready** appears, the previous manager is still serving existing environments. Keep using them until you are ready to switch. End review holds and sleep each checkout when its work is complete, then select **Activate update**. Cradle restores sleeping links and uses the revised recipe on the next wake. No data import is needed.

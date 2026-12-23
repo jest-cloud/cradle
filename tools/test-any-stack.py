@@ -332,11 +332,34 @@ def main():
             first, second = (int(r[0].split()[1]) for r in seen)
             # Cradle's own readiness checks count as visits too.
             assert second > first, seen
+            if name == "go-build":
+                def container():
+                    socket = state / "engine/docker.sock"
+                    assert socket.resolve() == socket and socket.is_socket()
+                    key = next(s["key"] for s in row(path)["instances"] if s["name"] == "web")
+                    return sp.check_output(
+                        ["docker", "--host", f"unix://{socket}", "inspect", "-f", "{{.Id}}", key],
+                        env={"HOME": str(root), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
+                        text=True, timeout=20,
+                    ).strip()
+                original = container()
             bridge("--sleep", path)
             bridge("--start", path)
             ready(path)
             body, code = probe(url)
             assert code == "200" and int(body.split()[1]) > second, body
+            if name == "go-build":
+                assert container() == original
+                bridge("--sleep", path)
+                source = path / "main.go"
+                source.write_text(source.read_text().replace('"%s %d"', '"edited-%s %d"'))
+                sp.run(["/usr/bin/git", "-C", path, "add", "main.go"], check=True)
+                bridge("--approve", path, bridge("--discover", path)["approval"])
+                bridge("--start", path)
+                assert ready(path) == url and container() != original
+                changed, status = probe(url)
+                assert status == "200" and changed.startswith("edited-visits "), changed
+                print("Unchanged build kept the container and counter. Source edit replaced it at the same URL.", flush=True)
             if name == "ruby-mounted":
 
                 def shows(text, seconds=15):

@@ -34,18 +34,21 @@ volumes: {records: {}}
 )
 
 
-def exercise(root, previous, current):
+def exercise(root, previous, current, lighter=None):
     state = root / "state"
     (root / ".cradle-worktree").touch()
     (state / "cache").mkdir(parents=True)
-    dmx_test.cache_runtime(base / "dist/state/cache/dmx.tgz", state)
+    if lighter:
+        shutil.copyfile(lighter, state / "cache/lighter.tgz")
+    else:
+        dmx_test.cache_runtime(base / "dist/state/cache/dmx.tgz", state)
     (state / "limits.json").write_text(
         json.dumps(
             {
                 "environments": 4,
                 "workload_mib": 2048,
                 "engine_mib": 4096,
-                "engine_cpus": 2,
+                **({} if lighter else {"engine_cpus": 2}),
             }
         )
     )
@@ -58,7 +61,7 @@ def exercise(root, previous, current):
         shutil.copy2(previous, old)
     exe = old if previous else new
     main = root / "store"
-    repository(main, compose=None)
+    repository(main, compose=profile if lighter else None)
     feature = worktree(main, "feat/cart", root / "cart")
     for i in range(13):
         worktree(main, "branch-" + str(i))
@@ -186,11 +189,15 @@ def exercise(root, previous, current):
         )
 
     try:
-        folder = Path(sp.check_output([exe, "--profile-path", main], text=True).strip())
-        assert folder.is_relative_to(state)
-        folder.parent.mkdir(mode=0o700, exist_ok=True)
-        folder.mkdir(mode=0o700)
-        (folder / "compose.yaml").write_text(profile)
+        if lighter:
+            # The released helper predates external profiles.
+            folder = main
+        else:
+            folder = Path(sp.check_output([exe, "--profile-path", main], text=True).strip())
+            assert folder.is_relative_to(state)
+            folder.parent.mkdir(mode=0o700, exist_ok=True)
+            folder.mkdir(mode=0o700)
+            (folder / "compose.yaml").write_text(profile)
         original = git(main, "worktree", "list", "--porcelain")
         if previous:
             view = bridge("--discover", main)
@@ -208,6 +215,45 @@ def exercise(root, previous, current):
         key = before[3]
         assert docker("exec", key, "redis-cli", "SET", "record", "kept") == "OK"
         bridge("--sleep", main)
+        if lighter:
+            # Replacing a bundle must neither activate dmx over a live legacy
+            # manager nor open its journal after it shuts down.
+            exe = new
+            assert bridge("--https-status")["readiness"]["lighter_storage"]
+            bridge("--activate", deny=True)
+            assert (state / "cradle.sock").is_socket()
+            exe = old
+            stop()
+            intact = [state / name for name in ("manager.sqlite", "engine/data.img", "engine/config.json")]
+            def fingerprints():
+                return [(m.st_ino, m.st_size, m.st_mtime_ns) for m in map(Path.stat, intact)]
+            # The previous runtime unlinks its Docker socket before it
+            # finishes flushing the disk. Wait until both writers are gone.
+            for _ in range(120):
+                probe = sp.run(["/usr/sbin/lsof", "-nP", *intact], capture_output=True)
+                if probe.returncode == 1 and not probe.stdout and not (state / "engine/lighter.pid").exists():
+                    break
+                time.sleep(0.25)
+            else:
+                raise AssertionError("Previous engine still in use")
+            original_files = fingerprints()
+            exe = new
+            for action in ("--activate", "--list", "--daemon"):
+                bridge(action, deny=True)
+            bridge("--setup-runtime", "download", "--confirmed-in-desktop", deny=True)
+            bridge("--uninstall", "delete", "--confirmed-in-desktop", deny=True)
+            assert not (state / "cradle.sock").exists() and not (state / "engine/dmx.sock").exists()
+            assert fingerprints() == original_files, (original_files, fingerprints())
+            exe = old
+            bridge("--start", main)
+            wait(main)
+            assert identity() == before
+            assert docker("exec", key, "redis-cli", "GET", "record") == "kept"
+            assert (folder / "compose.yaml").read_text() == profile
+            assert git(main, "worktree", "list", "--porcelain") == original
+            assert all(not git(p, "status", "--porcelain") for p in [main, feature])
+            print("Lighter activation and setup refused. Previous helper recovered the original URL, disk, volume, container and record.")
+            return
         if previous:
             exe = new
             assert bridge("--list")["update_required"]
@@ -272,6 +318,29 @@ def exercise(root, previous, current):
             bridge("--sleep", feature)
             bridge("--sleep", main)
             stop()
+            # Sleeping worktrees lack an active binding. Even then a missing
+            # disk must never create an empty replacement on the next start.
+            disk = engine.parent / "data.img"
+            backup = disk.rename(root / "offline.img")
+            try:
+                launch = sp.run([exe, "--start", main], capture_output=True, timeout=60)
+                for _ in range(60):
+                    failed = row()
+                    if failed["state"] == "failed":
+                        break
+                    time.sleep(0.25)
+                assert failed["state"] == "failed" and not failed.get("url")
+                assert "disk" in (launch.stderr.decode() + str(failed.get("events"))).lower()
+                assert not disk.exists() and not engine.exists()
+            finally:
+                assert not disk.exists()
+                backup.rename(disk)
+            bridge("--start", main)
+            wait(main)
+            assert identity() == before and docker("exec", key, "redis-cli", "GET", "record") == "kept"
+            bridge("--sleep", main)
+            stop()
+            print("Sleeping project refused a missing disk. Restoring it recovered the same record.")
             setup = bridge("--list")
             bridge(
                 "--shared-setting",
@@ -423,11 +492,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--helper", type=Path, default=base / "dist/devstack-mcp")
+    parser.add_argument("--lighter-archive", type=Path, help="Test refusal and rollback with a previous Lighter helper")
     options = parser.parse_args()
+    if options.lighter_archive and not options.previous:
+        parser.error("--lighter-archive requires --previous")
     directory = Path(tempfile.mkdtemp(dir=base / "target"))
     print("Disposable profile manager", directory, flush=True)
     try:
-        exercise(directory, options.previous, options.helper)
+        exercise(directory, options.previous, options.helper, options.lighter_archive)
     finally:
         if (
             not (directory / "state/engine/docker.sock").exists()

@@ -15,9 +15,11 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 ## Install
 
 1. Download Cradle from [cradlebuild.com](https://cradlebuild.com/download/mac), open the disk image and drag **Cradle** to **Applications**.
-2. Open Cradle and choose **Show Cradle** in the menu bar. Under **Projects → Settings**, approve the free local runtime and set up HTTPS.
-3. Connect Codex or Claude, install the skills, then reopen the client.
-4. Ask your agent to run the project in Cradle. If the project has no Compose file yet, the agent can draft one.
+2. Open Cradle and choose **Show Cradle** in the menu bar. Under **Projects → Settings**, choose **Set up dmx**, review the free downloads and set up HTTPS.
+3. Choose **Add project**, pick a Git folder and review the services. **Save project** prepares addresses for matching worktrees. Open a worktree URL or choose **Start** when you need it.
+4. To use an agent, connect Codex or Claude in Settings, install the skills and reopen the client. If the project has no Compose file yet, the agent can draft one.
+
+**Before updating a Lighter installation**, keep the previous app. It is required to use the existing disk and volumes. Use a separate macOS account for a fresh dmx setup. See [switching engines](docs/Desktop-controls.md#switching-from-lighter).
 
 Cradle checks for a new version when it opens and once a day. It sends no account or project details. To update, choose **Check for Updates…** in the menu bar or in **Settings**. Cradle installs the new version and reopens. Environments keep running during an update.
 
@@ -25,7 +27,7 @@ Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your
 
 ## How do I check the UI?
 
-Ask each Codex session to start its environment, run the checks and share the app URL. Open the link in the reply or choose **Open site** under **Projects → Environments**. Both open the same local HTTPS address. See the [example workflow](docs/Example-catalog.md). On macOS 15, use Chrome, Firefox or Edge, because Safari there can't open `.localhost` addresses. Safari on macOS 26 can.
+Ask each Codex session to start its environment, run the checks and share the app URL. Open the link in the reply or open the URL under **Projects → Worktrees**. Both open the same local HTTPS address. See the [example workflow](docs/Example-catalog.md). On macOS 15, use Chrome, Firefox or Edge, because Safari there can't open `.localhost` addresses. Safari on macOS 26 can.
 
 | Codex session | Example app URL | What to check |
 | --- | --- | --- |
@@ -45,7 +47,7 @@ Try the [interactive browser demo](https://cradlebuild.com) to compare branches 
 
 Before launch, Cradle shows which services it can reuse, which need private copies and how much memory those copies are likely to add. You decide what can be shared. Two worktrees could use one database server with [a separate database for each](docs/Data-isolation.md).
 
-In **Projects**, select a repository from **All projects** to filter **Worktrees**, **Containers** and **Environments** together. **Containers → All** includes configured services while their environments sleep or stop. Choose **Running** to compare live containers by memory or writable disk usage. Shared services count once per manager. Select private services to stop, start, pause, resume or restart them together. Click a name for dependencies and diagnostics. **Manage** opens the owning environment. See [container controls](docs/Desktop-controls.md#manage-containers) for safeguards and what happens after sleep. Choose **Refresh** for a new sample.
+In **Projects**, select a repository from **All projects** to filter **Worktrees**, **Services** and **Containers** together. **Containers → All** includes configured services while their environments sleep or stop. Choose **Running** to compare live containers by memory or writable disk usage. Shared services count once per manager. Select private services to stop, start, pause, resume or restart them together. Click a name for dependencies and diagnostics. **Manage** opens the owning environment. See [container controls](docs/Desktop-controls.md#manage-containers) for safeguards and what happens after sleep. Choose **Refresh** for a new sample.
 
 These recordings were made with earlier versions of the examples. In the [recorded lab run](results/README.md#does-the-right-dependency-answer), Ledger started six test services. Letters added only its web service. The invoices branch added three more for its web app, API and modified PDF renderer. When invoices went to sleep, the count dropped **from ten to seven**. The other two environments kept working. In the [full Ledger and Letters comparison](results/Catalog-memory.md#full-comparison-on-19-december-2026), sharing used 10 containers versus 15 and reduced peak host memory by 719 MiB. Accounting for different single-environment baselines, the difference was 215 MiB. Other projects may see different savings.
 
@@ -146,7 +148,7 @@ tools/serial python3 tools/test-project-upgrade.py --previous /path/to/previous/
 tools/serial python3 tools/test-existing-provider.py --with-worker
 ```
 
-The upgrade test accepts `--helper` to test a packaged helper instead of the development build. Use a previous build that supports local profiles for the rollback check.
+The upgrade test accepts `--helper` to test a packaged helper instead of the development build. Use an earlier dmx build with local profiles for the upgrade and rollback check. To test safe refusal and recovery with an older Lighter helper, also pass `--lighter-archive /path/to/lighter.tgz` for its verified archive.
 
 See [the measurements and their limits](results/README.md) before comparing engines. The [engineering design](docs/Engineering.md) explains the targets.
 

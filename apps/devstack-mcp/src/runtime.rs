@@ -17,6 +17,7 @@ mod restart;
 use provision::Provision;
 pub use provision::{Cancelled, Pending, StartJournal};
 pub(crate) use restart::Server;
+pub(crate) use restart::recover_sockets;
 struct Runtime {
     grace: grace::Grace,
     compose: compose_runtime::Graph,
@@ -66,6 +67,9 @@ impl Pool {
                 "Choose dmx in Cradle Settings before starting an environment."
             );
             let limits = crate::admission::Limits::read(root)?;
+            Machine::check_storage(&storage)?;
+            restart::check_disk(root, false)?;
+            restart::prepare_resize(root, limits.engine_cpus, limits.engine_mib)?;
             let vm = Machine::managed_with_resources(
                 Some(&self.cache),
                 storage,
@@ -73,6 +77,7 @@ impl Pool {
                 limits.engine_cpus,
             )
             .await?;
+            restart::check_disk(root, true)?;
             *runtime = Some(Runtime {
                 grace: Default::default(),
                 compose: Default::default(),

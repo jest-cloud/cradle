@@ -244,14 +244,35 @@ impl Machine {
         .context("private engine timed out")??;
         checked(out, "Docker CLI")
     }
+    /// Detect the previous engine before the new helper can take over its
+    /// socket, change the journal or present an empty replacement engine.
+    pub fn lighter_storage(home: &Path) -> Result<bool> {
+        for name in ["rootfs.ext4.from", "lighter.pid"] {
+            match home.join(name).symlink_metadata() {
+                Ok(_) => return Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let config = home.join("config.json");
+        if config
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() < 65536)
+            && let Ok(settings) =
+                serde_json::from_slice::<serde_json::Value>(&std::fs::read(config)?)
+        {
+            return Ok(
+                settings.get("memory_mib").is_some() || settings["resources"] == "cooperative"
+            );
+        }
+        Ok(false)
+    }
+
     /// Never hand dmx an old backend's disk or a redirected data file.
     pub fn check_storage(home: &Path) -> Result<()> {
-        let incompatible = "Incompatible engine disk. Use a new Cradle manager for dmx.";
-        ensure!(
-            !home.join("rootfs.ext4.from").try_exists()?
-                && !home.join("lighter.pid").try_exists()?,
-            "{incompatible}"
-        );
+        let incompatible =
+            "Incompatible engine disk. Restore the original Cradle version and its data together.";
+        ensure!(!Self::lighter_storage(home)?, "{incompatible}");
         let configured = home.join("config.json").try_exists()?;
         match home.join("data.img").symlink_metadata() {
             Ok(meta) => ensure!(configured && meta.is_file(), "{incompatible}"),

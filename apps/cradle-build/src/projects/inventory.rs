@@ -256,6 +256,9 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
 
 async fn inventory(bridge: &Path, home: Option<&Path>, projects: &[Value]) -> Result<Value> {
     let engine = cradle_engine::state::state_dir(bridge, home)?.join("engine");
+    if cradle_engine::machine::Machine::lighter_storage(&engine)? {
+        return Ok(json!({"services":[],"unavailable":true}));
+    }
     if !engine.join("docker.sock").exists()
         && projects
             .iter()
@@ -264,10 +267,11 @@ async fn inventory(bridge: &Path, home: Option<&Path>, projects: &[Value]) -> Re
         return Ok(json!({"services":[],"host_bytes":null}));
     }
     let mut result = measure(&engine, projects).await?;
-    if let Ok(config) = std::fs::read(engine.join("config.json"))
-        && let Ok(config) = serde_json::from_slice::<Value>(&config)
-        && let (Some(cpus), Some(memory)) = (config["cpus"].as_u64(), config["memory_mib"].as_u64())
-    {
+    use cradle_engine::machine::Machine;
+    if let (Ok(cpus), Ok(memory)) = (
+        Machine::configured_cpus(&engine),
+        Machine::configured_memory(&engine),
+    ) {
         result["limits"] = json!({"cpus":cpus,"memory_mib":memory});
     }
     Ok(result)
@@ -517,6 +521,11 @@ mod tests {
             .join("Library/Application Support/Cradle/engine");
         fs::create_dir_all(&engine).unwrap();
         fs::set_permissions(&engine, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(
+            engine.join("config.json"),
+            r#"{"cpus":3,"memory":"5120M","disk_size":"64G","idle_timeout":1200,"shares":[]}"#,
+        )
+        .unwrap();
         let listener = UnixListener::bind(engine.join("docker.sock")).unwrap();
         let server = tokio::spawn(async move {
             let web = "a".repeat(64);
@@ -571,6 +580,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(data["limits"], json!({"cpus":3,"memory_mib":5120}));
         assert_eq!(
             data["services"][0],
             json!({"container":"web","state":"running","owner":"app","name":"Web","bytes":80,"disk":0,"image_bytes":12345})

@@ -1376,6 +1376,13 @@ function projects(m){
  const edits=projectsData?.development===m.development?[...el.querySelectorAll('.limits input')].filter(input=>input.value!==input.defaultValue):[];
  tabs('projects');
  projectsData=m;
+ if(m.readiness?.lighter_storage){
+  el.innerHTML='<section class="panel pad" role="alert"><h1>Keep your Lighter data</h1>'+
+   '<p>This version uses dmx. It cannot open your Lighter disk. Your projects and volumes are still in place.</p>'+
+   '<p>Quit this version and reopen the previous Cradle app to use your data. If you replaced the app, restore the previous app bundle without uninstalling Cradle.</p>'+
+   '<p>For a fresh dmx setup, use a separate macOS account. Your existing volumes will stay in this account.</p></section>';
+  return;
+ }
  const data=snapshot(m),{labs,managers}=data;
  const scope=projectScope(m,data),{inventory,environments}=scope;
  const {containers,partial}=inventory;
@@ -1631,6 +1638,8 @@ $('accept').onclick=()=>{$('confirm').close();send(pending)};
 function testProjectCards(){
  const check=(ok,description)=>{if(!ok)throw Error('Projects · '+description)};
  const empty={projects:[],updated:true,trust:'existing',labs:[]};
+ projects({...empty,readiness:{lighter_storage:true}});
+ check(el.textContent.includes('previous Cradle app')&&!el.querySelector('button'),'previous engine recovery without setup or removal');
  projects(empty);
  check(!$('viewSample')&&$('project-choose')&&$('project-codex'),'host controls');
  const dev={...empty,development:'/sample/cradle-desktop'};

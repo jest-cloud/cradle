@@ -69,6 +69,7 @@ pub fn readiness(state: &Path) -> Value {
     json!({"platform":cfg!(all(target_os="macos",target_arch="aarch64")),
       "docker":docker,"mkcert":crate::authority::mkcert(state).ok(),
       "contexts":config.map(|p|contexts(&p)).unwrap_or_default(),"address":format!("unix://{}",engine.display()),
+      "lighter_storage":Machine::lighter_storage(&state.join("engine")).unwrap_or(false),
       "runtime_cached":cached, "last_checked":last.filter(|_|cached)})
 }
 pub fn verify(path: &Path, digest: &str) -> Result<()> {

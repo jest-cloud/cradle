@@ -26,7 +26,12 @@ def daemon_pid(engine, *, quit=False):
     path = engine / "dmx.sock"
     assert path.resolve() == path and path.is_socket() and path.stat().st_uid == os.getuid()
     assert engine.name == "engine" and engine.parent.name == "state"
-    assert engine.is_relative_to(Path("/private/tmp"))
+    root = engine.parent.parent
+    if root.parent != Path("/private/tmp"):
+        # The reboot checkpoint must survive the system clearing /tmp.
+        assert root.parent == Path(__file__).resolve().parents[1] / "target"
+        assert root.name.startswith("cr-reboot-") and (root / ".cradle-worktree").is_file()
+        assert root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077
 
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)

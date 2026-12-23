@@ -414,9 +414,14 @@ assert command(sender, "PUBLISH events foreign") == b":1"
         bridge("--sleep", shop)
         bridge("--quit")
         manager.wait(90)
+        # The three promoted providers belong to the disk, not its CPU or
+        # memory limits. Resize while the source checkout is unavailable.
+        bridge("--limits", "4", "2048", "5120", "3")
         manager = daemon()
         start(shop)
         same_servers()
+        assert docker("info", "-f", "{{.NCPU}}") == "3"
+        assert json.loads((state / "engine/config.json").read_text())["memory"] == "5120M"
         query(reader, check, True)
         scoped(shop)
         unavailable.rename(owner)

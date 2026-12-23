@@ -28,13 +28,94 @@ impl Restart {
     }
 }
 
-fn disk(engine: &Path) -> Result<String> {
-    let private = |path: &Path| -> Result<fs::Metadata> {
-        let m = path.symlink_metadata()?;
-        ensure!(m.is_file() && m.nlink() == 1 && m.len() > 0 && m.mode() & 0o077 == 0);
-        ensure!(m.uid() == unsafe { libc::geteuid() });
-        Ok(m)
+fn private(path: &Path) -> Result<fs::Metadata> {
+    let m = path.symlink_metadata()?;
+    ensure!(m.is_file() && m.nlink() == 1 && m.len() > 0 && m.mode() & 0o077 == 0);
+    ensure!(m.uid() == unsafe { libc::geteuid() });
+    Ok(m)
+}
+
+// A sleeping project has no live binding to check before its next boot.
+// Keep the disk identity outside the VM folder so a missing folder or a
+// substituted image cannot silently start a second, empty Docker engine.
+pub(super) fn check_disk(root: &Path, booted: bool) -> Result<()> {
+    let record = root.join("engine-disk");
+    let image = root.join("engine/data.img");
+    let saved = match record.symlink_metadata() {
+        Ok(_) => {
+            ensure!(private(&record)?.len() == 64, "Invalid engine disk record");
+            Some(fs::read_to_string(&record)?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
     };
+    if !booted && saved.is_none() && !image.try_exists()? {
+        return Ok(());
+    }
+    let m = private(&image).context("Restore the original Cradle engine disk before starting.")?;
+    let id = hash(serde_json::to_vec(&(m.ino(), m.len(), m.created()?))?);
+    if let Some(saved) = saved {
+        ensure!(
+            saved == id,
+            "The engine disk changed. Restore the original disk before starting."
+        );
+    } else {
+        crate::project::atomic(&record, id.as_bytes())?;
+    }
+    Ok(())
+}
+
+// After an abrupt shutdown Unix socket files can outlive their listener.
+// Only the manager holding the service lock calls this, before recovery.
+// A live dmx daemon holds daemon.lock for its lifetime. Any doubt about
+// ownership, the original disk or either endpoint leaves both paths alone.
+pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
+    use std::os::unix::{
+        fs::{FileTypeExt, OpenOptionsExt},
+        net::UnixStream,
+    };
+    let engine = root.join("engine");
+    if !root.join("engine-disk").try_exists()? || !Machine::active(&engine)? {
+        return Ok(());
+    }
+    let dir = engine.symlink_metadata()?;
+    ensure!(dir.is_dir() && dir.uid() == unsafe { libc::geteuid() } && dir.mode() & 0o077 == 0);
+    let lock = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(engine.join("daemon.lock"))?;
+    let meta = lock.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && meta.uid() == dir.uid() && meta.mode() & 0o077 == 0
+    );
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    check_disk(root, false)?;
+    Machine::check_storage(&engine)?;
+    let mut stale = Vec::new();
+    for name in ["dmx.sock", "docker.sock"] {
+        let path = engine.join(name);
+        let m = match path.symlink_metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(m.file_type().is_socket() && m.uid() == dir.uid() && m.nlink() == 1);
+        ensure!(
+            UnixStream::connect(&path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+        );
+        stale.push((path, m.ino()));
+    }
+    for (path, ino) in stale {
+        ensure!(path.symlink_metadata()?.ino() == ino);
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn disk(engine: &Path) -> Result<String> {
     let read = |name: &str| -> Result<String> {
         let path = engine.join(name);
         ensure!(private(&path)?.len() < 65536);
@@ -48,6 +129,52 @@ fn disk(engine: &Path) -> Result<String> {
         read("guest/manifest.json")?,
         read("config.json")?,
     ))?))
+}
+
+// For a stopped shared service, the CPU count and memory ceiling can
+// legitimately change. Keep the full configuration proof for crash recovery.
+fn provider_disk(engine: &Path) -> Result<String> {
+    Machine::check_storage(engine)?;
+    let image = private(&engine.join("data.img"))?;
+    let guest = engine.join("guest/manifest.json");
+    ensure!(private(&guest)?.len() < 65536);
+    let config = engine.join("config.json");
+    ensure!(private(&config)?.len() < 4096);
+    let mut settings: Value = serde_json::from_slice(&fs::read(config)?)?;
+    let object = settings
+        .as_object_mut()
+        .context("Invalid VM configuration")?;
+    object.remove("cpus");
+    object.remove("memory");
+    Ok(hash(serde_json::to_vec(&(
+        image.ino(),
+        image.len(),
+        image.created()?,
+        hash(fs::read(guest)?),
+        settings,
+    ))?))
+}
+
+// Older dmx releases bound servers to the whole configuration. Upgrade
+// that proof only while it still matches, before a cold resize rewrites it.
+pub(super) fn prepare_resize(root: &Path, cpus: u64, memory: u64) -> Result<()> {
+    let engine = root.join("engine");
+    if !engine.join("data.img").try_exists()?
+        || (Machine::configured_cpus(&engine)? == cpus
+            && Machine::configured_memory(&engine)? == memory)
+    {
+        return Ok(());
+    }
+    let old = disk(&engine)?;
+    for (key, mut machine) in crate::offers::Directory::read(root)?.services(root)? {
+        if let Some(server) = &mut machine.server
+            && server.disk == old
+        {
+            server.disk = provider_disk(&engine)?;
+            machine.save(root, &key)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -160,7 +287,8 @@ impl Binding {
 impl Server {
     pub(super) async fn verify(&self, root: &Path, vm: &Machine, running: bool) -> Result<()> {
         ensure!(
-            disk(&root.join("engine"))? == self.disk,
+            disk(&root.join("engine"))? == self.disk
+                || provider_disk(&root.join("engine"))? == self.disk,
             "Shared service disk changed"
         );
         let ids = BTreeSet::from([self.id.clone()]);
@@ -362,6 +490,80 @@ mod tests {
         assert_ne!(disk(dir)?, first);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
         assert!(disk(dir).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_orphaned_sockets_of_the_original_engine_can_be_removed() -> Result<()> {
+        use std::os::unix::net::UnixListener;
+        let temp = tempfile::tempdir_in("/private/tmp")?;
+        let root = temp.path();
+        let engine = root.join("engine");
+        crate::project::private_dir(&engine)?;
+        crate::project::atomic(&engine.join("data.img"), b"disk")?;
+        crate::project::atomic(
+            &engine.join("config.json"),
+            br#"{"cpus":2,"memory":"4096M","disk_size":"64G","idle_timeout":1200,"shares":[]}"#,
+        )?;
+        crate::project::atomic(&engine.join("daemon.lock"), b"")?;
+        let lock = fs::File::open(engine.join("daemon.lock"))?;
+        let control = engine.join("dmx.sock");
+        let docker = engine.join("docker.sock");
+        drop(UnixListener::bind(&control)?);
+        let live = UnixListener::bind(&docker)?;
+        check_disk(root, true)?;
+        assert!(recover_sockets(root).is_err());
+        assert!(control.exists() && docker.exists());
+        drop(live);
+        lock.try_lock()?;
+        recover_sockets(root)?;
+        assert!(control.exists() && docker.exists());
+        drop(lock);
+        recover_sockets(root)?;
+        assert!(!control.exists() && !docker.exists());
+        recover_sockets(root)?;
+        fs::write(&docker, b"keep")?;
+        symlink(&docker, &control)?;
+        assert!(recover_sockets(root).is_err());
+        assert!(control.is_symlink());
+        assert_eq!(fs::read(docker)?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn cold_resize_preserves_provider_identity_but_replacement_does_not() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let engine = root.join("engine");
+        fs::create_dir_all(engine.join("guest"))?;
+        check_disk(root, false)?;
+        let image = engine.join("data.img");
+        let config = engine.join("config.json");
+        crate::project::atomic(&image, b"disk")?;
+        crate::project::atomic(&engine.join("guest/manifest.json"), b"guest")?;
+        let mut settings = serde_json::json!({"cpus":2,"memory":"4096M","disk_size":"64G","idle_timeout":1200,"shares":[]});
+        crate::project::atomic(&config, &serde_json::to_vec(&settings)?)?;
+        check_disk(root, true)?;
+        let first = provider_disk(&engine)?;
+        let recovery = disk(&engine)?;
+        settings["cpus"] = 3.into();
+        settings["memory"] = "5120M".into();
+        fs::write(&config, serde_json::to_vec(&settings)?)?;
+        assert_ne!(disk(&engine)?, recovery);
+        assert_eq!(provider_disk(&engine)?, first);
+        check_disk(root, false)?;
+        settings["shares"] = serde_json::json!(["/Users"]);
+        fs::write(&config, serde_json::to_vec(&settings)?)?;
+        assert!(provider_disk(&engine).is_err());
+        settings["shares"] = serde_json::json!([]);
+        fs::write(&config, serde_json::to_vec(&settings)?)?;
+        fs::rename(&image, root.join("original"))?;
+        assert!(check_disk(root, false).is_err());
+        crate::project::atomic(&image, b"disk")?;
+        assert!(check_disk(root, false).is_err());
+        assert_ne!(provider_disk(&engine)?, first);
+        fs::rename(root.join("original"), image)?;
+        check_disk(root, false)?;
         Ok(())
     }
 

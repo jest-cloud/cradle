@@ -11,6 +11,7 @@ import json
 import os
 import runpy
 import shutil
+import socket
 import subprocess as sp
 import tempfile
 import time
@@ -154,6 +155,11 @@ def prepare(rehearse):
     finally:
         if not leave_running:
             lab.shutdown()
+    # Rehearse socket files left on disk by an interrupted shutdown.
+    # Never do this to a running daemon or in a real reboot checkpoint.
+    for name in ("dmx.sock", "docker.sock"):
+        with socket.socket(socket.AF_UNIX) as stale:
+            stale.bind(str(lab.state / "engine" / name))
     # The same checkpoint must be refused as real reboot evidence.
     try:
         resume(root)

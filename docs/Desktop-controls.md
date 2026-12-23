@@ -25,7 +25,11 @@ On a Mac with Apple silicon, open **Show Cradle → Projects → Settings**. New
 
 Each manager keeps its own dmx installation separate from your VM disk. Each start verifies the installed CLI and guest files. Cradle keeps both archives for offline repair. If the installed files are damaged while the engine is running, stop the engine before repairing them with **Check readiness**.
 
-A manager with a Lighter disk needs a separate, fresh manager for dmx. Cradle leaves the old disk intact and does not import its images or volumes.
+### Switching from Lighter
+
+Keep the previous Cradle app to run projects stored on a Lighter disk. This version stops before replacing the old manager. It cannot migrate the disk, images or volumes. To try dmx on the same Mac, use a separate macOS account with fresh Cradle settings and separate test checkouts. A second copy of the app in the same account still finds the original data.
+
+If you already replaced the app, quit the new version and restore the previous app bundle to its original location. Keep Application Support, `~/.cradle` and your Git folders in place. Avoid Uninstall and Delete Data. Reopen the previous version, then check the original address and a known record before continuing work.
 
 For offline use, run each environment once while connected so that images and dependencies are cached. A new image, changed dependency or network-dependent application can still require connectivity.
 

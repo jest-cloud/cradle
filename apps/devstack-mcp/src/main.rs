@@ -51,7 +51,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 21;
+const DESKTOP_REVISION: u64 = 22;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -65,6 +65,13 @@ fn pending_update(list: &Value) -> bool {
 }
 
 fn check_action(state: &Path, action: &str) -> Result<()> {
+    // Even a list request normally launches a manager. Keep old state
+    // untouched, including when a replaced app tries to activate at launch.
+    ensure!(
+        action == "--https-status"
+            || !cradle_engine::machine::Machine::lighter_storage(&state.join("engine"))?,
+        "This data belongs to Lighter. Reopen the previous Cradle app to use it. For a fresh dmx setup, use a separate macOS account."
+    );
     ensure!(
         !development(state)
             || !matches!(
@@ -313,6 +320,10 @@ async fn daemon(state: PathBuf) -> Result<()> {
     let lock = service_lock(&state)?;
     if lock.try_lock().is_err() {
         return Ok(());
+    }
+    if let Err(error) = runtime::recover_sockets(&state) {
+        // Continue to normal recovery, which withholds unverified routes.
+        eprintln!("Could not verify stale engine sockets: {error:#}");
     }
     let socket = state.join("cradle.sock");
     if socket.exists() {
