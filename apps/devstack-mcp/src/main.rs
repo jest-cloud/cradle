@@ -178,6 +178,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                 && matches!(
                     method,
                     "desktop_enroll"
+                        | "desktop_project"
                         | "desktop_agents"
                         | "desktop_limits"
                         | "desktop_retire"
@@ -321,6 +322,7 @@ async fn daemon(state: PathBuf) -> Result<()> {
     let mut check_engine = tokio::time::interval(Duration::from_secs(3));
     let hub = Arc::new(manager::Hub::new(state.clone()).await?);
     tokio::spawn(hub.clone().maintenance());
+    tokio::spawn(hub.clone().watch_families());
     let mut sig = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let permits = Arc::new(tokio::sync::Semaphore::new(32));
     loop {
@@ -428,8 +430,20 @@ async fn main() -> Result<()> {
             println!("{}", configuration::edit(&state, &args[1..])?);
             Ok(())
         }
-        "--discover" | "--approve" => {
-            let mut p = project::Project::discover(Path::new(arg(1)?))?;
+        "--discover" | "--approve" | "--discover-project" | "--save-project" => {
+            let folder = Path::new(arg(1)?);
+            let whole = action.ends_with("-project");
+            let saving = matches!(action, "--approve" | "--save-project");
+            let (root, count) = if whole {
+                ensure!(
+                    args.len() == if saving { 3 } else { 2 },
+                    "Choose a project and save its current configuration."
+                );
+                project::family::primary(folder)?
+            } else {
+                (folder.to_path_buf(), 1)
+            };
+            let mut p = project::Project::discover(&root)?;
             if p.compose.uses_existing() {
                 p.compose.bind_existing(&project::registered(&state)?)?;
                 ensure!(
@@ -437,7 +451,7 @@ async fn main() -> Result<()> {
                     "Review this existing provider before approval."
                 );
             }
-            let start = if action == "--approve" { 3 } else { 2 };
+            let start = if saving { 3 } else { 2 };
             if args.len() > start {
                 ensure!(
                     args.len() == start + 3,
@@ -455,7 +469,10 @@ async fn main() -> Result<()> {
             let mut view = p.describe();
             view["approval"] = json!(approval);
             view["source_files"] = json!(snap.0.len());
-            if action == "--approve" {
+            if whole {
+                view["worktree_count"] = json!(count);
+            }
+            if saving {
                 ensure!(
                     args.get(2).is_none_or(|a| a == &approval),
                     "The checkout or dependency policy changed. Review the app again."
@@ -463,7 +480,11 @@ async fn main() -> Result<()> {
                 let reply = request(
                     &state,
                     &grant(&state, "desktop")?,
-                    "desktop_enroll",
+                    if whole {
+                        "desktop_project"
+                    } else {
+                        "desktop_enroll"
+                    },
                     serde_json::to_value(p)?,
                 )
                 .await

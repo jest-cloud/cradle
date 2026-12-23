@@ -1,7 +1,7 @@
 function configurationPanel(){
  return '<section class="panel pad"><h2>Compose configuration</h2>'+
- '<p>Review each file separately. Changes take effect when you approve the checkout again.</p>'+
- '<div class="tools">'+projectButton('config-project','Edit project policy')+
+ '<p>Project settings apply to matching worktrees. Running services stay as they are until you reconfigure them.</p>'+
+ '<div class="tools">'+projectButton('config-project','Edit project settings')+
  projectButton('config-machine','Edit machine catalog')+'</div></section>';
 }
 function showConfiguration(m){
@@ -24,14 +24,14 @@ function showConfiguration(m){
  };
  el.innerHTML=heading('Compose configuration',title,m.machine?
   'Only this manager uses these provider definitions. Settings controls capacity. The example budget is descriptive.':
-  'This writes cradle.toml in the selected Git checkout. Compose and Git metadata stay unchanged.','')+
+  'These settings stay outside your Git worktrees. Your Compose file is unchanged.','')+
   '<section class="panel pad project"><p class="mono">'+escapeText(m.path)+'</p>'+
   (m.error?'<p class="notice" role="alert">'+escapeText(m.error)+'</p>':'')+
   (reviewing?comparison():'<label for="policyText">'+(m.original===null?'Proposed file':'Current file')+'</label>'+
    '<textarea id="policyText" spellcheck="false" maxlength="65536" style="display:block;width:100%;height:43vh;padding:12px;margin:12px 0;font:13px/1.5 ui-monospace,monospace;resize:vertical;border-radius:8px"></textarea>')+
   '<p class="tip">Keep credentials out of these files. Saving never starts a service.</p></section>'+
   '<div class="tools review">'+projectButton('list','Cancel')+(reviewing?
-   projectButton('config-edit','Back to edit')+(identical?'No changes':projectButton('config-save',m.machine?'Approve and save catalog':'Approve and save project','primary')):
+   projectButton('config-edit','Back to edit')+(identical?'No changes':projectButton('config-save',m.machine?'Save catalog':'Save project','primary')):
    btn('comparePolicy','Review changes','primary'))+'</div>';
  projectActions();
  if(!reviewing){

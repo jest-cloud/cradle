@@ -42,8 +42,10 @@ pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
     let mut command = Command::new(bridge);
     // The linked manager may stop between discovery and the bridge connecting.
     // Only approval changes and explicit upgrades can require a restart.
-    if !matches!(args.first().copied(), Some("--approve" | "--activate"))
-        && self::bridge().as_deref().ok() != Some(bridge)
+    if !matches!(
+        args.first().copied(),
+        Some("--approve" | "--save-project" | "--activate")
+    ) && self::bridge().as_deref().ok() != Some(bridge)
     {
         command.env("CRADLE_RUNNING_ONLY", "1");
     }
@@ -97,7 +99,7 @@ async fn select() -> Result<Option<String>> {
     let out = Command::new("/usr/bin/osascript")
         .args([
             "-e",
-            r#"POSIX path of (choose folder with prompt "Select a project with a Compose file")"#,
+            r#"POSIX path of (choose folder with prompt "Select a project folder")"#,
         ])
         .output()
         .await?;
@@ -132,13 +134,14 @@ async fn copy_text(text: &str) -> Result<()> {
 // Never accept a URL from the view or a cached menu. Only the manager's
 // fresh list includes URLs for environments that passed its HTTPS probe.
 pub fn verified_url(p: &Value) -> Result<&str> {
-    let url = p["url"]
+    let sleeping = p["state"] == "sleeping" && p["missing"] != true;
+    let url = p[if sleeping { "wake_url" } else { "url" }]
         .as_str()
         .context("Wait for Cradle to verify the app URL.")?;
     let host = p["host"].as_str().context("Missing app host")?;
     let port = p["port"].as_u64().context("Missing port")?;
     ensure!(
-        p["state"] == "ready"
+        (p["state"] == "ready" || sleeping)
             && host.ends_with(".localhost")
             && host
                 .bytes()
@@ -487,7 +490,7 @@ impl Projects {
                         target(scope).await? == manager,
                         "The selected manager changed."
                     );
-                    let project = match call_at(&manager, &["--discover", &path]).await {
+                    let project = match call_at(&manager, &["--discover-project", &path]).await {
                         Ok(project) => project,
                         Err(error) => {
                             // The folder picker adds a trailing slash. Match only
@@ -534,10 +537,21 @@ impl Projects {
                     target(scope.as_deref()).await? == manager,
                     "The selected manager changed."
                 );
-                let mut args = vec!["--approve", &path, token];
+                let whole = project["worktree_count"].is_number();
+                let mut args = vec![
+                    if whole { "--save-project" } else { "--approve" },
+                    &path,
+                    token,
+                ];
                 args.extend(link.iter().map(String::as_str));
-                call_at(&manager, &args).await?;
-                note = "Checkout approved. Start the environment here.";
+                let saved = call_at(&manager, &args).await?;
+                note = if saved["worktree_count"].as_u64().unwrap_or(1) > 1 {
+                    "Project saved. Cradle is setting up addresses for worktrees with matching settings."
+                } else if whole {
+                    "Project saved. Open a worktree URL or choose Start."
+                } else {
+                    "Worktree settings saved."
+                };
             }
             "list" => self.candidate = None,
             cmd if cmd.starts_with("unit") => {

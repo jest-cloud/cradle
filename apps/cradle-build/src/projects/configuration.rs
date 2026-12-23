@@ -74,7 +74,7 @@ impl Projects {
         ensure!(result["saved"] == true, "Could not confirm this save");
         self.candidate = None;
         Ok(
-            json!({"kind":"project-note","note":"Saved the reviewed configuration. Add the checkout again to approve its new placements. Running services have not changed."}),
+            json!({"kind":"project-note","note":"Settings saved. Choose Add project to apply changes to an existing project. Running services are unchanged."}),
         )
     }
 }

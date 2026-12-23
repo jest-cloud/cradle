@@ -22,7 +22,7 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
     let (base, file) = if machine {
         (state.to_path_buf(), "machine.toml")
     } else {
-        let selected = Path::new(arg(1)?).canonicalize()?;
+        let selected = project::family::primary(Path::new(arg(1)?))?.0;
         ensure!(
             selected == project::checkout_root(&selected)?
                 && (crate::profile::Profile::load(state, &selected)?.is_some()
@@ -36,8 +36,15 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
     } else {
         crate::profile::Profile::load(state, &base)?
     };
-    let output = local.as_ref().map_or(&base, |p| &p.folder);
-    let path = output.join(file);
+    let path = if machine {
+        base.join(file)
+    } else if let Some(profile) = &local {
+        profile.folder.join(file)
+    } else {
+        project::family::Defaults::policy_path(state, &base, true)?
+            .context("Missing project directory")?
+    };
+    let output = path.parent().context("Missing configuration directory")?;
     let meta = output.symlink_metadata()?;
     ensure!(meta.is_dir());
     let key = if machine {
@@ -63,16 +70,23 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
+    let inherited =
+        if !machine && local.is_none() && original.is_none() && base.join(file).try_exists()? {
+            Some(String::from_utf8(read_file(&base, Path::new(file))?)?)
+        } else {
+            None
+        };
     let revision = hash(serde_json::to_vec(&(
         &path,
         &key,
         meta.dev(),
         meta.ino(),
         &original,
+        &inherited,
     ))?);
     let mut view = json!({"kind":"configuration","machine":machine,"path":path,"original":original,"revision":revision});
     if args.len() == 2 {
-        let draft = if let Some(s) = original {
+        let draft = if let Some(s) = original.or(inherited) {
             s
         } else if machine {
             catalog::EXAMPLE.to_owned()
@@ -155,6 +169,33 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_editor_leaves_git_and_inherited_policy_untouched() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let state = temp.path().canonicalize()?;
+        let root = state.join("shop");
+        fs::create_dir(&root)?;
+        project::git(&root, &["init", "-q", "-b", "main"])?;
+        fs::write(
+            root.join("compose.yaml"),
+            "services:\n  web: {image: nginx, ports: ['80']}\n",
+        )?;
+        let mut args = vec!["project".into(), root.to_str().unwrap().into()];
+        let draft = edit(&state, &args)?;
+        let target = Path::new(draft["path"].as_str().unwrap());
+        assert!(target.starts_with(state.join(".cradle/projects")));
+        args.push(draft["revision"].as_str().unwrap().into());
+        args.push(draft["draft"].as_str().unwrap().into());
+        let preview = edit(&state, &args)?;
+        args.push(preview["approval"].as_str().unwrap().into());
+        fs::write(root.join("cradle.toml"), "# concurrent edit")?;
+        assert!(edit(&state, &args).is_err());
+        fs::remove_file(root.join("cradle.toml"))?;
+        assert_eq!(edit(&state, &args)?["saved"], true);
+        assert!(target.is_file() && !root.join("cradle.toml").exists());
+        assert!(edit(&state, &args).is_err());
+        Ok(())
+    }
     #[test]
     fn catalog_requires_an_exact_preview_and_rejects_races() -> Result<()> {
         let temp = tempfile::tempdir()?;

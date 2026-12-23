@@ -49,7 +49,7 @@ pub(crate) struct Relocation {
     pub inode: u64,
 }
 
-fn workspace(state: &Path) -> PathBuf {
+pub(crate) fn workspace(state: &Path) -> PathBuf {
     if let Some(home) = state.ancestors().nth(3)
         && cradle_engine::state::installed_state(home) == state
     {
@@ -117,7 +117,7 @@ pub(crate) fn moved_checkout(state: &Path, root: &Path, repo: &str) -> Result<Re
     Ok(moved)
 }
 
-fn private_folder(path: &Path) -> Result<()> {
+pub(crate) fn private_folder(path: &Path) -> Result<()> {
     let m = path.symlink_metadata()?;
     ensure!(
         m.is_dir()

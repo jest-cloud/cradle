@@ -122,7 +122,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #projectFilter:focus-visible+#projectOptions .current{box-shadow:inset 0 0 0 1.5px #52927d}
 .board-head .title{gap:16px;min-width:0}.board-head h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo{margin-top:20px}.repo h2{font-size:18px;overflow-wrap:anywhere}.repo p{font-size:13px}
-.repo .checkouts{margin-top:8px}.checkouts .state{width:150px}.checkouts .tools{flex-direction:column;align-items:flex-end}
+.repo .checkouts{margin-top:8px}.checkouts .state{width:24%}.checkouts .tree-url{font:11px/1.45 ui-monospace,monospace;max-width:100%;text-align:left;padding:3px 0}.checkouts .tools{flex-direction:column;align-items:flex-end}
 .checkouts .status-text+.status-text{margin-top:9px}.checkouts .link{white-space:normal;overflow-wrap:anywhere}
 .repo-title{margin:20px 0 8px;color:var(--green);overflow-wrap:anywhere}.repo-title+.project{margin-top:0}
 .switcher{position:sticky;top:0;z-index:1;background:var(--sand);display:flex;align-items:center;gap:24px;border-bottom:1px solid var(--line);margin-top:13px}
@@ -429,7 +429,7 @@ function send(action){
   el.querySelectorAll('[data-select]').forEach(box=>box.disabled=true);
   if($('project-list'))$('project-list').textContent=action==='project-list'?'Refreshing…':'Working…';
  }
- if(action==='project-approve'){projectView='environments';selectedRepo=''}
+ if(action==='project-approve'){projectView='worktrees';selectedRepo=el.dataset.configRoot||selectedRepo}
  if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
  if(action==='project-update'&&$('projectNote'))$('projectNote').textContent='Checking for a new version…';
  if(action==='study'){
@@ -720,8 +720,15 @@ function worktreesPanel(m,data,scope){
   const entries=enrolled.get(root)||[];
   const multiple=entries.length>1;
   const active=entries.some(({p})=>p.state==='ready');
-  const statuses=entries.map(({p})=>statusText(p.state)).join('');
-  const actions=entries.map(({lab,p})=>manageEnvironment(lab,p,multiple?labName(lab):'Manage')).join('');
+  const statuses=entries.map(({lab,p})=>{
+   const address=p.url||p.wake_url;
+   return statusText(p.state)+(address?'<button class="tool link tree-url" data-worktree-action="'+scopePrefix(lab.id)+'open-'+p.id+'">'+escapeText(address)+'</button>':'');
+  }).join('');
+  const actions=entries.map(({lab,p})=>{
+   const start=!multiple&&!p.job&&!p.blocker&&['sleeping','stopped','failed'].includes(p.state);
+   return (start?'<button class="tool" data-worktree-action="'+scopePrefix(lab.id)+'start-'+p.id+'">Start</button>':'')+
+    manageEnvironment(lab,p,multiple?labName(lab):'Manage');
+  }).join('');
   const services=entries.flatMap(({lab,p})=>(lab.resources?.services||[]).filter(s=>s.owner===p.id));
   const measured=services.filter(s=>s.container);
   const complete=entries.length&&entries.every(({lab})=>lab.resources&&!lab.resources.unavailable);
@@ -744,7 +751,7 @@ function worktreesPanel(m,data,scope){
    '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="state">Environment</th>'+
    '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="manage">Actions</th></tr></thead>'+
    '<tbody>'+group.rows.map(row).join('')+'</tbody></table></div>'+builds+'</section>';
- }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Choose Add checkout to review a read-only worktree.</p>';
+ }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Choose Add project to configure a repository and its worktrees.</p>';
 }
 function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
  const rows=labs.map(l=>{
@@ -1017,7 +1024,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const status=state==='retiring'?'Cleaning up':sample?'Sample · '+state:p.url?'Verified HTTPS':state==='ready'?'Verification pending':state;
  const leases=Number.isSafeInteger(p.leases)&&p.leases>0?p.leases+' active lease'+(p.leases===1?'':'s')+' · ':'';
  let controls='';
- if(p.url)controls+=action('open','Open site')+action('copyurl','Copy URL');
+ if(p.url||p.wake_url)controls+=action('open','Open site')+action('copyurl','Copy URL');
  if(['sleeping','stopped','failed'].includes(state)&&!p.blocker&&!p.job)controls+=action('start',state==='sleeping'?'Wake environment':'Start environment','primary');
  if(!scope&&!sample&&p.blocker&&p.additional_mib>p.headroom_mib)controls+='<button data-limits>Review limits</button>';
  if(updated&&state==='starting'&&p.job==='start'&&/^job_[a-f0-9]{40}$/.test(p.cancel_start))controls+=action('cancel'+p.cancel_start,'Cancel start…');
@@ -1078,7 +1085,7 @@ $('sample').onclose=()=>$('sampleCard').replaceChildren();
 function emptyProjects(development){
  if(!development)return '<section class="panel pad"><h2>Add your first checkout</h2><p>Add a checkout to start its development environment. Choose a project with a Compose file. Review it before granting access. A connected agent can also add the checkout it works in.</p></section>';
  return '<section class="panel pad flex empty-projects"><div class="tree center">'+tree+'</div>'+
-  '<div class="copy"><h2>No checkouts approved in this build</h2><p>Use <b>Add checkout</b> to bring a project here. Your host projects stay separate. The sample is read-only.</p></div>'+
+  '<div class="copy"><h2>No projects configured in this build</h2><p>Use <b>Add project</b> to bring a project here. Your host projects stay separate. The sample is read-only.</p></div>'+
   btn('viewSample','View sample')+'</section>';
 }
 function linkOptions(p,l){
@@ -1109,7 +1116,7 @@ function environmentGroup(l,m,scope){
  const title=scope.selected?escapeText(scope.selected.label):labName(l);
  const detail=scope.selected?'Managed by '+labName(l):escapeText(l.root);
  const heading=m.development?'':'<div class="group flex spread"><div><h2>'+title+'</h2><p class="mono">'+detail+'</p></div>'+
-  (l.id&&l.updated?projectButton(prefix+'choose','Add checkout','tool'):'')+'</div>';
+  (l.id&&l.updated?projectButton(prefix+'choose','Add project','tool'):'')+'</div>';
  const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
  const waiting=l.projects.some(p=>p.held||!['stopped','sleeping'].includes(p.state));
  const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
@@ -1119,7 +1126,7 @@ function environmentGroup(l,m,scope){
   return '<section class="panel pad"><h3>'+escapeText(r.branch||'Saved checkout data')+'</h3><p class="mono">'+escapeText(r.root)+'</p><p>Private Compose volumes kept.</p><p>Last active '+escapeText(new Date(r.last_activity).toLocaleString())+'. A new checkout at this path gets a separate identity.</p></section>';
  }).join('');
  const old=scope.selected?[]:l.needs_compose||[];
- const older=old.length?'<section class="panel pad"><h3>Add these projects again</h3><p>Cradle now runs every project from a Compose file at its Git root. These were added by an older version. Nothing in their folders changed, and Cradle deleted no data. Ask your agent to set each one up, or add a compose.yaml and choose <strong>Add checkout</strong>.</p>'+old.map(r=>'<p class="mono">'+escapeText(r)+'</p>').join('')+'</section>':'';
+ const older=old.length?'<section class="panel pad"><h3>Add these projects again</h3><p>Cradle now runs every project from a Compose file at its Git root. These were added by an older version. Nothing in their folders changed, and Cradle deleted no data. Ask your agent to set each one up, or add a compose.yaml and choose <strong>Add project</strong>.</p>'+old.map(r=>'<p class="mono">'+escapeText(r)+'</p>').join('')+'</section>':'';
  const grouped=new Map();
  for(const p of visible.filter(p=>!p.missing)){
   const group=scope.byRoot.get(p.root);
@@ -1130,7 +1137,7 @@ function environmentGroup(l,m,scope){
   const title=grouped.size>1?'<h3 class="repo-title">'+escapeText(group?.label||'Other checkouts')+'</h3>':'';
   return title+items.map(card).join('');
  }).join('')+(leftovers.length||kept?'<h2>Leftovers</h2>'+leftovers.map(card).join('')+kept:'');
- const empty=l.local?emptyProjects(m.development):'<p>No checkouts approved in this worktree.</p>';
+ const empty=l.local?emptyProjects(m.development):'<p>No projects configured in this worktree.</p>';
  return '<section class="environment-group" id="group-'+key+'" tabindex="-1">'+heading+unavailable+update+older+(cards||(unavailable?'':empty))+'</section>';
 }
 function runtimePanel(m){
@@ -1166,7 +1173,7 @@ function providerCatalog(m){
   rows.set(slot.key,consumers);
  }
  if(!rows.size)return '';
- return '<section class="panel pad"><h2>Approved shared services</h2><p>These checkouts can reuse the same service when their approved definitions match.</p>'+[...rows.values()].map(items=>'<div class="livebox"><b>'+escapeText(items[0].name+' · '+items[0].scope)+'</b>'+items.map(i=>'<p class="mono">'+escapeText(i.root)+'</p>').join('')+'</div>').join('')+'</section>';
+ return '<section class="panel pad"><h2>Shared services</h2><p>These worktrees use the same configured service.</p>'+[...rows.values()].map(items=>'<div class="livebox"><b>'+escapeText(items[0].name+' · '+items[0].scope)+'</b>'+items.map(i=>'<p class="mono">'+escapeText(i.root)+'</p>').join('')+'</div>').join('')+'</section>';
 }
 // Older managers don't report this setting, so show no control for them.
 function agentsPanel(m){
@@ -1194,6 +1201,33 @@ function settingsPanel(m){
  return (first?app:'')+runtimePanel(m)+trust+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
   '<p class="tip">Paste a copied prompt into Codex or Claude Desktop’s Code tab in the approved checkout. Connected agents use the host manager.</p>'+(first?'':app);
 }
+let serviceFilter='All';
+function serviceInventory(data,scope){
+ const rows=new Map();
+ for(const lab of data.managers)for(const p of lab.projects){
+  if(p.missing)continue;
+  for(const slot of p.instances||[]){
+   const key=JSON.stringify([lab.id,slot.key||[p.id,slot.name]]);
+   if(!rows.has(key))rows.set(key,{names:new Set(),scope:'Worktree',clients:[],visible:false});
+   const row=rows.get(key);
+   row.visible||=scope.matches(p);
+   row.names.add(slot.name);
+   if(slot.scope==='machine')row.scope='Shared';
+   if(slot.scope==='project'&&row.scope!=='Shared')row.scope='Project';
+   const project=scope.byRoot.get(p.root)?.label||p.root.split('/').pop();
+   row.clients.push(project+' · '+(p.branch||p.root));
+  }
+ }
+ return [...rows.values()].filter(row=>row.visible);
+}
+function servicePanel(services){
+ const filters=['All','Shared','Project','Worktree'].map(name=>'<button class="tool" data-service-scope="'+name+'" aria-pressed="'+(name===serviceFilter)+'">'+name+'</button>').join('');
+ const rows=services.filter(row=>serviceFilter==='All'||serviceFilter===row.scope);
+ return '<section class="panel pad"><div class="flex spread"><h2>Services</h2><div class="tools" role="group" aria-label="Service scope">'+filters+'</div></div>'+
+ (rows.length?'<table class="runs"><thead><tr><th>Service</th><th>Scope</th><th>Used by</th></tr></thead><tbody>'+
+ rows.map(row=>'<tr><th scope="row">'+escapeText([...row.names].join(' / '))+'</th><td>'+row.scope+'</td><td>'+row.clients.map(escapeText).join('<br>')+'</td></tr>').join('')+
+ '</tbody></table>':'<p>No services in this view.</p>')+'</section>';
+}
 let projectView='';
 function showPage(view,jump){
  projectView=view;
@@ -1220,13 +1254,15 @@ function projects(m){
 
  const development=m.development;
  const sample=development&&m.projects.length?btn('viewSample','View sample'):'';
- const controls=sample+projectButton('list','Refresh')+(m.updated?projectButton('choose',managers.length>1?'Add checkout to host':'Add checkout','primary'):'');
+ const controls=sample+projectButton('list','Refresh')+(m.updated?projectButton('choose',managers.length>1?'Add project to host':'Add project','primary'):'');
  const pages=[];
  const legend=usageLegend(inventory);
  const cards=managers.map(l=>environmentGroup(l,m,scope)).join('')||
-  '<section class="panel pad"><h2>No environments for this project</h2><p>Choose Add checkout to review a worktree.</p></section>';
+  '<section class="panel pad"><h2>No environments for this project</h2><p>Choose Add project and select its main folder.</p></section>';
  const count=scope.groups.length?scope.visible.reduce((n,group)=>n+group.rows.length,0):labs.length;
  if(!development||scope.groups.length)pages.push(['worktrees','Worktrees',count,worktreesPanel(m,data,scope)]);
+ const services=serviceInventory(data,scope);
+ pages.push(['services','Services',services.length,servicePanel(services)]);
  pages.push(['containers','Containers',containers.length+(partial?'+':''),containersPanel(inventory,development)+legend]);
  const tip=development?'Use the host for agent registration, skills and HTTPS trust.':'';
  pages.push(['environments','Environments',environments.length,cards+(tip?'<p class="tip">'+tip+'</p>':'')]);
@@ -1244,6 +1280,11 @@ function projects(m){
   '<p id="projectNote" role="status"></p>'+setup+(m.discovery_error?'<p class="notice">Could not list linked Git worktrees. Refresh to retry.</p>':'')+notices+
   pages.map(([key,,,body])=>'<div hidden data-page="'+key+'">'+body+'</div>').join('');
  bindProjectFilter(scope,m);
+ el.querySelectorAll('[data-service-scope]').forEach(button=>button.onclick=()=>{
+  serviceFilter=button.dataset.serviceScope;
+  projects(m);
+ });
+ el.querySelectorAll('[data-worktree-action]').forEach(button=>button.onclick=()=>send('project-'+button.dataset.worktreeAction));
  el.querySelectorAll('.board .path .mono').forEach(path=>{path.title=path.textContent;path.textContent=path.title.split('/').pop()});
  el.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{showPage(b.dataset.view);window.scrollTo(0,0)});
  el.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
@@ -1273,7 +1314,7 @@ function projects(m){
   if(next&&!next.disabled&&next.defaultValue===input.defaultValue)next.value=input.value;
  }
  el.querySelectorAll('details').forEach(d=>{d.open=expanded.has(d.id||d.closest('.project')?.id)});
- const initial=!m.projects?.length&&m.readiness&&!m.readiness.runtime_cached?'settings':development||(!m.primary&&!m.labs?.length)?'environments':'worktrees';
+ const initial=scope.groups.length?'worktrees':!m.projects?.length&&m.readiness&&!m.readiness.runtime_cached?'settings':development||(!m.primary&&!m.labs?.length)?'environments':'worktrees';
  showPage(pages.some(([key])=>key===projectView)?projectView:initial);
  bindUnits(unitScroll);
  if(focused)$(focused)?.focus({preventScroll:true});
@@ -1336,15 +1377,17 @@ function reviewProject(p,manager){
  const [project,...rest]=p.service.split('.'),web=rest.join('.')||project,asks=reviewAsks(p);
  const total=p.compose.reduce((n,v)=>n+(v.once?0:v.estimate_mib||0),0),host=manager||projectsData?.development;
  const fold=(title,body)=>'<details class="fold"><summary>'+title+'</summary>'+body+'</details>';
- el.innerHTML=heading('Local approval','Review '+escapeText(project),'Approve it only if you trust its code.','')+
+ el.dataset.configRoot=p.worktree_count?p.root:'';
+ el.innerHTML=heading(p.worktree_count?'Project settings':'Worktree settings','Configure '+escapeText(project),p.worktree_count?
+ 'Applies to '+p.worktree_count+' worktree'+(p.worktree_count===1?'':'s')+' and future worktrees with matching settings. Services start on demand.':'Check the services and files this worktree uses.','')+
  '<div class="review-head"><span class="mono">'+escapeText(p.root)+'</span>'+(p.branch?'<span>Branch <b>'+escapeText(p.branch)+'</b></span>':'')+(host?'<span>Manager <b>'+escapeText(host)+'</b></span>':'')+'</div>'+
- (asks?'<section class="panel review-part"><h2>Check before you approve</h2>'+asks+'</section>':'')+
+ (asks?'<section class="panel review-part"><h2>Service access</h2>'+asks+'</section>':'')+
  '<section class="panel review-part"><h2>What runs</h2><table class="runs"><thead><tr><th>Service</th><th>From</th><th>Used by</th><th>Memory</th></tr></thead><tbody>'+
  [...p.compose].sort((a,b)=>(b.service===web)-(a.service===web)).map(v=>reviewRow(v,web,project)).join('')+'</tbody></table>'+
  fold('Files, data and start order',p.compose.map(reviewDetails).join(''))+
  fold('How Cradle runs it','<p>'+(p.notes||[]).map(escapeText).concat('The app opens at '+escapeText(p.host)+' over local HTTPS.','Services can use the internet and reach servers on this Mac. They can’t see your files, except the ones copied in.','Cradle copies only files that Git lists, without ones that usually hold secrets. Later edits run without another review. A new Compose file or Dockerfile needs one.',
   (host?'This worktree':'Connected agents')+' can start it, read its events, run '+(p.checks.map(escapeText).join(' and ')||'its checks')+' and keep it awake for 30 minutes.').join('</p><p>')+'</p>')+
- '</section><div class="tools review"><p>'+p.compose.length+(p.compose.length===1?' service':' services')+', about '+total.toLocaleString('en-US')+' MiB</p>'+projectButton('list','Cancel')+projectButton('approve','Approve','primary')+'</div>';
+ '</section><div class="tools review"><p>'+p.compose.length+(p.compose.length===1?' service':' services')+', about '+total.toLocaleString('en-US')+' MiB</p>'+projectButton('list','Cancel')+projectButton('approve',p.worktree_count?'Save project':'Save changes','primary')+'</div>';
  projectActions();
 }
 
@@ -1617,6 +1660,11 @@ function testProjectFilter(){
    {owner:id,name:'App',state:'running',container:'app',bytes:900,disk:0},
    {owner:second,name:'Web',state:'sleeping'},
    {owner:'shared',name:'DB',state:'running',container:'db',consumers:[second],bytes:100,disk:20}]}};
+ const fakeProviders=serviceInventory({managers:[{projects:[
+  {...app,instances:[{key:'one',scope:'project',name:'db'}]},
+  {...shop,instances:[{key:'one',scope:'machine',name:'store'}]}
+ ]}]},{matches:p=>p===app||p.root===app.root,byRoot:new Map()});
+ check(fakeProviders.length===1&&fakeProviders[0].clients.length===2&&fakeProviders[0].scope==='Shared','show all consumers and count one shared provider');
  const select=index=>{
   $('projectFilter').click();
   $('projectOptions').children[index].click();

@@ -13,6 +13,8 @@ use std::{
     process::Command,
 };
 
+#[path = "project_family.rs"]
+pub mod family;
 #[path = "project_retire.rs"]
 pub mod retire;
 
@@ -49,7 +51,24 @@ pub fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 pub(crate) fn git(folder: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("/usr/bin/git")
+    // Resolve Apple's developer-tool shim once. Running the shim for each
+    // worktree can trigger hundreds of redundant toolchain lookups.
+    static GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let binary = GIT.get_or_init(|| {
+        Command::new("/usr/bin/xcrun")
+            .current_dir("/")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["--find", "git"])
+            .output()
+            .ok()
+            .filter(|s| s.status.success())
+            .and_then(|s| String::from_utf8(s.stdout).ok())
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| p.is_absolute() && p.ends_with("usr/bin/git") && p.is_file())
+            .unwrap_or_else(|| PathBuf::from("/usr/bin/git"))
+    });
+    let output = Command::new(binary)
         .current_dir(folder)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -75,9 +94,28 @@ fn gitdir(path: &Path, flag: &str) -> Result<PathBuf> {
     Ok(Path::new(std::str::from_utf8(&out)?.trim_end()).canonicalize()?)
 }
 fn identity(root: &Path) -> Result<String> {
-    ensure!(gitdir(root, "--show-toplevel")? == root, "Checkout moved");
-    let git_dir = gitdir(root, "--absolute-git-dir")?;
-    let common = gitdir(root, "--git-common-dir")?;
+    Ok(git_identity(root)?.0)
+}
+
+fn git_identity(root: &Path) -> Result<(String, PathBuf, bool)> {
+    let output = String::from_utf8(git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ],
+    )?)?;
+    let mut paths = output.lines();
+    let mut next = || -> Result<PathBuf> {
+        Ok(Path::new(paths.next().context("Invalid Git path")?).canonicalize()?)
+    };
+    ensure!(next()? == root, "Checkout moved");
+    let git_dir = next()?;
+    let common = next()?;
+    ensure!(paths.next().is_none(), "Unexpected Git paths");
     let registry = git(root, &["worktree", "list", "--porcelain", "-z"])?;
     ensure!(
         registry
@@ -105,12 +143,27 @@ fn identity(root: &Path) -> Result<String> {
             git_dir != common && at(&moved.original) == moved.identity,
             "The original Git worktree identity does not match."
         );
-        return Ok(moved.identity);
+        return Ok((moved.identity, common, false));
     }
-    Ok(at(root))
+    let main = git_dir == common;
+    let ident = if main {
+        at(root)
+    } else if let Some(member) = family::tracked(&crate::state()?, &common, &git_dir)? {
+        ensure!(
+            at(&member.original) == member.identity,
+            "The Git worktree identity changed."
+        );
+        member.identity
+    } else {
+        at(root)
+    };
+    Ok((ident, common, main))
 }
 pub fn repository(root: &Path) -> Result<String> {
     let common = gitdir(root, "--git-common-dir")?;
+    repository_id(&common)
+}
+fn repository_id(common: &Path) -> Result<String> {
     let meta = common.metadata()?;
     Ok(hash(format!("{common:?}|{}|{}", meta.dev(), meta.ino())))
 }
@@ -259,23 +312,13 @@ impl Project {
     }
     fn discover_with_sources(folder: &Path, live: &mut BTreeMap<String, String>) -> Result<Self> {
         let root = gitdir(&folder.canonicalize()?, "--show-toplevel")?;
-        let ident = identity(&root)?;
+        let (ident, common, main) = git_identity(&root)?;
         let local = crate::profile::Profile::load(&crate::state()?, &root)?;
         let file = if local.is_some() {
             "compose.yaml"
         } else {
             crate::compose::file(&root)?
         };
-        let slug = |s: &str| {
-            s.to_ascii_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .take(20)
-                .collect::<String>()
-                .trim_matches('-')
-                .to_owned()
-        };
-        let common = gitdir(&root, "--git-common-dir")?;
         let name = compose_name(common.parent().context("Missing repository")?)?;
         let mut branch = String::from_utf8(git(&root, &["branch", "--show-current"])?)?
             .trim()
@@ -283,18 +326,20 @@ impl Project {
         if branch.is_empty() {
             branch = "detached".into();
         }
-        let label = slug(branch.rsplit('/').next().unwrap_or("branch"));
-        let host = format!(
-            "{name}-{}-{}.localhost",
-            if label.is_empty() { "branch" } else { &label },
-            &ident[..4]
-        );
+        let host = family::hostname(&name, &branch, &ident, main, &registered(&crate::state()?)?)?;
         let yaml = match &local {
             Some(profile) => profile.yaml.clone(),
             None => String::from_utf8(read_file(&root, Path::new(file))?)?,
         };
         let policy = if let Some(profile) = &local {
             profile.policy.clone()
+        } else if let Some(policy) = family::Defaults::policy_path(&crate::state()?, &root, false)?
+            && policy.try_exists()?
+        {
+            Some(String::from_utf8(read_file(
+                policy.parent().unwrap(),
+                Path::new("cradle.toml"),
+            )?)?)
         } else if root.join("cradle.toml").try_exists()? {
             Some(String::from_utf8(read_file(
                 &root,

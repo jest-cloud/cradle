@@ -22,6 +22,7 @@ mod checks;
 mod containers;
 mod desktop;
 mod enrollment;
+mod families;
 mod reclamation;
 #[cfg(test)]
 mod renewal;
@@ -376,7 +377,11 @@ impl Entry {
                 _=ticker.tick()=>{
                     let mut s=self.state.lock().await;s.prune();
                     if self.route.closed.load(SeqCst){return}
-                    self.route.missing.store(!self.route.p.present(),SeqCst);
+                    // Dormant routes validate identity on every wake. Avoid a
+                    // separate Git process per sleeping worktree every tick.
+                    if s.state!="sleeping" || s.binding.is_some() {
+                        self.route.missing.store(!self.route.p.present(),SeqCst);
+                    }
                     if s.interrupted().is_some(){
                         drop(s);
                         self.reconcile_check().await;
@@ -1001,6 +1006,7 @@ pub struct Hub {
     entries: Arc<Mutex<Map<Arc<Entry>>>>,
     // Serializes approvals and the setting that lets agents add checkouts.
     changes: Mutex<()>,
+    members_changed: tokio::sync::Notify,
 }
 impl Hub {
     fn entry(&self, entries: &mut Map<Arc<Entry>>, p: &Project) -> Arc<Entry> {
@@ -1037,6 +1043,7 @@ impl Hub {
             root,
             entries: Arc::new(Mutex::new(Map::new())),
             changes: Mutex::new(()),
+            members_changed: tokio::sync::Notify::new(),
         };
         let mut approvals = registered(&hub.root)?;
         if let Some(first) = approvals.first()
@@ -1300,12 +1307,17 @@ impl Hub {
                 Err(_) => fail("ENGINE_DOWN", "Could not save the setting."),
             };
         }
-        if who == "desktop" && tool == "desktop_enroll" {
+        if who == "desktop" && matches!(tool, "desktop_enroll" | "desktop_project") {
             let Ok(p) = serde_json::from_value::<Project>(a) else {
                 return fail("INVALID_POLICY", "Review the selected checkout again.");
             };
             let _changes = self.changes.lock().await;
-            return match self.enroll(p).await {
+            let saved = if tool == "desktop_project" {
+                self.configure_family(p).await
+            } else {
+                self.enroll(p).await
+            };
+            return match saved {
                 Ok(view) => ok(view),
                 Err(err) => fail("APPROVAL_REQUIRED", &format!("Review checkout. {err}")),
             };
@@ -1383,6 +1395,13 @@ impl Hub {
                         item["blocker"] = json!(warning);
                     }
                     item["state"] = json!(s.state);
+                    if present
+                        && s.state == "sleeping"
+                        && !e.route.closed.load(SeqCst)
+                        && *e.listener.lock().await
+                    {
+                        item["wake_url"] = json!(p.url());
+                    }
                     if let Some(b) = &s.binding {
                         item["inactive_count"] = json!(b.inactive.len());
                     }
