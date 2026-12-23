@@ -19,8 +19,6 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 3. Choose **Add project**, pick a Git folder and review the services. **Save project** prepares addresses for matching worktrees. Open a worktree URL or choose **Start** when you need it.
 4. To use an agent, connect Codex or Claude in Settings, install the skills and reopen the client. If the project has no Compose file yet, the agent can draft one.
 
-**Before updating a Lighter installation**, keep the previous app. It is required to use the existing disk and volumes. Use a separate macOS account for a fresh dmx setup. See [switching engines](docs/Desktop-controls.md#switching-from-lighter).
-
 Cradle checks for a new version when it opens and once a day. It sends no account or project details. To update, choose **Check for Updates…** in the menu bar or in **Settings**. Cradle installs the new version and reopens. Environments keep running during an update.
 
 Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your environments to sleep and choose **Settings → Uninstall**. You can keep or delete the data.
@@ -148,7 +146,7 @@ tools/serial python3 tools/test-project-upgrade.py --previous /path/to/previous/
 tools/serial python3 tools/test-existing-provider.py --with-worker
 ```
 
-The upgrade test accepts `--helper` to test a packaged helper instead of the development build. Use an earlier dmx build with local profiles for the upgrade and rollback check. To test safe refusal and recovery with an older Lighter helper, also pass `--lighter-archive /path/to/lighter.tgz` for its verified archive.
+The upgrade test accepts `--helper` to test a packaged helper instead of the development build. Use an earlier dmx build with local profiles for the upgrade and rollback check.
 
 See [the measurements and their limits](results/README.md) before comparing engines. The [engineering design](docs/Engineering.md) explains the targets.
 
