@@ -135,6 +135,72 @@ func main() {
 """,
     }
 }
+# Exercise a document store and a durable message stream with the same HTTPS
+# counter assertions as Postgres and Valkey. Only the fixture knows the client.
+def counter(name, dependency, service, client):
+    STACKS[name] = f"""
+services:
+  web:
+    image: python:3.13-alpine
+    command: ["sh", "-c", "pip install -q --root-user-action=ignore {dependency} && exec python /site/visits.py"]
+    volumes: ["./:/site:ro"]
+    ports: ["8000:8000"]
+    depends_on: [store]
+  store:
+{service}
+volumes:
+  data:
+"""
+    FILES[name] = {"visits.py": client + """
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Visits(BaseHTTPRequestHandler):
+    def do_GET(self):
+        count = visit()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(f"visits {count}".encode())
+
+HTTPServer(("0.0.0.0", 8000), Visits).serve_forever()
+"""}
+
+
+counter("python-mongo", "pymongo", """
+    image: mongo:8
+    volumes: ["data:/data/db"]
+""", """
+from pymongo import MongoClient, ReturnDocument
+visits = MongoClient("mongodb://store:27017").shop.visits
+
+def visit():
+    row = visits.find_one_and_update(
+        {"_id": "visits"}, {"$inc": {"count": 1}},
+        upsert=True, return_document=ReturnDocument.AFTER,
+    )
+    return row["count"]
+""")
+
+counter("python-jetstream", "nats-py", """
+    image: nats:2-alpine
+    command: ["-js", "-sd", "/data"]
+    volumes: ["data:/data"]
+""", """
+import asyncio, nats
+
+async def record():
+    client = await nats.connect("nats://store:4222")
+    try:
+        stream = client.jetstream()
+        await stream.add_stream(name="VISITS", subjects=["hit"])
+        receipt = await stream.publish("hit", b"view")
+        return receipt.seq
+    finally:
+        await client.close()
+
+def visit():
+    return asyncio.run(record())
+""")
+
 # One server for the project, with a database for each worktree.
 SHARED = (
     STACKS["python-postgres"]
