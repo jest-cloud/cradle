@@ -86,11 +86,28 @@ fn identity(root: &Path) -> Result<String> {
         "Git checkout is no longer registered"
     );
     let m = fs::metadata(&git_dir)?;
-    Ok(hash(format!(
-        "{root:?}|{common:?}|{git_dir:?}|{}|{}",
-        m.dev(),
-        m.ino()
-    )))
+    let at = |path: &Path| {
+        hash(format!(
+            "{path:?}|{common:?}|{git_dir:?}|{}|{}",
+            m.dev(),
+            m.ino()
+        ))
+    };
+    if root
+        .parent()
+        .is_some_and(|p| p.ends_with(".cradle/worktrees"))
+    {
+        let state = crate::state()?;
+        let moved = crate::profile::moved_checkout(&state, root, &repository(root)?)?;
+        // Git worktree move preserves the administration directory. Prove
+        // this is the original Git checkout before retaining its URL and data.
+        ensure!(
+            git_dir != common && at(&moved.original) == moved.identity,
+            "The original Git worktree identity does not match."
+        );
+        return Ok(moved.identity);
+    }
+    Ok(at(root))
 }
 pub fn repository(root: &Path) -> Result<String> {
     let common = gitdir(root, "--git-common-dir")?;

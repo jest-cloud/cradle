@@ -37,8 +37,84 @@ pub struct Profile {
     digest: String,
 }
 
+// Only a manager-owned record can move a profile out of its original
+// directory. Its file name identifies the repository, not just its basename.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Relocation {
+    name: String,
+    pub original: PathBuf,
+    pub identity: String,
+    pub device: u64,
+    pub inode: u64,
+}
+
+fn workspace(state: &Path) -> PathBuf {
+    if let Some(home) = state.ancestors().nth(3)
+        && cradle_engine::state::installed_state(home) == state
+    {
+        return home.join(".cradle");
+    }
+    state.join(".cradle")
+}
+
+fn relocation(state: &Path, repo: &str) -> Result<Option<Relocation>> {
+    let parent = state.join("profiles");
+    let file = format!("{repo}.home");
+    if !exists(&parent.join(&file))? {
+        return Ok(None);
+    }
+    private_folder(&parent)?;
+    let moved: Relocation = serde_json::from_str(&text(&parent, &file, &mut 0)?)?;
+    ensure!(
+        moved.original.is_absolute()
+            && moved.identity.len() == 64
+            && moved.name.len() <= 128
+            && moved.name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && moved
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
+        "Check the managed worktree registration."
+    );
+    Ok(Some(moved))
+}
+
 pub fn location(state: &Path, root: &Path) -> Result<PathBuf> {
-    Ok(state.join("profiles").join(project::repository(root)?))
+    let repo = project::repository(root)?;
+    let legacy = state.join("profiles").join(&repo);
+    let Some(moved) = relocation(state, &repo)? else {
+        return Ok(legacy);
+    };
+    let base = workspace(state);
+    let profiles = base.join("profiles");
+    let folder = profiles.join(&moved.name);
+    private_folder(&base)?;
+    private_folder(&profiles)?;
+    private_folder(&folder)?;
+    ensure!(
+        !exists(&legacy)? && text(&folder, ".repository", &mut 0)?.trim() == repo,
+        "The managed profile does not uniquely match this repository."
+    );
+    Ok(folder)
+}
+
+pub(crate) fn moved_checkout(state: &Path, root: &Path, repo: &str) -> Result<Relocation> {
+    let base = workspace(state);
+    let parent = base.join("worktrees");
+    private_folder(&base)?;
+    private_folder(&parent)?;
+    let moved = relocation(state, repo)?.context("Missing managed worktree registration")?;
+    let metadata = root.symlink_metadata()?;
+    ensure!(
+        parent.join(&moved.name) == root
+            && !exists(&moved.original)?
+            && metadata.is_dir()
+            && metadata.dev() == moved.device
+            && metadata.ino() == moved.inode,
+        "The managed checkout changed. Review its Git worktree and registration."
+    );
+    Ok(moved)
 }
 
 fn private_folder(path: &Path) -> Result<()> {

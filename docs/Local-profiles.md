@@ -24,6 +24,12 @@ Prepare the files outside the repository. Copy the folder into that location wit
 
 Each manager has its own profiles. Worktrees sharing the same Git repository use the same profile. A separate clone or a different repository of the same name has its own identity. While the folder exists, its `compose.yaml` and optional `cradle.toml` take precedence over checkout configuration. A missing or invalid profile file causes an error. The desktop policy editor saves to the profile. Service environment files, mount sources and build contexts still come from the checkout under the normal file rules.
 
+## Relocated worktrees
+
+An installed manager can also have a registered profile in `~/.cradle/profiles/<name>` and a linked Git worktree in `~/.cradle/worktrees/<name>`. Use `--profile-path` to find the active folder. A private relocation record ties the folder to the repository, with a matching `.repository` marker in the profile. Leave both in place. Repositories with the same display name cannot inherit each other’s profile.
+
+A move must keep the original Git administration directory and move the same worktree directory on the same filesystem. Cradle checks both identities and requires the old path to be absent. It then keeps the environment ID, hostname and private storage names. The new path still needs a desktop review. A manual copy, a symlink or a new Git worktree does not carry the original identity. Engine disks and environment state stay in Application Support.
+
 ## Build a service
 
 A profile may contain just `compose.yaml`. To supply a Dockerfile too, put plain UTF-8 files directly under `build/`. Only builds that request a Dockerfile under `cradle-local/` receive those files. Cradle stages them in that reserved directory at the top of the selected context and applies the Dockerfile's ignore rules. This directory exists only in the staged copy. Use a context that does not already contain a folder with that name.
@@ -76,4 +82,4 @@ Each search string must match exactly once at its step. If a source change inval
 
 ## Change or remove a profile
 
-Sleep the affected environments first. Changes to the profile invalidate the earlier approval. Review the changes in Cradle before starting again. To go back to ordinary checkout discovery, move the entire profile folder outside the profiles directory. Removing just the YAML file leaves an incomplete profile. The services and any database sharing still follow the approved configuration. Keep shared service definitions unchanged if you want to reuse the same data.
+Sleep the affected environments first. Changes to the profile invalidate the earlier approval. Review the changes in Cradle before starting again. For a profile in the default location, move the entire profile folder outside the profiles directory to return to ordinary checkout discovery. A registered relocation must keep its profile and matching record together. Removing just the YAML file leaves an incomplete profile. The services and any database sharing still follow the approved configuration. Keep shared service definitions unchanged if you want to reuse the same data.

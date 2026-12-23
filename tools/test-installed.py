@@ -5,6 +5,7 @@ Starts a private manager without a VM. Never touches the real home folder,
 Keychain, clients or another Cradle installation.
 """
 
+import hashlib
 import json
 import pathlib
 import plistlib
@@ -63,6 +64,54 @@ with tempfile.TemporaryDirectory(prefix="cradle-", dir="/private/tmp") as temp:
         exe=moved / "Contents/Helpers/devstack-mcp",
     )
     assert not state.exists() and codex.read_text() == before[1]
+
+    # Git keeps the worktree administration directory and inode during
+    # a move. A different clone or a replacement checkout must never inherit it.
+    repo = root / "store"
+    original = root / "before"
+    managed = home / ".cradle"
+    after = managed / "worktrees/store"
+    profile = managed / "profiles/store"
+    def git(*args):
+        return sp.check_output(["/usr/bin/git", "-C", repo, *args], text=True).strip()
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "--allow-empty", "-qm", "example")
+    git("worktree", "add", "-qb", "feature", original)
+    legacy = pathlib.Path(sp.check_output(
+        [exe, "--profile-path", original], env={"HOME": str(home)}, text=True
+    ).strip())
+    legacy.mkdir(parents=True, mode=0o700)
+    (legacy / "compose.yaml").write_text("services: {web: {image: example, ports: ['80']}}")
+    old = bridge("--discover", original)
+    admin = pathlib.Path(git("-C", original, "rev-parse", "--absolute-git-dir"))
+    md = admin.stat()
+    identity = hashlib.sha256(
+        f'"{original}"|"{repo / ".git"}"|"{admin}"|{md.st_dev}|{md.st_ino}'.encode()
+    ).hexdigest()
+    record = dict(name="store", original=str(original), identity=identity,
+                  device=original.stat().st_dev, inode=original.stat().st_ino)
+    for folder in (managed, profile.parent, after.parent):
+        folder.mkdir(mode=0o700)
+    git("worktree", "move", original, after)
+    legacy.rename(profile)
+    binding = legacy.with_suffix(".home")
+    binding.write_text(json.dumps(record))
+    marker = profile / ".repository"
+    marker.write_text(legacy.name)
+    saved = bridge("--discover", after)
+    assert old["id"] == saved["id"] and old["host"] == saved["host"]
+    assert old["approval"] != saved["approval"] and saved["root"] == str(after)
+    marker.write_text("different")
+    bridge("--discover", after, fail="uniquely match")
+    marker.write_text(legacy.name)
+    binding.write_text(json.dumps(dict(record, inode=0)))
+    bridge("--discover", after, fail="managed checkout changed")
+    binding.write_text(json.dumps(dict(record, identity="0" * 64)))
+    bridge("--discover", after, fail="original Git worktree identity")
+    binding.unlink()
+    bridge("--discover", after, fail="Missing managed worktree registration")
 
     def install():
         for client in ["codex", "claude"]:
