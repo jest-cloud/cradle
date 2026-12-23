@@ -13,16 +13,24 @@ if [[ -f "$root/.git" ]]; then
 else
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 fi
-tools/build-rust.sh
+if [[ -z "${CRADLE_SERIAL_PID:-}" ]]; then
+  exec tools/serial tools/build-mac.sh "$@"
+fi
+case "${1:-dev}" in
+  dev) output=debug ;;
+  --release) output=release ;;
+  *) echo 'Usage: tools/build-mac.sh [--release]' >&2; exit 2 ;;
+esac
+tools/build-rust.sh "$@"
 app="$root/dist/Cradle Build.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Keep the MCP launch path stable across app updates, even while clients run.
 bridge=$(mktemp "$root/dist/devstack.XXXXXXXX")
-install -m 755 "$CARGO_TARGET_DIR/release/devstack-mcp" "$bridge"
+install -m 755 "$CARGO_TARGET_DIR/$output/devstack-mcp" "$bridge"
 /usr/bin/codesign --force --sign - "$bridge"
 /usr/bin/codesign --verify --strict "$bridge"
 mv "$bridge" "$root/dist/devstack-mcp"
-install -m 755 "$CARGO_TARGET_DIR/release/cradle-build" "$app/Contents/MacOS/cradle-build"
+install -m 755 "$CARGO_TARGET_DIR/$output/cradle-build" "$app/Contents/MacOS/cradle-build"
 install -m 644 apps/cradle-build/macos/Info.plist "$app/Contents/"
 if [[ -f "$root/.git" ]]; then
   # Launch Services, the Dock and WebKit identify apps by bundle ID.

@@ -87,7 +87,9 @@ The built-in test uses embedded configurations, path changes and Compose models.
 | [docs](docs/Engineering.md) and [results](results/README.md) | Guides, engineering design, recordings and raw measurements |
 | [tools](tools) | Building, packaging and tests |
 
-## Develop Cradle in parallel
+<a id="develop-cradle-in-parallel"></a>
+
+## Develop Cradle in linked worktrees
 
 Keep the primary checkout on `main` as the host. In **Projects → Worktrees**, expand **Cradle builds** under the host repository to manage Cradle itself, including stopped builds. Unbuilt and unapproved worktrees are read only. Start a trusted build once with `tools/worktree start` to allow the host to manage it.
 
@@ -102,7 +104,18 @@ done
 tools/worktree list
 ```
 
-Give each coding session its own checkout. From inside that checkout, run **`tools/worktree rebuild`** after edits to compile, sign and restart just that app and manager. Use `tools/worktree status`, `show`, `stop`, `start` or `restart` to control the installed build. The host accepts the same actions with a checkout path, for example `tools/worktree show ../cradle-engine`. Refresh **Projects** after CLI changes. Choose **All environments** on a build to add a checkout to that manager or put its environments to sleep before stopping or restarting it.
+Use a separate checkout for each branch and work on one Cradle task at a time. From inside the checkout, run **`tools/worktree rebuild`** after edits to compile, sign and restart just that app and manager. Use `tools/worktree status`, `show`, `stop`, `start` or `restart` to control the installed build. The host accepts the same actions with a checkout path, for example `tools/worktree show ../cradle-engine`. Refresh **Projects** after CLI changes. Choose **All environments** on a build to add a checkout to that manager or put its environments to sleep before stopping or restarting it.
+
+The first local build compiles dependencies. Later builds reuse Cargo’s incremental development artifacts in that checkout’s `target/debug`. The local script defaults to two Cargo jobs. Set `CARGO_BUILD_JOBS=1` on a busy Mac. Both the app and helper are signed locally and the Linux fixture is still embedded. For a final optimized local build, run `tools/build-mac.sh --release`. Packaging always builds the release profile.
+
+Build, rebuild and packaging commands share a nonblocking lock across the repository’s worktrees. If one is busy, let it finish. For manual Cargo or VM checks, run one command at a time from the checkout root with the same guard.
+
+```sh
+tools/serial cargo test --locked -p devstack-mcp compose::syntax
+tools/serial python3 tools/test-any-stack.py --only shared
+```
+
+Use a focused test during edits. Save the VM example and full checks below for final verification. Commands outside this wrapper cannot participate in the repository lock. The guard also checks for existing Cargo locks in the selected target directory.
 
 Each worktree has its own `target/`, signed bundle ID, manager socket, database and engine storage under `dist/state/`. Development environments use separate loopback ports. The host owns client registrations, skills and trust changes. These are trusted native processes running as your Mac user. Keep the checkout paths short enough for macOS Unix sockets. The native app controls run through the desktop and `tools/worktree`. The devstack MCP tools still manage development environments.
 
@@ -115,9 +128,9 @@ To check isolation, run `python3 tools/test-worktrees.py ../cradle-desktop ../cr
 The tested machine used Apple silicon, Rust 1.100.0 and macOS development tools. The deployment target is macOS 15. A local build is ad hoc signed. The app on [cradlebuild.com](https://cradlebuild.com) is built from this repository, signed with a Developer ID and notarized by Apple. To build that packaged app yourself, run `tools/package-mac.sh`.
 
 ```sh
-tools/build-mac.sh
-cargo test --workspace --locked --release
-cargo clippy --workspace --all-targets --locked --release -- -D warnings
+tools/build-mac.sh --release
+tools/serial cargo test --workspace --locked --release
+tools/serial cargo clippy --workspace --all-targets --locked --release -- -D warnings
 "dist/Cradle Build.app/Contents/MacOS/cradle-build" --ui-test
 ```
 

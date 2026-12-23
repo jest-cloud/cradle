@@ -6,19 +6,22 @@ Bug reports, fixes and focused features are welcome. Open an issue first for a l
 
 You need a Mac with Apple silicon, macOS 15 or newer, Rust 1.100.0 and the Xcode command line tools. The contract checks need Python 3.11 or newer.
 
-[Build and verify](README.md#build-and-verify) has the build commands. To work on several branches at once, see [parallel development](README.md#develop-cradle-in-parallel).
+[Build and verify](README.md#build-and-verify) has the build commands. For separate branches, see [development in linked worktrees](README.md#develop-cradle-in-linked-worktrees).
 
 ## Check your change
+
+During development, run focused tests for the edited code. For example, `tools/serial cargo test --locked -p devstack-mcp compose::syntax` exercises the Compose parser. Before submitting, run the applicable checks below one at a time.
 
 | You changed | Run |
 | --- | --- |
 | Rust | `cargo fmt --all --check`, then the clippy and test commands in [Build and verify](README.md#build-and-verify) |
 | The Mac interface | `tools/build-mac.sh`, then `"dist/Cradle Build.app/Contents/MacOS/cradle-build" --ui-test` |
+| Local build scripts | `python3 tools/test-serial.py`, then build and restart a linked checkout with `tools/worktree rebuild` |
 | Packaging | `tools/package-mac.sh`, then `python3 tools/test-installed.py build/release-0.1.1/Cradle.app` |
 | Rust dependencies | `python3 tools/notices.py` to refresh the third-party notices |
 | The contract, skills or docs | `python3 tools/test.py`. Regenerate the contract with `python3 tools/contracts.py` |
 
-CI runs these on every pull request. The check named `required` passes when all of them do. Tests that need a virtual machine, local HTTPS trust or real client apps don't run in CI. If your change touches those parts, say in the pull request what you ran on a Mac.
+CI runs the build, interface, packaging, Rust and contract checks on every pull request. The check named `required` passes when all of them do. Tests that need a virtual machine, local HTTPS trust or real client apps don't run in CI. If your change touches those parts, say in the pull request what you ran on a Mac.
 
 ## Pull requests
 

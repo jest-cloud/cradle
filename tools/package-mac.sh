@@ -20,7 +20,10 @@ flags=(--force --sign "$sign")
 [[ "$sign" == - ]] || flags+=(--options runtime --timestamp)
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
-CRADLE_VERSION=$version CRADLE_BUILD=$build tools/build-rust.sh
+if [[ -z "${CRADLE_SERIAL_PID:-}" ]]; then
+  exec tools/serial tools/package-mac.sh "$@"
+fi
+CRADLE_VERSION=$version CRADLE_BUILD=$build tools/build-rust.sh --release
 
 out="$root/build/release-$version"
 app="$out/Cradle.app"
