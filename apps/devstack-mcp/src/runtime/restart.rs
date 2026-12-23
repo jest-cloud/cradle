@@ -70,10 +70,7 @@ pub(super) fn check_disk(root: &Path, booted: bool) -> Result<()> {
 // A live dmx daemon holds daemon.lock for its lifetime. Any doubt about
 // ownership, the original disk or either endpoint leaves both paths alone.
 pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
-    use std::os::unix::{
-        fs::{FileTypeExt, OpenOptionsExt},
-        net::UnixStream,
-    };
+    use std::os::unix::fs::OpenOptionsExt;
     let engine = root.join("engine");
     if !root.join("engine-disk").try_exists()? || !Machine::active(&engine)? {
         return Ok(());
@@ -91,8 +88,17 @@ pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
+    let result = clear_orphans(root, &engine, dir.uid());
+    // Forked children can briefly retain an open descriptor until exec.
+    // Release the lock explicitly before the manager tries to boot dmx.
+    lock.unlock()?;
+    result
+}
+
+fn clear_orphans(root: &Path, engine: &Path, uid: u32) -> Result<()> {
+    use std::os::unix::{fs::FileTypeExt, net::UnixStream};
     check_disk(root, false)?;
-    Machine::check_storage(&engine)?;
+    Machine::check_storage(engine)?;
     let mut stale = Vec::new();
     for name in ["dmx.sock", "docker.sock"] {
         let path = engine.join(name);
@@ -101,7 +107,7 @@ pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         };
-        ensure!(m.file_type().is_socket() && m.uid() == dir.uid() && m.nlink() == 1);
+        ensure!(m.file_type().is_socket() && m.uid() == uid && m.nlink() == 1);
         ensure!(
             UnixStream::connect(&path)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
@@ -515,10 +521,26 @@ mod tests {
         assert!(recover_sockets(root).is_err());
         assert!(control.exists() && docker.exists());
         drop(live);
+        // Other tests spawn processes concurrently. A fork can hold
+        // a copy of a listener until exec even after we close our handle.
+        for path in [&control, &docker] {
+            let mut attempts = 0;
+            loop {
+                match std::os::unix::net::UnixStream::connect(path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => break,
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => {
+                        attempts += 1;
+                        ensure!(attempts < 50, "Fixture listener is still open");
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
+            }
+        }
         lock.try_lock()?;
         recover_sockets(root)?;
         assert!(control.exists() && docker.exists());
-        drop(lock);
+        lock.unlock()?;
         recover_sockets(root)?;
         assert!(!control.exists() && !docker.exists());
         recover_sockets(root)?;
