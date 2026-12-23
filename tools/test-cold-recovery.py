@@ -124,9 +124,8 @@ def stop_vm(lab, *, live=False):
     assert engine.resolve() == engine and (engine / "docker.sock").is_socket()
     pid = int((engine / "lighter.pid").read_text())
     assert pid > 1
-    # A restart may have unpacked another launcher into this same engine.
-    launcher = next(engine.glob("cradle-pilot-*/lighter-*/bin/lighter"))
-    assert launcher.resolve().is_relative_to(engine)
+    (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
+    assert launcher.resolve().is_relative_to(engine.parent / "cache")
     sp.run(
         [launcher, "stop"],
         cwd=lab.root,
@@ -180,12 +179,15 @@ def exercise(lab, cli):
     marker, code = compose["probe"](url)
     assert url.startswith("https://") and code == "200" and len(marker) == 36
     original = bindings(lab, cli)
+    (launcher,) = (lab.state / "cache").glob("lighter-*/bin/lighter")
+    installed = launcher.stat().st_ino
     lab.bridge("--timed-pin", env_id, "30")
     review = client.call("handoff", lease_id=job["lease_id"], request_id=fresh())
     assert review["urls"] == [url]
 
     def protected():
         row = lab.listed()[str(app)]
+        assert launcher.stat().st_ino == installed
         assert row["id"] == env_id and row["pinned"] and row["held"]
         assert row["leases"] == 1
         assert row["holders"] == [{"client": "codex", "until": job["expires_at"]}]

@@ -1,6 +1,6 @@
 //! Only the desktop can request runtime setup. Discover local endpoint names
 //! without executing project code, connecting to them or changing Docker config.
-use crate::project::{atomic, hash, private_dir};
+use crate::project::{atomic, private_dir};
 use anyhow::{Context, Result, ensure};
 use cradle_engine::machine::{self, Machine};
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ pub fn readiness(state: &Path) -> Value {
 pub fn verify(path: &Path, digest: &str) -> Result<()> {
     let meta = path.symlink_metadata()?;
     ensure!(
-        meta.is_file() && meta.len() <= 150_000_000 && hash(fs::read(path)?) == digest,
+        meta.is_file() && meta.len() <= 150_000_000 && machine::file_sha256(path)? == digest,
         "Unexpected runtime file. Use the original Apple silicon release."
     );
     Ok(())
@@ -180,26 +180,29 @@ pub async fn setup(state: &Path, mode: &str, archive: Option<&Path>) -> Result<V
     let engine = staging.path().join("engine");
     private_dir(&temp)?;
     private_dir(&engine)?;
-    let file = temp.join("lighter.tgz");
+    let file = if mode == "check" { &cache } else { &temp }.join("lighter.tgz");
     match (mode, archive) {
         ("download", None) => download(machine::RELEASE, &file, machine::DIGEST)?,
         ("local", Some(source)) => {
             verify(source, machine::DIGEST)?;
             fs::copy(source, &file)?;
+            verify(&file, machine::DIGEST)?;
         }
-        ("check", None) => {
-            fs::copy(cache.join("lighter.tgz"), &file)?;
-        }
+        ("check", None) => verify(&file, machine::DIGEST)?,
         _ => anyhow::bail!("Choose a supported runtime setup method."),
     }
-    verify(&file, machine::DIGEST)?;
     let tools = stage_tools(&cache, &temp, mode != "check")?;
     // Managed checks the pinned digest, Apple signatures, guest settings and
     // inventory before returning. Its socket and disk exist only in staging.
     let limits = crate::admission::Limits::read(state)?;
-    let vm =
-        Machine::managed_with_resources(Some(&file), engine, limits.engine_mib, limits.engine_cpus)
-            .await?;
+    let vm = Machine::managed_in_cache(
+        Some(&file),
+        engine,
+        limits.engine_mib,
+        limits.engine_cpus,
+        Some(&cache),
+    )
+    .await?;
     let version = vm
         .engine(&["version", "--format", "{{.Server.Version}}"])
         .await?;

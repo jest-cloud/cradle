@@ -269,7 +269,7 @@ def run(root):
             daemon.terminate()
             daemon.wait(20)
         if socket.exists():
-            launcher = next(socket.parent.glob("cradle-pilot-*/lighter-*/bin/lighter"))
+            (launcher,) = (socket.parents[1] / "cache").glob("lighter-*/bin/lighter")
             sp.run(
                 [launcher, "stop"],
                 cwd=root,

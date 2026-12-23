@@ -19,9 +19,11 @@ Open **Projects → Containers** and choose a repository. Scroll the table, filt
 On a Mac with Apple silicon, open **Show Cradle → Projects → Settings**. New managers open Settings when the runtime is missing.
 
 1. Choose **Set up Lighter** for the free download or **Use local archive** for an existing copy of [Lighter 0.13.11 for Apple silicon](https://github.com/fieldwork-ai/lighter/releases/tag/v0.13.11). Review the download sources. **Cancel** leaves the cache unchanged.
-2. Confirm installation. If needed, Cradle downloads the [Docker command line client](https://download.docker.com/mac/static/stable/aarch64/) and mkcert 1.4.4 into this manager’s private cache. It verifies pinned checksums and Lighter’s Apple signatures, starts an empty test VM, reads the Docker server version and shuts down that VM. **Check readiness** repeats the test from the cache.
+2. Confirm installation. If needed, Cradle downloads the [Docker command line client](https://download.docker.com/mac/static/stable/aarch64/) and mkcert 1.4.4 into this manager’s private cache. Cradle verifies the download, unpacks Lighter once for this version, checks the Apple signatures and guest files, then tests Docker in a temporary VM. **Check readiness** repeats the test using the installed files.
 3. Check the private socket address and the Docker version from the last successful test. **Other local contexts** lists detected local Docker sockets for reference. Cradle requires an isolated Lighter VM and keeps existing Docker contexts and services untouched.
 4. On the host, approve **Set up HTTPS** separately if needed. Each linked Cradle build has its own runtime cache. The primary installation controls HTTPS trust and client connections.
+
+Each manager keeps its own Lighter installation separate from your VM disk. Older installations unpack the cached archive on the first start or reconnect. Subsequent starts verify and reuse those files. Cradle keeps the archive for offline repair. If the installed files are damaged while the engine is running, stop the engine before repairing them with **Check readiness**.
 
 For offline use, run each environment once while connected so that images and dependencies are cached. A new image, changed dependency or network-dependent application can still require connectivity.
 

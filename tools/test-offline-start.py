@@ -23,6 +23,7 @@ OFFLINE = [
     """(version 1)
 (allow default)
 (deny network-outbound (remote ip "*:*"))
+(deny process-exec (literal "/usr/bin/tar") (literal "/usr/bin/bsdtar"))
 (allow network-outbound (remote ip "localhost:*"))""",
 ]
 
@@ -119,8 +120,13 @@ assert sock.connect_ex(("192.0.2.1",59999))==errno.EPERM""",
                 daemon.wait(30)
 
     try:
+        # Older installations start with just the archive. Migrate on
+        # first use and reuse the same files across a complete cold start.
         first = exercise([])
+        (cli,) = (state / "cache").glob("lighter-*/bin/lighter")
+        original = cli.stat().st_ino
         assert first == exercise(OFFLINE)
+        assert cli.stat().st_ino == original
     finally:
         sentinel.close()
     assert not (state / "engine/docker.sock").exists()

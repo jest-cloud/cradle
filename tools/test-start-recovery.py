@@ -825,7 +825,7 @@ def run(
             daemon.wait(20)
         if socket.exists():
             # Only this disposable test's verified launcher and engine.
-            launcher = next(engine.glob("cradle-pilot-*/lighter-*/bin/lighter"))
+            (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
             sp.run(
                 [launcher, "stop"],
                 cwd=root,

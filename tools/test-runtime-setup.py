@@ -127,8 +127,37 @@ def run():
             )
         assert result["ok"] and result["version"]
         assert target.is_file() and target.stat().st_size == args.archive.stat().st_size
+        (runtime,) = target.parent.glob("lighter-*")
+        cli = runtime / "bin/lighter"
+        image = runtime / "share/lighter/rootfs.ext4"
+        kernel = runtime / "share/lighter/Image"
+        original = (cli.stat().st_ino, image.stat().st_ino)
+        # A fresh readiness VM must reuse the original installation. Deny
+        # extraction in the child so re-extracting to a throwaway path fails too.
+        original_command = command
+        profile = HIDE_TOOLS if args.fresh else "(version 1)(allow default)"
+        profile += '(deny process-exec (literal "/usr/bin/tar") (literal "/usr/bin/bsdtar"))'
+        command = ["/usr/bin/sandbox-exec", "-p", profile, exe]
+        blocked = subprocess.run(
+            [*command[:-1], "/usr/bin/tar", "--version"], capture_output=True
+        )
+        assert blocked.returncode != 0, "Sandbox did not block extraction"
         checked = call("--setup-runtime", "check", "--confirmed-in-desktop")
         assert checked == result
+        assert (cli.stat().st_ino, image.stat().st_ino) == original
+        command = original_command
+        print("Second readiness check reused the verified runtime without tar")
+        # Change a guest file outside the signed app. Checking the CLI and
+        # bundle alone would miss this. Repair from the original local archive.
+        with kernel.open("r+b") as out:
+            first = out.read(1)
+            out.seek(0)
+            out.write(bytes([first[0] ^ 1]))
+        assert call("--setup-runtime", "check", "--confirmed-in-desktop") == result
+        with kernel.open("rb") as repaired:
+            assert repaired.read(1) == first
+        assert image.stat().st_ino != original[1]
+        print("Repaired a modified guest kernel from the cached release")
         after = call("--https-status")["readiness"]
         assert after["runtime_cached"] and after["last_checked"] == result["version"]
         assert not (root / "state/engine").exists()

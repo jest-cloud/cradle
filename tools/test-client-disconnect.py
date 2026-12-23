@@ -300,7 +300,7 @@ def exercise(binary, root, stopped, engines):
                 daemon.wait(30)
             engine = state / "engine"
             if (engine / "docker.sock").exists():
-                launcher = next(engine.glob("cradle-pilot-*/lighter-*/bin/lighter"))
+                (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
                 sp.run(
                     [launcher, "stop"],
                     cwd=root,

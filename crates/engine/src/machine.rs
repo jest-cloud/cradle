@@ -1,6 +1,8 @@
-//! A disposable instance of Lighter, isolated even from the user's Docker
-//! configuration. A fresh VM per container test is intentional for the lab.
+//! Managed VMs reuse a verified Lighter installation. Each launcher still
+//! has private temporary tools and an isolated Docker configuration.
+mod release;
 use anyhow::{Context, Result, bail, ensure};
+pub use release::file_sha256;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -13,7 +15,7 @@ use tokio::time::{sleep, timeout};
 const GUEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.tar"));
 pub const RELEASE: &str = "https://github.com/fieldwork-ai/lighter/releases/download/v0.13.11/lighter-0.13.11-arm64.tar.gz";
 pub const DIGEST: &str = "8e0113ebd97ee8c8cbdcfd7bc5993a3cf7f4eadd6d683116c35270f4d07bd9ef";
-const LIGHTER: &str = "lighter-0.13.11/bin/lighter";
+
 pub const DEFAULT_MANAGED_MIB: u64 = 7168;
 pub const DEFAULT_MANAGED_CPUS: u64 = 5;
 
@@ -28,7 +30,6 @@ pub fn max_managed_cpus() -> u64 {
 const DISK_GIB: u64 = 64;
 pub const MIN_MANAGED_MIB: u64 = 4096;
 pub const MAX_MANAGED_MIB: u64 = 16384;
-const BUNDLE: &str = "lighter-0.13.11/share/lighter/lighter.app";
 const DOCKER: &str = "/opt/homebrew/bin/docker";
 const PREFIX: &str = "cradle-pilot";
 
@@ -67,6 +68,7 @@ pub struct Machine {
     dir: Option<TempDir>,
     storage: Option<PathBuf>,
     docker: PathBuf,
+    lighter: PathBuf,
     pub volume: std::sync::Mutex<Option<u32>>,
     started: bool,
 }
@@ -176,7 +178,7 @@ impl Machine {
     }
     fn lighter(&self, args: &[&str]) -> Result<String> {
         use std::os::unix::process::CommandExt;
-        let mut command = self.command(&self.base().join(LIGHTER));
+        let mut command = self.command(&self.lighter);
         // Scope disk and configuration permissions to the launching child.
         // Engine callers outside the daemon may have a permissive umask.
         // SAFETY: umask is async-signal-safe and touches only the child.
@@ -233,7 +235,7 @@ impl Machine {
     /// Set the VM's clock from the Mac's. It stands still while the Mac sleeps,
     /// which breaks live reload, sign-in tokens and certificates.
     pub async fn set_clock(&self) -> Result<()> {
-        let mut cmd = tokio::process::Command::from(self.command(&self.base().join(LIGHTER)));
+        let mut cmd = tokio::process::Command::from(self.command(&self.lighter));
         let run = cmd.kill_on_drop(true).arg("resync").output();
         let out = timeout(Duration::from_secs(10), run)
             .await
@@ -264,62 +266,7 @@ impl Machine {
         .context("private engine timed out")??;
         checked(out, "Docker CLI")
     }
-    async fn prepare(
-        &mut self,
-        cached: Option<&Path>,
-        lab: bool,
-        resources: Option<(u64, u64)>,
-    ) -> Result<()> {
-        for folder in ["home", "tmp", "docker", "vm"] {
-            std::fs::create_dir(self.base().join(folder))?;
-        }
-        let archive = self.base().join("release.tar.gz");
-        match cached {
-            Some(local) => {
-                std::fs::copy(local, &archive)?;
-            }
-            None => {
-                self.run(
-                    "/usr/bin/curl",
-                    &[
-                        "-q",
-                        "-fsSL",
-                        "--proto",
-                        "=https",
-                        "--proto-redir",
-                        "=https",
-                        "--max-time",
-                        "150",
-                        "--connect-timeout",
-                        "15",
-                        "--max-filesize",
-                        "150000000",
-                        "--output",
-                        "release.tar.gz",
-                        RELEASE,
-                    ],
-                )?;
-            }
-        }
-        let digest = self.run("/usr/bin/shasum", &["-a", "256", "release.tar.gz"])?;
-        ensure!(
-            digest.split_whitespace().next() == Some(DIGEST),
-            "Unexpected release checksum"
-        );
-        // The signed release includes a mostly empty 2 GiB guest filesystem.
-        // Preserve holes in zero-filled regions, including during reconnect
-        // when the previous image is still on disk.
-        self.run("/usr/bin/tar", &["-xSzf", "release.tar.gz"])?;
-        std::fs::remove_file(archive)?;
-        for (item, identifier) in [(LIGHTER, "lighter"), (BUNDLE, "dev.lighter.machine")] {
-            let policy = format!(
-                "=anchor apple generic and identifier \"{identifier}\" and certificate leaf[subject.OU] = \"N7N6BNF95K\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-            );
-            self.run(
-                "/usr/bin/codesign",
-                &["--verify", "--deep", "--strict", "-R", &policy, item],
-            )?;
-        }
+    async fn prepare(&mut self, lab: bool, resources: Option<(u64, u64)>) -> Result<()> {
         // Reconnection only verifies the existing configuration. In particular,
         // never rewrite a live VM's memory ceiling or synthesize lost settings.
         let Some((memory_mib, cpus)) = resources else {
@@ -416,11 +363,11 @@ impl Machine {
             GUEST.len() >= 1024,
             "The Linux fixture is missing. Use the packaged Cradle Build app."
         );
-        Self::launch(cached, true, None, Some((4096, 3))).await
+        Self::launch(cached, None, true, None, Some((4096, 3))).await
     }
     /// Production source is never mounted. The caller supplies a filtered snapshot.
     pub async fn project(cached: Option<&Path>) -> Result<Self> {
-        Self::launch(cached, false, None, Some((4096, 3))).await
+        Self::launch(cached, None, false, None, Some((4096, 3))).await
     }
     /// The runtime retains locked images and project-scoped volumes on disk.
     /// Lighter and the temporary tools still exit after the last consumer sleeps.
@@ -471,6 +418,18 @@ impl Machine {
         memory_mib: u64,
         cpus: u64,
     ) -> Result<Self> {
+        Self::managed_in_cache(cached, storage, memory_mib, cpus, None).await
+    }
+
+    /// Setup tests a disposable disk and staged tools against the same
+    /// installation that the manager will use after the check succeeds.
+    pub async fn managed_in_cache(
+        cached: Option<&Path>,
+        storage: PathBuf,
+        memory_mib: u64,
+        cpus: u64,
+        install_cache: Option<&Path>,
+    ) -> Result<Self> {
         ensure!(
             (1..=max_managed_cpus()).contains(&cpus),
             "Invalid engine CPU count"
@@ -480,20 +439,27 @@ impl Machine {
             "Choose an engine memory limit of {MIN_MANAGED_MIB}–{MAX_MANAGED_MIB} MiB."
         );
         ensure!(!Self::active(&storage)?, "Managed VM already active");
-        Self::launch(cached, false, Some(storage), Some((memory_mib, cpus))).await
+        Self::launch(
+            cached,
+            install_cache,
+            false,
+            Some(storage),
+            Some((memory_mib, cpus)),
+        )
+        .await
     }
     /// Prepare the verified CLI without starting or taking ownership of a VM.
     /// Only the manager can authorize shutdown after checking its complete inventory.
     pub async fn reconnect(cached: Option<&Path>, storage: PathBuf) -> Result<Self> {
         ensure!(storage.join("config.json").is_file() && storage.join("docker.sock").exists());
-        Self::launch(cached, false, Some(storage), None).await
+        Self::launch(cached, None, false, Some(storage), None).await
     }
     /// Boot a known disk for inspection, without changing its configuration or
     /// requiring an empty Docker inventory. Only the manager with a matching
     /// journal may authorize an existing container to run.
     pub async fn resume(cached: &Path, storage: PathBuf) -> Result<Self> {
         ensure!(!Self::active(&storage)? && storage.join("data.img").symlink_metadata()?.is_file());
-        let mut vm = Self::launch(Some(cached), false, Some(storage), None).await?;
+        let mut vm = Self::launch(Some(cached), None, false, Some(storage), None).await?;
         let dir = vm.storage();
         ensure!(!Self::active(&dir)? && dir.join("data.img").symlink_metadata()?.is_file());
         vm.lighter(&["start", "--timeout", "65"])?;
@@ -535,6 +501,7 @@ impl Machine {
     }
     async fn launch(
         cached: Option<&Path>,
+        install_cache: Option<&Path>,
         lab: bool,
         storage: Option<PathBuf>,
         resources: Option<(u64, u64)>,
@@ -549,13 +516,26 @@ impl Machine {
             dir: Some(dir),
             storage,
             docker,
+            lighter: PathBuf::new(),
             started: false,
             volume: std::sync::Mutex::new(None),
         };
         if vm.storage.is_some() {
             std::fs::write(vm.base().join(".cradle-launcher"), DIGEST)?;
         }
-        vm.prepare(cached, lab, resources).await?;
+        for folder in ["home", "tmp", "docker", "vm"] {
+            std::fs::create_dir(vm.base().join(folder))?;
+        }
+        // Installation, signature checks and reading the guest image must
+        // leave the async workers free to serve requests for other projects.
+        let archive = cached.map(Path::to_owned);
+        let cache = install_cache.map(Path::to_owned);
+        let mut vm = tokio::task::spawn_blocking(move || {
+            vm.lighter = vm.release(archive.as_deref(), cache.as_deref())?;
+            anyhow::Ok(vm)
+        })
+        .await??;
+        vm.prepare(lab, resources).await?;
         Ok(vm)
     }
     fn stop_vm(&mut self) -> Result<()> {

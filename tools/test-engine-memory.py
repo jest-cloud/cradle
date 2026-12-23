@@ -51,8 +51,8 @@ def guest_memory(lab, expected, cpus):
     assert config["cpus"] == cpus
     assert config["memory_mib"] == expected and config["shares"] == []
     assert config["resources"] == "cooperative"
-    launcher = next(engine.glob("cradle-pilot-*/lighter-*/bin/lighter"))
-    assert launcher.resolve().is_relative_to(engine)
+    (launcher,) = (engine.parent / "cache").glob("lighter-*/bin/lighter")
+    assert launcher.resolve().is_relative_to(engine.parent / "cache")
 
     def lighter(action):
         return sp.check_output(
@@ -147,8 +147,7 @@ def exercise(lab):
     assert cold["additional_mib"] == 1400 + 512, cold["placements"]
     assert not status()["engine_active"], "Planning started the VM"
 
-    # Resize with a small project first. Lighter needs free space to stage a
-    # verified launcher on every cold boot.
+    # Start with a small project to exercise resizing on the same disk.
     probe = lab.root / "probe"
     agents["compose"](probe)
     manifest = probe / "cradle.toml"

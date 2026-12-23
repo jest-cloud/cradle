@@ -13,6 +13,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 libc.workspace = true
+ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
