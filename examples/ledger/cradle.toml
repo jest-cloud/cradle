@@ -15,7 +15,8 @@ scope = "project"
 state = "stateless"
 ready = "GET /"
 port = 80
-estimate_mib = 32
+# A cold Node process and its HTTP probe share this limit.
+estimate_mib = 128
 
 [services.pdf]
 scope = "machine"

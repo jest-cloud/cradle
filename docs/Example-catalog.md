@@ -8,11 +8,11 @@ These are modeled allocations from [the catalog](../examples/machine.toml), [Led
 
 | Event, in order | Newly started services | Additional MiB | Running count |
 |---|---|---:|---:|
-| Ledger main opens | Web, API, assets, renderer, database, cache | 1,408 | 6 |
+| Ledger main opens | Web, API, assets, renderer, database, cache | 1,504 | 6 |
 | Letters opens | Letters web, reusing the renderer | 320 | 7 |
 | Ledger invoices changes PDF | Web, API and private renderer | 896 | 10 |
 | Invoices sleeps | Its three private containers stop | −896 | 7 |
-| Main sleeps and grace expires | Ledger web, API, assets, database and cache stop | −1,280 | 2 |
+| Main sleeps and grace expires | Ledger web, API, assets, database and cache stop | −1,376 | 2 |
 | Letters sleeps and grace expires | Letters web and renderer stop | −448 | 0 |
 
 With no private renderer the third environment would add 768 MiB. If two agents open the same environment with an identical plan, they share its containers and receive separate leases. The count must stay unchanged when the first agent leaves.

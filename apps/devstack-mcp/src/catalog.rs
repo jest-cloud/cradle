@@ -494,7 +494,7 @@ mod tests {
         );
         assert!(l.shares_data() && !letters.shares_data());
         assert_eq!(l.rules.checks["smoke"].service, "api");
-        assert_eq!(l.cost.values().sum::<u64>(), 1408);
+        assert_eq!(l.cost.values().sum::<u64>(), 1504);
         assert_eq!(
             l.expand(&["pdf".into()]),
             BTreeSet::from(["api".into(), "web".into(), "pdf".into()])

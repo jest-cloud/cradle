@@ -61,7 +61,7 @@ def check_shortfall(app, plan, emit):
     # A plan is not a reservation. Lower the disposable manager's limit
     # before submitting it. The manager has no runtime to boot, even on a bug.
     assert not (app.state / "cache/dmx.tgz").exists()
-    assert plan["additional_mib"] == 1920
+    assert plan["additional_mib"] == 2016
     app.bridge("--limits", "4", "1024")
     try:
         before = host()
@@ -73,7 +73,7 @@ def check_shortfall(app, plan, emit):
         )
         after = host()
         assert (
-            "Needs 1920 MiB with 1024 MiB available. Short by 896 MiB."
+            "Needs 2016 MiB with 1024 MiB available. Short by 992 MiB."
             in denial["message"]
         )
         assert not (app.state / "engine/docker.sock").exists()
@@ -81,7 +81,7 @@ def check_shortfall(app, plan, emit):
             assert ("critical memory pressure" in denial["message"]) == (
                 after["pressure"] == 4
             )
-            emit({"start": "deny", "limit_mib": 1024, "shortfall_mib": 896, **after})
+            emit({"start": "deny", "limit_mib": 1024, "shortfall_mib": 992, **after})
         else:
             emit({"unstable": [before, after]})
     finally:

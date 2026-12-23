@@ -2204,8 +2204,12 @@ fn start_failure(reason: &str) -> &'static str {
         || reason.to_lowercase().contains("no space left on device")
     {
         "Insufficient disk space for the private engine. Free space and retry with at least 10 GiB available."
+    } else if reason.contains("Service ran out of memory during startup") {
+        "A service ran out of memory during startup. Check its mem_limit in Compose or estimate_mib in cradle.toml before retrying."
     } else if reason.contains("Compose healthcheck failed") {
         "A Compose service failed its readiness check. Check its CMD test and dependency."
+    } else if reason.contains("HTTP readiness failed") {
+        "A service failed its HTTP readiness check. Check its port, path and memory limit. The image needs curl, wget or Node."
     } else if reason.contains("It ended by itself") {
         "A service stopped by itself. If it should finish before another one starts, use condition: service_completed_successfully in that one's depends_on. Otherwise check its command."
     } else if reason.contains("A service that runs once") {
@@ -2239,6 +2243,13 @@ fn start_failure(reason: &str) -> &'static str {
 
 #[cfg(test)]
 mod diagnostics {
+    #[test]
+    fn http_readiness_failure_points_to_the_service_without_including_probe_output() {
+        let message = super::start_failure("HTTP readiness failed for assets. Private detail");
+        assert!(message.contains("HTTP readiness") && message.contains("memory limit"));
+        assert!(!message.contains("Private detail"));
+    }
+
     #[test]
     fn missing_or_changed_disk_explains_recovery_without_exposing_paths() {
         for reason in [

@@ -11,6 +11,22 @@ use std::time::{Duration, Instant};
 /// interval and retries decide first.
 const READY_WITHIN: Duration = Duration::from_secs(900);
 
+// A stopped service cannot become ready. Only report a memory failure
+// when the engine confirms it. An ordinary exit can have the same code.
+async fn probe_stopped(vm: &Machine, id: &str) -> Result<bool> {
+    let inspect = [
+        "inspect",
+        "-f",
+        "{{.State.Running}} {{.State.OOMKilled}}",
+        id,
+    ];
+    match vm.engine_timeout(&inspect, 4).await.as_deref() {
+        Ok("false true") => anyhow::bail!("Service ran out of memory during startup"),
+        Ok("false false") => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 async fn check_health<F: Future<Output = bool>>(
     vm: &Machine,
     cancelled: impl Fn() -> F,
@@ -31,21 +47,20 @@ async fn check_health<F: Future<Output = bool>>(
                 tokio::time::sleep(interval).await;
             }
             if cancelled().await {
-                return false;
+                return Ok(false);
             }
             if vm.engine_timeout(&cmd, timeout).await.is_ok() {
-                return true;
+                return Ok(true);
             }
-            // A service that has ended can't become healthy.
-            let running = ["inspect", "-f", "{{.State.Running}}", id];
-            if vm.engine(&running).await.is_ok_and(|v| v == "false") {
-                return false;
+            if probe_stopped(vm, id).await? {
+                return Ok(false);
             }
         }
-        false
+        Ok::<_, anyhow::Error>(false)
     })
     .await
-    .unwrap_or(false);
+    .unwrap_or(Ok(false))
+    .with_context(|| ServiceFailure(service.to_owned()))?;
     if !ready {
         return Err(anyhow::anyhow!("Compose healthcheck failed")
             .context(ServiceFailure(service.to_owned())));
@@ -94,20 +109,24 @@ async fn http_ready<F: Future<Output = bool>>(
                 ],
             ] {
                 if cancelled().await {
-                    return false;
+                    return Ok(false);
                 }
                 if vm.engine_timeout(&command, 4).await.is_ok() {
-                    return true;
+                    return Ok(true);
                 }
+            }
+            if probe_stopped(vm, id).await? {
+                return Ok(false);
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        false
+        Ok::<_, anyhow::Error>(false)
     };
     ensure!(
         tokio::time::timeout(*remaining, probe)
             .await
-            .unwrap_or(false),
+            .unwrap_or(Ok(false))
+            .with_context(|| ServiceFailure(name.to_owned()))?,
         "HTTP readiness failed for {name}. Verify the path and curl, wget or Node in the image."
     );
     *remaining = remaining.saturating_sub(started.elapsed());
