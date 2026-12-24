@@ -297,24 +297,13 @@ fn dropdown(details: &MenuItem, hosts: &[Host]) -> Result<Menu> {
     if crate::update::enabled() {
         let label = crate::update::available().map_or_else(
             || "Check for Updates…".to_owned(),
-            |r| format!("Update to Cradle {}…", r.version),
+            |r| format!("Download Cradle {}…", r.version),
         );
         menu.append(&MenuItem::with_id("update", label, true, None))?;
     }
     menu.append_items(&[
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(
-            "close",
-            "Quit Cradle and Keep Environments Running",
-            true,
-            None,
-        ),
-        &MenuItem::with_id(
-            "shutdown",
-            "Quit Cradle and Stop Primary Manager",
-            true,
-            None,
-        ),
+        &MenuItem::with_id("quit", "Quit Cradle", true, None),
     ])?;
     Ok(menu)
 }
@@ -384,6 +373,10 @@ impl StatusMenu {
         }
     }
 
+    pub(super) fn quitting(&self) {
+        self.details.set_text("Stopping environments…");
+    }
+
     pub(super) fn error(&self, message: &str) {
         self.details.set_text(format!(
             "⚠ {}",
@@ -433,6 +426,13 @@ pub(super) fn ui_test() -> Result<()> {
         ..Host::default()
     });
     let menu = dropdown(&details, &hosts)?;
+    let commands = menu.items();
+    let quit: Vec<_> = commands
+        .iter()
+        .filter_map(|item| item.as_menuitem())
+        .filter(|item| item.text().starts_with("Quit"))
+        .collect();
+    ensure!(quit.len() == 1 && quit[0].text() == "Quit Cradle" && quit[0].id().0 == "quit");
     let groups = menu
         .items()
         .into_iter()

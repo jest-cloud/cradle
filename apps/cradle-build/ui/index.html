@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<title>Cradle</title>
+<title>Cradle Build</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#172d2c;--gray:#56706e;--green:#006958;--glow:#c8f587;--line:#d4ded7;--sand:#f4f5ef;--paper:#fdfefb;--orange:#a64516;--mono:'SF Mono',Menlo,monospace}
@@ -17,8 +17,10 @@ button.bright{background:var(--glow);border-color:var(--glow)}
 header{background:var(--ink);color:var(--sand);height:65px}
 .shell{width:min(100% - 72px,1150px);margin:0 auto}
 .flex,.tools,.center{display:flex;align-items:center}.spread{justify-content:space-between}.tools{gap:9px}
-header .shell{height:100%}.logo{gap:10px;font-size:23px;font-weight:650;letter-spacing:-.8px}
-.logo b{color:var(--glow);font:11px var(--mono);letter-spacing:1px;border:1px solid #78957e;border-radius:5px;padding:3px 5px;margin-left:1px}
+header .shell{height:100%}.logo{white-space:nowrap;gap:10px;font-size:23px;font-weight:650;letter-spacing:-.8px}
+#appVersion:empty{display:none}
+#appVersion{color:var(--glow);font:12px var(--mono);letter-spacing:0;border:1px solid #78957e;border-radius:5px;padding:3px 5px;margin-left:1px}
+.utilities{justify-content:flex-end;flex-wrap:wrap;row-gap:2px}
 .utilities button{display:flex;align-items:center;gap:8px;padding:7px 11px;color:#eef6f1;background:transparent;border-color:#49635e;font-size:13px}
 .utilities button:hover{background:#2a4743;border-color:#8aa39a}
 .utilities svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -86,7 +88,7 @@ dialog{max-width:440px;padding:26px;border:1px solid var(--line);border-radius:1
 #retireConfirm .mono{margin:10px 0 16px;overflow-wrap:anywhere;font-size:13px}
 #retireConfirm .tools{justify-content:flex-end;gap:10px;margin-top:22px}
 #retireConfirm .kept{color:var(--ink);margin-bottom:6px;font-weight:600}
-dialog::backdrop{background:#081e1d70}#confirm p{margin:12px 0 20px}#confirm .tools{justify-content:flex-end}
+dialog::backdrop{background:#081e1d70}:is(#confirm,#updateReady) p{margin:12px 0 20px}:is(#confirm,#updateReady) .tools{justify-content:flex-end}
 .status{padding:40px 30px;margin:15% auto 0;text-align:center;max-width:620px}
 .wait{margin:0 auto 22px;width:34px;height:34px;border:3px solid #d6e3db;border-top-color:var(--green);border-radius:50%;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}
@@ -254,6 +256,8 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #unitDialog .status-text{color:var(--green);display:flex;align-items:center;gap:8px}
 #unitDialog .notice{color:var(--orange)}
 @media(max-width:960px){
+ .utilities{column-gap:5px}
+ .utilities button{font-size:12px;padding:5px 7px}
  #unitList .manage{width:121px}
  #unitList .owner{width:16%}
  .inventory-tools{gap:7px;flex-wrap:wrap}
@@ -271,7 +275,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
   <use href="#cradle-blade" transform="rotate(90 8 8)"/>
   <use href="#cradle-blade" transform="rotate(180 8 8)"/>
   <use href="#cradle-blade" transform="rotate(270 8 8)"/>
-</svg>Cradle <b>LAB</b></div>
+</svg>Cradle Build <span id="appVersion"></span></div>
 <div class="tools utilities" id="utilities" hidden>
  <button id="resumeSandbox" hidden></button>
  <button id="quickStop" hidden>Stop sandbox</button>
@@ -311,11 +315,6 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
  <p>Cradle checks the archive and Apple signatures, then starts and stops an empty test VM. Existing Docker contexts, running services and Keychain trust stay unchanged.</p>
  <div class="tools"><button id="skipRuntime" autofocus>Cancel</button><button id="acceptRuntime" class="primary">Install and check</button></div>
 </dialog>
-<dialog id="quitReview" aria-labelledby="quitTitle">
- <h2 id="quitTitle">Quit Cradle?</h2><p id="quitEffects"></p>
- <ul id="quitActive"></ul><p id="quitBlocker" class="notice"></p>
- <div class="tools"><button id="cancelQuit" autofocus>Keep Cradle open</button><button id="confirmQuit" class="primary">Quit Cradle</button></div>
-</dialog>
 <dialog id="sample" aria-labelledby="sampleTitle">
  <div class="flex spread">
   <div><h2 id="sampleTitle">Sample environment · Read only</h2>
@@ -347,6 +346,14 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 <p class="kept">Your files, Git history and saved data stay in place.</p>
 <p>Cradle will stop private services for this worktree and remove its entry, local URL and certificate.</p>
 <div class="tools"><button id="cancelRetire">Cancel</button><button class="primary" id="doRetire">Clean up</button></div>
+</dialog>
+<dialog id="updateReady" aria-labelledby="updateTitle" aria-describedby="updateDetail">
+ <h2 id="updateTitle"></h2>
+ <p id="updateDetail">The update has been downloaded and verified. Cradle will reopen after installation. Your environments will keep running.</p>
+ <form method="dialog" class="tools">
+  <button value="later" autofocus>Later</button>
+  <button value="install" class="primary">Install and Reopen</button>
+ </form>
 </dialog>
 <dialog id="confirm">
 <h2>Test in a temporary VM?</h2>
@@ -429,7 +436,7 @@ $('quickStop').onclick=()=>send('stop');
 $('offlineReport').onclick=showReport;
 $('offlineMemory').onclick=memory;
 function send(action){
- if(isStatic||busy||(live&&['study','run','containers'].includes(action)))return;
+ if(isStatic||busy||$('updateReady').open||(live&&['study','run','containers'].includes(action)))return;
  busy=true;
  unitPending=projectView==='containers'&&action.startsWith('project-')&&(action==='project-list'||action==='project-refresh'||action.includes('unit')||action.includes('diagnose-'));
  if(unitPending){
@@ -439,7 +446,11 @@ function send(action){
  }
  if(action==='project-approve'){projectView='worktrees';selectedRepo=el.dataset.configRoot||selectedRepo}
  if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
- if(action==='project-update'&&$('projectNote'))$('projectNote').textContent='Checking for a new version…';
+ if(action==='project-update'){
+  if($('projectNote'))$('projectNote').textContent='Checking for updates and downloading any new version…';
+  if($('project-update'))$('project-update').textContent='Checking for updates…';
+ }
+ if(action==='project-install-update'&&$('projectNote'))$('projectNote').textContent='Installing update…';
  if(action==='study'){
   el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Measuring dmx</h2><p id="sampleCount" style="margin:14px auto 20px">Preparing the temporary VM…</p>'+btn('interrupt','Cancel and clean up')+'</section>';
   $('interrupt').onclick=()=>{window.ipc.postMessage('cancel');$('interrupt').disabled=true;$('sampleCount').textContent='Stopping the temporary VM…'};
@@ -1216,9 +1227,9 @@ function agentsPanel(m){
 function appPanel(m){
  const app=m.app;
  if(!app?.installed)return '';
- const update=!app.updates?'':projectButton('update',app.available?'Update to '+escapeText(app.available):'Check for updates',app.available?'primary':'tool');
- return '<section class="panel pad"><div class="flex spread"><h3>Cradle '+escapeText(app.version)+'</h3><div class="tools">'+update+projectButton('uninstall','Uninstall','tool')+'</div></div>'+
-  (app.updates?'<p>Cradle installs a new version and reopens. Running environments stay up.</p>':'')+'</section>';
+ const update=!app.updates?'':projectButton('update',app.available?'Download '+escapeText(app.available):'Check for updates',app.available?'primary':'tool');
+ return '<section class="panel pad"><div class="flex spread"><h3>Cradle Build '+escapeText(app.version)+'</h3><div class="tools">'+update+projectButton('uninstall','Uninstall','tool')+'</div></div>'+
+  (app.updates?'<p>Cradle downloads and verifies new versions when you check. You choose when to install.</p>':'')+'</section>';
 }
 function settingsPanel(m){
  const trust=m.trust==='conflict'?'<p class="tip">Local signing identity changed. Check Keychain Access before enabling new environments.</p>':
@@ -1369,6 +1380,7 @@ function showPage(view,jump){
  }
 }
 function projects(m){
+ if(m.app?.version)$('appVersion').textContent='v'+m.app.version;
  const unitScroll=$('unitList')?.scrollTop||0;
  const expanded=new Set([...el.querySelectorAll('details[open]')].map(d=>d.id||d.closest('.project')?.id));
  const focused=document.activeElement?.id;
@@ -1584,7 +1596,13 @@ function keepReadings(m,previous){
  return m;
 }
 window.receive=message=>{
- if(message.kind==='quit-review'){reviewQuit(message);return}
+ if(message.kind==='update-ready'){
+  busy=false;
+  $('updateTitle').textContent='Install Cradle Build '+message.version+'?';
+  $('updateReady').returnValue='later';
+  $('updateReady').showModal();
+  return;
+ }
  if(message.kind==='progress'){
    if($('sampleCount'))$('sampleCount').textContent=message.samples<31?'Warming the steady service…':'Trial '+Math.min(5,1+Math.floor((message.samples-31)/100))+' of 5 · '+message.samples+' of 531 probes';
    return;
@@ -1633,6 +1651,7 @@ window.receive=message=>{
  }
  if(AUTOMATED)setTimeout(()=>selfTest(message),30);
 };
+$('updateReady').onclose=()=>send($('updateReady').returnValue==='install'?'project-install-update':'project-defer-update');
 $('cancel').onclick=()=>$('confirm').close();
 $('accept').onclick=()=>{$('confirm').close();send(pending)};
 function testProjectCards(){
@@ -1970,7 +1989,7 @@ function testSettingsAndLinks(){
  el.querySelector('[data-view="settings"]').click();
  const settings=el.querySelector('[data-page="settings"]');
  const packaged={version:'0.1.8',installed:true,updates:true,available:null};
- check(!appPanel({})&&!appPanel({app:{version:'0.1.0',installed:false}})&&appPanel({app:packaged}).includes('Check for updates')&&appPanel({app:{...packaged,available:'0.1.9'}}).includes('Update to 0.1.9'),'updates only in an installed app');
+ check(!appPanel({})&&!appPanel({app:{version:'0.1.0',installed:false}})&&appPanel({app:packaged}).includes('Check for updates')&&appPanel({app:{...packaged,available:'0.1.9'}}).includes('Download 0.1.9'),'updates only in an installed app');
  const page=available=>settingsPanel({...m,app:{...packaged,available}});
  check(page('0.1.9').startsWith(appPanel({app:{...packaged,available:'0.1.9'}}))&&page(null).endsWith(appPanel({app:packaged}))&&page('0.1.9').split('id="project-update"').length===2,'an available update comes first');
  check(!settings.hidden&&$('project-untrust')&&$('saveLimits')&&settings.textContent.includes('pdf · project')&&!settings.textContent.includes('secret'),'host settings and shared services');
@@ -2073,6 +2092,7 @@ function selfTest(m){
   switch(stage++){
    case 0:
     assert(m.kind==='projects'&&tab==='projects'&&!live&&!report&&!busy);
+    assert(m.app?.version&&$('appVersion').textContent==='v'+m.app.version&&$('appVersion').offsetWidth>0);
     $('openTools').click();
     assert($('developerTools').open&&!busy);
     $('toolSample').click();

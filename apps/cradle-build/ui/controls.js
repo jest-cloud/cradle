@@ -29,40 +29,8 @@ function reviewCancelStart(path,command,deliver=send){
  $('cancelStartReview').showModal();
 }
 
-// Menu requests only display the effects. Dismissing the dialog issues no IPC.
-function reviewQuit({items,stop_manager,sandbox},deliver=command=>window.ipc.postMessage(command)){
- const active=(items||[]).filter(p=>p.held||p.requests||p.job||!['stopped','sleeping','failed'].includes(p.state));
- const blocked=stop_manager&&(!items||active.length);
- $('quitEffects').textContent=(stop_manager?'Stop the primary manager. Sleeping links cannot wake until you reopen Cradle.':'Close the menu and dashboard. Environments and the primary manager will keep running.')+
-  (sandbox?' The temporary sandbox will stop.':'')+' Other Cradle builds will keep running.';
- $('quitActive').replaceChildren(...active.map(p=>{
-  const line=document.createElement('li');
-  line.textContent=p.root+' · '+[p.state,p.pinned&&'pinned',p.job,p.review_until&&'review',p.leases&&p.leases+' leases',p.requests&&'active request'].filter(Boolean).join(' · ');
-  return line;
- }));
- $('quitBlocker').hidden=!blocked;
- $('quitBlocker').textContent=items?'Wait for holds to end and sleep the listed environments before stopping the manager.':'Cannot check for active environments. Refresh Projects and try again.';
- $('cancelQuit').onclick=()=>$('quitReview').close();
- const accept=$('confirmQuit');
- accept.disabled=!!blocked;
- accept.textContent=stop_manager?'Quit and stop manager':'Quit and keep environments running';
- accept.onclick=()=>{if(!blocked){$('quitReview').close();deliver(stop_manager?'shutdown':'quit')}};
- $('quitReview').showModal();
-}
 function testControls(){
  const check=(ok,why)=>{if(!ok)throw Error('Desktop controls · '+why)};
- const sent=[],deliver=command=>sent.push(command);
- const items=[{root:'/sample/ledger',state:'ready',held:true,leases:1,pinned:true}];
- reviewQuit({items,stop_manager:true},deliver);
- check($('quitReview').open&&$('confirmQuit').disabled&&$('quitActive').textContent.includes('pinned'),'stop refuses protected environment');
- $('cancelQuit').click();
- reviewQuit({items,stop_manager:false,sandbox:true},deliver);
- check($('quitEffects').textContent.includes('temporary sandbox')&&!$('confirmQuit').disabled,'quit effects');
- $('cancelQuit').click();
- check(!$('quitReview').open&&!sent.length,'dismiss leaves manager and app running');
- reviewQuit({items:[],stop_manager:true},deliver);
- $('confirmQuit').click();
- check(sent.join()==='shutdown','confirmed shutdown');
  const id='env_0123456789abcdef';
  reviewControl({kind:'diagnosis',scope:'a-b',id,details:{root:'/tmp/example',first:'web',events:[],rows:[
   {service:'pdf',scope:'machine',status:'Running',depends_on:[]},

@@ -33,8 +33,27 @@ const memory = read('results/memory.json');
         document.documentElement.scrollWidth <= innerWidth &&
         [...document.querySelectorAll('dialog[open]')].every(d => d.scrollWidth <= d.clientWidth)));
       if (!offline) {
-        await page.evaluate(() => window.receive({kind:'projects', projects:[], updated:true,
-          trust:'existing', labs:[], resources:{services:[]}}));
+        const dashboard = {kind:'projects', projects:[], updated:true, trust:'existing',
+          labs:[], resources:{services:[]}, app:{installed:true, updates:true, version:'0.1.8'}};
+        await page.evaluate(data => window.receive(data), dashboard);
+        assert.match(await page.locator('header .logo').innerText(), /Cradle Build/);
+        assert.equal(await page.locator('#appVersion').innerText(), 'v0.1.8');
+        await page.locator('[data-view="settings"]').click();
+        for (const choice of ['later', 'escape', 'install']) {
+          await click('project-update');
+          assert.equal(await page.evaluate(() => window.commands.pop()), 'project-update');
+          await page.evaluate(() => window.receive({kind:'update-ready', version:'0.1.9'}));
+          assert(await visible('updateReady'));
+          assert.match(await page.locator('#updateTitle').innerText(), /0[.]1[.]9/);
+          assert.equal(await page.locator('#appVersion').innerText(), 'v0.1.8');
+          assert.deepEqual(await page.evaluate(() => window.commands), ['project-list']);
+          if (choice === 'escape') await page.keyboard.press('Escape');
+          else await page.locator('#updateReady button[value="' + choice + '"]').click();
+          await page.waitForFunction(() => window.commands.length === 2, null, {timeout: 2500});
+          assert.equal(await page.evaluate(() => window.commands.pop()),
+            choice === 'install' ? 'project-install-update' : 'project-defer-update');
+          await page.evaluate(data => window.receive(data), dashboard);
+        }
         assert.equal(await page.locator('h1').innerText(), 'Projects');
         assert.equal(await page.locator('header button:visible').count(), 1);
         await click('openTools');

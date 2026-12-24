@@ -161,7 +161,12 @@ async fn send_request(
     let msg = json!({"key":secret,"tool":method,"args":args});
     socket.write_all(format!("{msg}\n").as_bytes()).await?;
     let mut reader = BufReader::new(socket);
-    let answer = tokio::time::timeout(Duration::from_secs(75), rpc::line(&mut reader))
+    let seconds = if method == "desktop_quit" && args["stop_environments"] == true {
+        1800
+    } else {
+        75
+    };
+    let answer = tokio::time::timeout(Duration::from_secs(seconds), rpc::line(&mut reader))
         .await??
         .context("Manager closed the connection")?;
     Ok(serde_json::from_slice(&answer)?)
@@ -212,13 +217,14 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                 ))
     );
     let answer = hub.request(who, method, args).await;
-    stream
+    let sent = stream
         .get_mut()
         .write_all(format!("{answer}\n").as_bytes())
-        .await?;
+        .await;
     if method == "desktop_quit" && answer["ok"] == true {
         hub.quit.notify_one();
     }
+    sent?;
     Ok(())
 }
 fn service_lock(state: &Path) -> Result<fs::File> {
@@ -812,6 +818,18 @@ async fn main() -> Result<()> {
                 )
                 .await?
             );
+            Ok(())
+        }
+        "--quit-all" => {
+            let key = grant(&state, "desktop")?;
+            let reply = request(
+                &state,
+                &key,
+                "desktop_quit",
+                json!({"stop_environments":true}),
+            )
+            .await?;
+            println!("{reply}");
             Ok(())
         }
         "--summary" | "--repair" | "--pin" | "--unpin" | "--list" | "--sleep" | "--end-review"

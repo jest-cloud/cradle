@@ -172,61 +172,81 @@ async fn verify(current: &Path, new: &Path, release: &Release) -> Result<()> {
     Ok(())
 }
 
-/// Replace the bundle, then reopen it once this process exits. An idle manager
-/// moves to the new build then. One with running environments stays until the
-/// user activates it.
-pub async fn install() -> Result<()> {
-    let release = available().context("Check for updates first.")?;
+/// One verified download, kept private until the user responds. Dropping it
+/// on cancellation or error removes both the archive and the staged bundle.
+pub struct Prepared {
+    app: PathBuf,
+    work: tempfile::TempDir,
+    release: Release,
+}
+
+pub async fn download(release: Release) -> Result<Prepared> {
     let app = app().context("Install Cradle in Applications first.")?;
     ensure!(
-        !misplaced(),
+        enabled() && !misplaced(),
         "Move Cradle to the Applications folder first."
     );
-    let work = PathBuf::from(std::env::var_os("HOME").context("Missing home")?)
-        .join("Library/Application Support/Cradle/update");
-    if work.try_exists()? {
-        fs::remove_dir_all(&work)?;
-    }
-    fs::create_dir_all(&work)?;
-    let result = replace(&app, &work, &release).await;
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&work);
-    }
-    result?;
-    reopen(&app)
-}
-async fn replace(app: &Path, work: &Path, release: &Release) -> Result<()> {
-    let zip = work.join("update.zip");
+    let root = PathBuf::from(std::env::var_os("HOME").context("Missing home")?)
+        .join("Library/Application Support/Cradle");
+    fs::create_dir_all(&root)?;
+    let work = tempfile::Builder::new()
+        .prefix("update-")
+        .tempdir_in(root)?;
+    let zip = work.path().join("update.zip");
     let zip = zip.to_str().context("Invalid path")?;
     fetch(&release.url, "600", release.size, &["--output", zip])
         .await
         .context("Could not download the update.")?;
+    stage(app, work, release).await
+}
+
+async fn stage(app: PathBuf, work: tempfile::TempDir, release: Release) -> Result<Prepared> {
+    let zip = work.path().join("update.zip");
+    let zip = zip.to_str().context("Invalid path")?;
     let digest = String::from_utf8(output("/usr/bin/shasum", &["-a", "256", zip]).await?)?;
     ensure!(
         fs::metadata(zip)?.len() == release.size
             && digest.split_whitespace().next() == Some(release.sha256.as_str()),
         "The download is incomplete or has changed."
     );
-    swap(app, work, release).await
-}
-async fn swap(app: &Path, work: &Path, release: &Release) -> Result<()> {
-    let zip = work.join("update.zip");
-    let zip = zip.to_str().context("Invalid path")?;
-    let files = work.join("new");
+    let files = work.path().join("new");
     let files_arg = files.to_str().context("Invalid path")?;
     output("/usr/bin/ditto", &["-x", "-k", zip, files_arg]).await?;
-    let new = files.join("Cradle.app");
-    verify(app, &new, release).await?;
-    let old = work.join("old.app");
-    fs::rename(app, &old).context("Cradle cannot replace itself in this folder.")?;
-    if let Err(error) = fs::rename(&new, app) {
-        fs::rename(&old, app)?;
-        return Err(error).context("Could not install the update.");
-    }
-    // Processes that still run the old build keep their open files.
-    let _ = fs::remove_dir_all(work);
-    Ok(())
+    verify(&app, &files.join("Cradle.app"), &release).await?;
+    Ok(Prepared { app, work, release })
 }
+
+impl Prepared {
+    pub async fn install(self) -> Result<()> {
+        let app = self.swap().await?;
+        reopen(&app)
+    }
+
+    async fn swap(self) -> Result<PathBuf> {
+        // The prompt may have stayed open for a long time. Recheck the exact
+        // download the user saw, even if a background check found a later one.
+        let new = self.work.path().join("new/Cradle.app");
+        verify(&self.app, &new, &self.release).await?;
+        ensure!(
+            plist(&self.app, "CFBundleVersion").await?.parse::<u64>()? < self.release.build,
+            "Cradle has already been updated. Reopen it to use the new version."
+        );
+        let old = self.work.path().join("old.app");
+        fs::rename(&self.app, &old).context("Cradle cannot replace itself in this folder.")?;
+        if let Err(error) = fs::rename(&new, &self.app) {
+            if fs::rename(&old, &self.app).is_err() {
+                let _ = self.work.keep();
+                anyhow::bail!(
+                    "Restore your previous copy of Cradle from {}",
+                    old.display()
+                );
+            }
+            return Err(error).context("Could not install the update.");
+        }
+        Ok(self.app)
+    }
+}
+
 fn reopen(app: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
     std::process::Command::new("/bin/sh")
@@ -288,13 +308,6 @@ mod tests {
             .unwrap();
         assert!(copied.success());
         let old = plist(&app, "CFBundleVersion").await.unwrap();
-        let release = |version: String, build: String| Release {
-            version,
-            build: build.parse().unwrap(),
-            url: String::new(),
-            sha256: String::new(),
-            size: 1,
-        };
         for (name, accepted) in [
             ("CRADLE_UPDATE_ADHOC", false),
             ("CRADLE_UPDATE_UNNOTARIZED", false),
@@ -303,9 +316,8 @@ mod tests {
             let source = PathBuf::from(var(name));
             let version = plist(&source, "CFBundleShortVersionString").await.unwrap();
             let build = plist(&source, "CFBundleVersion").await.unwrap();
-            let work = root.path().join(name);
-            fs::create_dir(&work).unwrap();
-            let zip = work.join("update.zip");
+            let work = tempfile::tempdir_in(root.path()).unwrap();
+            let zip = work.path().join("update.zip");
             output(
                 "/usr/bin/ditto",
                 &[
@@ -318,15 +330,54 @@ mod tests {
             )
             .await
             .unwrap();
+            let digest = output("/usr/bin/shasum", &["-a", "256", zip.to_str().unwrap()])
+                .await
+                .unwrap();
+            let release = Release {
+                version,
+                build: build.parse().unwrap(),
+                url: String::new(),
+                sha256: String::from_utf8(digest).unwrap()[..64].to_owned(),
+                size: fs::metadata(&zip).unwrap().len(),
+            };
             if accepted {
-                let wrong = release(version.clone(), "999".into());
-                let error = swap(&app, &work, &wrong).await.unwrap_err();
+                let duplicate = || {
+                    let dir = tempfile::tempdir_in(root.path()).unwrap();
+                    fs::copy(&zip, dir.path().join("update.zip")).unwrap();
+                    dir
+                };
+                let wrong = Release {
+                    build: 999,
+                    ..release.clone()
+                };
+                let error = stage(app.clone(), duplicate(), wrong).await.err().unwrap();
                 assert!(error.to_string().contains("different version"));
-                fs::remove_dir_all(work.join("new")).unwrap();
+                let later = stage(app.clone(), duplicate(), release.clone())
+                    .await
+                    .unwrap();
+                let scratch = later.work.path().to_owned();
+                drop(later);
+                assert!(!scratch.exists());
+                assert_eq!(plist(&app, "CFBundleVersion").await.unwrap(), old);
+                let changed = stage(app.clone(), duplicate(), release.clone())
+                    .await
+                    .unwrap();
+                fs::remove_file(
+                    changed
+                        .work
+                        .path()
+                        .join("new/Cradle.app/Contents/MacOS/Cradle"),
+                )
+                .unwrap();
+                assert!(changed.swap().await.is_err());
+                assert_eq!(plist(&app, "CFBundleVersion").await.unwrap(), old);
             }
-            let result = swap(&app, &work, &release(version, build.clone())).await;
-            println!("{name}: {result:?}");
+            let result = stage(app.clone(), work, release).await;
             assert_eq!(result.is_ok(), accepted, "{name}");
+            if let Ok(ready) = result {
+                assert_eq!(plist(&app, "CFBundleVersion").await.unwrap(), old);
+                ready.swap().await.unwrap();
+            }
             let now = plist(&app, "CFBundleVersion").await.unwrap();
             assert_eq!(now, if accepted { build } else { old.clone() });
         }

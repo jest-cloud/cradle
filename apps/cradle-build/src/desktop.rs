@@ -22,6 +22,7 @@ enum Ui {
     Reply(Value),
     Menu(String),
     MenuResult(Result<Vec<menu::Host>, String>),
+    QuitFailed(String),
     Exit,
     Failure(String),
 }
@@ -124,7 +125,7 @@ async fn controller(
     }
     if update::enabled() && !test {
         tokio::spawn(async {
-            // Offline Macs retry the next day. This only looks, installing takes a click.
+            // Offline Macs retry the next day. Only an explicit update check downloads a release.
             let mut day = tokio::time::interval(Duration::from_secs(86400));
             loop {
                 day.tick().await;
@@ -141,20 +142,13 @@ async fn controller(
             }
             msg=commands.recv()=>{
                 let Some(action)=msg else{break};
-                if let Some(decision) = action.strip_prefix("review-quit-") {
-                    let projects = crate::projects::call_at(&crate::projects::bridge()?, &["--list"]).await.ok();
-                    let _ = proxy.send_event(Ui::Reply(json!({"kind":"quit-review","stop_manager":decision=="shutdown",
-                        "sandbox":live.is_some(),"items":projects.and_then(|value|value["data"]["projects"].as_array().cloned())})));
-                    continue
-                }
-                if action=="quit"{break}
                 if action=="hide"{if live.is_some(){close(&mut live).await?;let _=proxy.send_event(Ui::Reply(json!({"kind":"stopped"})));}continue}
-                if action=="shutdown"{
-                    match crate::projects::shutdown().await{
+                if action=="quit" {
+                    match crate::projects::quit_all().await {
                         Ok(())=>break,
-                        Err(_)=>{let _=proxy.send_event(Ui::Reply(json!({"kind":"project-error","error":"Active environments are still protected. Review holders in Projects and sleep each environment before quitting the manager."})));}
+                        Err(error)=>{let _=proxy.send_event(Ui::QuitFailed(format!("Could not quit Cradle. {error}")));}
                     }
-                    continue
+                    continue;
                 }
                 if let Some(cmd) = action.strip_prefix("project-"){
                     let reply=match projects.handle(cmd).await{
@@ -178,7 +172,13 @@ async fn controller(
                             let _=proxy.send_event(Ui::Reply(json!({"kind":"progress","samples":n})));
                         })=>Some(samples.and_then(|s|crate::study::summarize(&s))),
                         next=commands.recv()=>{
-                            if next.is_none() || next.as_deref()==Some("quit"){break}
+                            if next.is_none(){break}
+                            if next.as_deref()==Some("quit"){
+                                match crate::projects::quit_all().await {
+                                    Ok(())=>break,
+                                    Err(error)=>{let _=proxy.send_event(Ui::QuitFailed(format!("Could not quit Cradle. {error}")));continue}
+                                }
+                            }
                             None
                         }
                     };
@@ -244,6 +244,10 @@ fn make_view(
         .with_navigation_handler(|url| url == "about:blank" || url.is_empty())
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
+            // Only the native menu can end all environments and their holds.
+            if req.body() == "quit" {
+                return;
+            }
             if req.body().len() <= 240
                 || ((req.body().starts_with("project-dependency~")
                     || req.body().starts_with("project-shared~"))
@@ -358,12 +362,11 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                         });
                     }
                 }
-                "close" | "shutdown" => {
-                    // Only the host has this menu, and its view already exists.
-                    window.set_minimized(false);
-                    window.set_visible(true);
-                    window.set_focus();
-                    let _ = tx.try_send(format!("review-quit-{action}"));
+                "quit" => {
+                    if let Some(menu) = &menu {
+                        menu.quitting();
+                    }
+                    let _ = tx.try_send("quit".to_owned());
                 }
                 _ => {
                     if let Some(menu) = &menu {
@@ -371,6 +374,18 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                     }
                 }
             },
+            Event::UserEvent(Ui::QuitFailed(message)) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                if let Some(menu) = &menu {
+                    menu.error(&message);
+                }
+                if let Some(view) = &webview {
+                    let reply = json!({"kind":"project-error","error":message});
+                    let _ = view.evaluate_script(&format!("window.receive({reply})"));
+                }
+            }
             Event::UserEvent(Ui::MenuResult(result)) => {
                 if let Some(menu) = &menu {
                     menu.update(result);
