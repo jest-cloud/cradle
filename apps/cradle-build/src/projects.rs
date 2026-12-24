@@ -84,6 +84,11 @@ pub async fn activate() -> Result<()> {
     call(&["--activate"]).await?;
     Ok(())
 }
+pub async fn quit_all() -> Result<()> {
+    call(&["--quit-all"]).await?;
+    Ok(())
+}
+
 pub async fn shutdown() -> Result<()> {
     call(&["--quit"]).await?;
     Ok(())
@@ -343,6 +348,7 @@ struct Candidate {
 mod configuration;
 #[derive(Default)]
 pub struct Projects {
+    update: Option<update::Prepared>,
     placement: Option<controls::Review>,
     candidate: Option<Candidate>,
 }
@@ -471,11 +477,22 @@ impl Projects {
                 }
             }
             "update" if scope.is_none() => {
-                if update::check().await?.is_some() {
-                    update::install().await?;
-                    return Ok(json!({"kind":"exit"}));
+                self.update = None;
+                if let Some(release) = update::check().await? {
+                    let version = release.version.clone();
+                    self.update = Some(update::download(release).await?);
+                    return Ok(json!({"kind":"update-ready","version":version}));
                 }
                 note = "Cradle is up to date.";
+            }
+            "install-update" if scope.is_none() => {
+                let ready = self.update.take().context("Check for updates first.")?;
+                ready.install().await?;
+                return Ok(json!({"kind":"exit"}));
+            }
+            "defer-update" if scope.is_none() => {
+                self.update = None;
+                note = "Update postponed. You can download it again in Settings.";
             }
             "uninstall" if scope.is_none() => {
                 return uninstall().await;
@@ -871,6 +888,8 @@ mod tests {
             "agents-off",
             "disconnect-codex",
             "lab-stop-a-b",
+            "install-update",
+            "defer-update",
             "limits-3-1024",
             "limits-3-6144-8192",
             "link-env_0123456789abcdef~pdf~../other~web",
@@ -890,6 +909,7 @@ mod tests {
             }),
             ..Default::default()
         };
+        assert!(projects.handle("install-update").await.is_err());
         assert!(projects.handle("approve").await.is_err());
         assert!(projects.candidate.is_none());
     }

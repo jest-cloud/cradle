@@ -66,7 +66,7 @@ The manager checks the configuration, source snapshot and current service identi
 
 **Pin for…** protects an environment for 30 minutes, one hour or four hours. **Pin** protects it until **Unpin**. The environment shows the deadline and other holds separately. Expiry never removes another hold.
 
-The Cradle menu offers two ways to quit. Review the active environments and any temporary sandbox before confirming. **Keep Cradle open** cancels without issuing a stop. **Quit Cradle and Keep Environments Running** closes the dashboard and menu. To use **Quit Cradle and Stop Primary Manager**, put its active environments to sleep first. Other Cradle builds remain available.
+Choose **Quit Cradle** to stop all environments in this installation and close the app. Cradle ends pins, reviews and agent leases, stops shared services and closes the temporary sandbox. Saved volumes and project settings stay on disk. To leave environments running, close the window instead. Updates reopen the app without stopping your environments. Separate development builds have their own managers.
 
 ## Isolated verification
 

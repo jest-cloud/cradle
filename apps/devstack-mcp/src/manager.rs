@@ -29,6 +29,7 @@ mod reclamation;
 mod renewal;
 pub(crate) mod retention;
 mod retirement;
+mod shutdown;
 
 type Map<T> = BTreeMap<String, T>;
 // Reading a large repository runs Git and stats thousands of files. Leave
@@ -258,6 +259,7 @@ impl State {
     }
 }
 struct Entry {
+    shutdown: shutdown::Gate,
     peers: std::sync::Weak<Mutex<Map<Arc<Entry>>>>,
     journal: Arc<Journal>,
     route: Arc<Route>,
@@ -325,6 +327,7 @@ impl Entry {
         route.missing.store(!route.p.present(), SeqCst);
         route.closed.store(state.retiring.is_some(), SeqCst);
         Arc::new(Self {
+            shutdown: hub.shutdown.clone(),
             peers: Arc::downgrade(&hub.entries),
             journal: hub.journal.clone(),
             route,
@@ -410,6 +413,8 @@ impl Entry {
                     }
                 }
                 _=self.route.wake.notified()=>{
+                    let Ok(gate)=self.shutdown.try_read() else {self.route.refuse("Cradle is quitting.");continue};
+                    if *gate {return}
                     let mut s=self.state.lock().await;
                     if self.route.closed.load(SeqCst) {return}
                     match s.state.as_str(){
@@ -1017,6 +1022,7 @@ const UNSUPPORTED: RecoveryPause = RecoveryPause {
 };
 
 pub struct Hub {
+    shutdown: shutdown::Gate,
     recovery_pause: Option<RecoveryPause>,
     journal: Arc<Journal>,
     pub quit: tokio::sync::Notify,
@@ -1057,6 +1063,7 @@ impl Hub {
         }
         saved.retain(|(key, _)| !key.starts_with("closed/"));
         let mut hub = Self {
+            shutdown: Default::default(),
             recovery_pause: orphaned.then_some(UNSUPPORTED),
             journal,
             quit: tokio::sync::Notify::new(),
@@ -1290,6 +1297,18 @@ impl Hub {
     }
 
     pub async fn request(&self, who: &str, tool: &str, a: Value) -> Value {
+        if tool == "desktop_quit" && a["stop_environments"] == true {
+            if who != "desktop" {
+                return fail("ACCESS_DENIED", "Quit from the Cradle menu.");
+            }
+            return self.shutdown_all().await;
+        }
+        let Ok(gate) = self.shutdown.try_read() else {
+            return fail("IN_USE", "Cradle is quitting.");
+        };
+        if *gate {
+            return fail("IN_USE", "Cradle is quitting.");
+        }
         if let Some(pause) = self.recovery_pause
             && !matches!(
                 tool,
@@ -1948,6 +1967,7 @@ mod lifecycle_tests {
         route.activity.store(now(), SeqCst);
         route.port.store(9, SeqCst);
         Arc::new(Entry {
+            shutdown: Default::default(),
             peers: Default::default(),
             journal: Arc::new(Journal::open(root).unwrap()),
             route,

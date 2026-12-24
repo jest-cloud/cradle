@@ -191,9 +191,26 @@ def exercise(binary, archive, inventory=None):
         print(
             "Quit refusal, timed pin, redaction, failed dependency, targeted health retry and private replacement passed"
         )
+        bridge("--timed-pin", selected, "30")
+        assert bridge("--quit-all")["stopped"]
+        assert daemon.wait(30) == 0
+        for socket in ("cradle.sock", "engine/docker.sock", "engine/dmx.sock"):
+            assert not (state / socket).exists(), socket
+        assert (state / "engine-disk").exists()
+        daemon = sp.Popen([exe, "--daemon"])
+        for _ in range(200):
+            if (state / "cradle.sock").exists():
+                break
+            time.sleep(0.05)
+        assert daemon.poll() is None and (state / "cradle.sock").exists()
+        for key in (selected, peer):
+            item = row(key)
+            assert item["state"] == "sleeping" and not item["held"] and not item["pinned"]
+        assert not (state / "engine/docker.sock").exists()
+        print("Quit stopped both environments, the shared provider and VM. Reopen kept the disk and cleared holds.")
         success = True
     finally:
-        for key in ids:
+        for key in ids if daemon.poll() is None else []:
             entry = row(key)
             if entry.get("pinned"):
                 bridge("--unpin", key)
