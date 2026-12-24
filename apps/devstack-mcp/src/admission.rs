@@ -5,7 +5,7 @@ use crate::project::{Project, hash};
 use anyhow::Context;
 use cradle_engine::machine::{
     DEFAULT_MANAGED_CPUS, DEFAULT_MANAGED_MIB, MAX_MANAGED_MIB, MIN_MANAGED_MIB, Machine,
-    max_managed_cpus,
+    default_managed_cpus, max_managed_cpus,
 };
 use peaks::Peaks;
 use serde_json::{Value, json};
@@ -27,14 +27,12 @@ pub struct Limits {
     #[serde(default = "default_engine_mib")]
     pub engine_mib: u64,
     #[serde(
-        default = "default_engine_cpus",
+        default = "default_managed_cpus",
         skip_serializing_if = "uses_default_cpus"
     )]
     pub engine_cpus: u64,
 }
-fn default_engine_cpus() -> u64 {
-    DEFAULT_MANAGED_CPUS
-}
+// Older readers infer five CPUs when this field is omitted. Keep smaller counts explicit.
 fn uses_default_cpus(cpus: &u64) -> bool {
     *cpus == DEFAULT_MANAGED_CPUS
 }
@@ -59,7 +57,7 @@ impl Default for Limits {
             environments: MAX_ACTIVE,
             workload_mib: LIMIT,
             engine_mib: DEFAULT_MANAGED_MIB,
-            engine_cpus: DEFAULT_MANAGED_CPUS,
+            engine_cpus: default_managed_cpus(),
         }
     }
 }
@@ -259,7 +257,7 @@ impl Admission {
             engine_cpus: change
                 .engine_cpus
                 .or(previous.map(|p| p.engine_cpus))
-                .unwrap_or(DEFAULT_MANAGED_CPUS),
+                .unwrap_or_else(default_managed_cpus),
         };
         limits.validate()?;
         if previous.is_none_or(|p| {
@@ -553,6 +551,9 @@ mod tests {
     #[test]
     fn engine_limits_accept_old_files_and_enforce_the_reserve() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
+        let fresh = Limits::read(root.path())?;
+        fresh.validate()?;
+        assert_eq!(fresh.engine_cpus, max_managed_cpus().min(5));
         let legacy = br#"{"environments":2,"workload_mib":4000}"#;
         std::fs::write(root.path().join("limits.json"), legacy)?;
         assert_eq!(
@@ -561,7 +562,7 @@ mod tests {
                 environments: 2,
                 workload_mib: 4000,
                 engine_mib: 7168,
-                engine_cpus: DEFAULT_MANAGED_CPUS,
+                engine_cpus: default_managed_cpus(),
             }
         );
         for engine_mib in [4096, 7168, 8193, 16384] {
@@ -569,7 +570,7 @@ mod tests {
                 environments: 4,
                 workload_mib: engine_mib - 2048,
                 engine_mib,
-                engine_cpus: DEFAULT_MANAGED_CPUS,
+                engine_cpus: default_managed_cpus(),
             };
             limits.save(root.path())?;
             assert!(
@@ -617,7 +618,7 @@ mod tests {
             );
         }
         a.update_limits(LimitsUpdate {
-            engine_cpus: Some(3),
+            engine_cpus: Some(2),
             ..change(Some(8192))
         })
         .await?;
@@ -628,10 +629,10 @@ mod tests {
         // A pending launch has no PID or socket yet. Never allow the desktop
         // to resize under its existing reservation.
         assert!(a.update_limits(change(Some(9216))).await.is_err());
-        assert_eq!(first.engine_cpus, 3);
+        assert_eq!(first.engine_cpus, 2);
         assert!(
             a.update_limits(LimitsUpdate {
-                engine_cpus: Some(4),
+                engine_cpus: Some(1),
                 ..change(None)
             })
             .await
@@ -656,7 +657,7 @@ mod tests {
         std::fs::create_dir(&storage)?;
         let pid = storage.join("dmx.sock");
         std::fs::write(&pid, "1234")?;
-        let config = json!({"shares":[],"idle_timeout":1200,"disk_size":"64G","memory":"7168M","cpus":DEFAULT_MANAGED_CPUS});
+        let config = json!({"shares":[],"idle_timeout":1200,"disk_size":"64G","memory":"7168M","cpus":default_managed_cpus()});
         std::fs::write(storage.join("config.json"), config.to_string())?;
         let a = Admission::new(root.path());
         let change = |size| LimitsUpdate {
@@ -668,7 +669,7 @@ mod tests {
         a.update_limits(change(7168)).await?;
         assert!(
             a.update_limits(LimitsUpdate {
-                engine_cpus: Some(3),
+                engine_cpus: Some(1),
                 ..change(7168)
             })
             .await
@@ -680,7 +681,7 @@ mod tests {
         // A manual edit cannot create extra capacity in the running engine.
         Limits {
             engine_mib: 8192,
-            engine_cpus: DEFAULT_MANAGED_CPUS,
+            engine_cpus: default_managed_cpus(),
             workload_mib: 6144,
             environments: 4,
         }

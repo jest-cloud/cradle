@@ -21,6 +21,11 @@ pub const DIGEST: &str = "4c0a6d590161e1fe626a43534b6415babb649c0018026c13980ebb
 pub const DEFAULT_MANAGED_MIB: u64 = 7168;
 pub const DEFAULT_MANAGED_CPUS: u64 = 5;
 
+/// The default must be a valid request even on a host with fewer than five CPUs.
+pub fn default_managed_cpus() -> u64 {
+    DEFAULT_MANAGED_CPUS.min(max_managed_cpus())
+}
+
 pub fn max_managed_cpus() -> u64 {
     std::thread::available_parallelism()
         .map(|count| count.get() as u64)
@@ -439,7 +444,7 @@ impl Machine {
         storage: PathBuf,
         memory_mib: u64,
     ) -> Result<Self> {
-        Self::managed_with_resources(cached, storage, memory_mib, DEFAULT_MANAGED_CPUS).await
+        Self::managed_with_resources(cached, storage, memory_mib, default_managed_cpus()).await
     }
     pub async fn managed_with_resources(
         cached: Option<&Path>,
@@ -722,11 +727,18 @@ mod tests {
     {
         let dir = tempfile::tempdir()?;
         let storage = dir.path().to_path_buf();
+        assert!((1..=max_managed_cpus()).contains(&default_managed_cpus()));
+        for cpus in [0, max_managed_cpus() + 1] {
+            let error = Machine::managed_with_resources(None, storage.clone(), 8192, cpus)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("CPU count"), "{error}");
+        }
         for mib in [4095, 16385, u64::MAX] {
             let error = Machine::managed_with_memory(None, storage.clone(), mib)
                 .await
                 .unwrap_err();
-            assert!(error.to_string().contains("engine memory limit"));
+            assert!(error.to_string().contains("engine memory limit"), "{error}");
         }
         for marker in ["dmx.sock", "docker.sock"] {
             std::fs::write(storage.join(marker), "")?;

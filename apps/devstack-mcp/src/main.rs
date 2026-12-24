@@ -563,7 +563,7 @@ async fn main() -> Result<()> {
                     "readiness":installation::readiness(&state),
                     "engine_active":cradle_engine::machine::Machine::active(&state.join("engine")).unwrap_or(true),
                     "max_cpus":cradle_engine::machine::max_managed_cpus(),
-                    "default_cpus":cradle_engine::machine::DEFAULT_MANAGED_CPUS,
+                    "default_cpus":cradle_engine::machine::default_managed_cpus(),
                     "limits":admission::Limits::read(&state).ok()
                 })
             );
