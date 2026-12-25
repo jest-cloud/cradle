@@ -426,13 +426,21 @@ impl Machine {
         Ok(())
     }
 
+    /// dmx boots a new engine for any command that finds none. Never let that
+    /// hide the loss of ours, whose containers would all be stopped.
+    fn guest_command(&self) -> Result<tokio::process::Command> {
+        let pid = self.pid.context("Missing dmx daemon")?;
+        ensure!(Self::pid(&self.storage())? == pid, "dmx daemon changed");
+        Ok(tokio::process::Command::from(self.command(&self.dmx)))
+    }
+
     /// Let Linux use most of the VM's memory limit for file cache.
     async fn keep_cache(&self) -> Result<()> {
         let most = Self::configured_memory(&self.storage())? * 3 / 4;
         let first = most.min(CACHED_MIB);
         // It stays in the VM and ends with it.
         let detach = r#"setsid sh -c "$1" grow "$2" "$3" </dev/null >/dev/null 2>&1 &"#;
-        let mut cmd = tokio::process::Command::from(self.command(&self.dmx));
+        let mut cmd = self.guest_command()?;
         let output = timeout(
             Duration::from_secs(10),
             cmd.kill_on_drop(true)
@@ -519,7 +527,7 @@ impl Machine {
     /// The space left for images and volumes: in the VM's disk, or on the Mac
     /// if that has less.
     pub async fn free_mib(&self) -> Result<u64> {
-        let mut cmd = tokio::process::Command::from(self.command(&self.dmx));
+        let mut cmd = self.guest_command()?;
         let output = timeout(
             Duration::from_secs(10),
             cmd.kill_on_drop(true)
@@ -625,6 +633,10 @@ impl Machine {
                 (!asleep).then(|| id.to_owned())
             })
             .collect())
+    }
+    /// The process that held this VM when it was last verified.
+    pub fn daemon(&self) -> Option<u32> {
+        self.pid
     }
     pub fn confirm_ownership(&mut self) {
         self.started = true;

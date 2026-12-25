@@ -1061,6 +1061,8 @@ struct RecoveryPause {
     action: &'static str,
 }
 
+const ROLLED_BACK: &str =
+    "Rolled back the interrupted start. Existing environments were preserved.";
 const UNVERIFIED: RecoveryPause = RecoveryPause {
     reason: "Recovery paused. Cradle could not verify the private engine or its services.",
     action: "Keep the original VM intact. Verify its identity and services before restarting the manager.",
@@ -1236,6 +1238,14 @@ impl Hub {
                         state.finish_cold_check();
                     }
                     records.push((id.clone(), serde_json::to_value((&*p, &*state))?));
+                } else if state.pending.take().is_some() {
+                    // Commit this with the new process ID. An old record must
+                    // not look like it belongs to a different engine.
+                    if state.retiring.is_none() {
+                        state.reconcile();
+                    }
+                    state.event(ROLLED_BACK);
+                    records.push((id.clone(), serde_json::to_value((&*p, &*state))?));
                 }
             }
             records.extend(restart.retained.clone());
@@ -1260,7 +1270,7 @@ impl Hub {
                 continue;
             }
             if s.pending.take().is_some() {
-                s.event("Rolled back the interrupted start. Existing environments were preserved.");
+                s.event(ROLLED_BACK);
             }
             let e = Entry::new(p, &hub, s);
             if let Some(worker) = workers.remove(&id) {
@@ -1325,7 +1335,13 @@ impl Hub {
     // The VM can stop independently while the manager remains alive. Use
     // the same startup path as a reboot, never a second in-memory inventory.
     pub(crate) fn lost_active_vm(&self) -> bool {
-        if self.recovery_pause.is_some() || self.root.join("engine/docker.sock").exists() {
+        if self.recovery_pause.is_some() {
+            return false;
+        }
+        // An engine that was killed leaves its sockets behind. Without this
+        // they would pass for a running engine, and block every start.
+        self.pool.clear_dead_engine();
+        if self.root.join("engine/docker.sock").exists() {
             return false;
         }
         let Ok(entries) = self.entries.try_lock() else {
@@ -1336,17 +1352,23 @@ impl Hub {
             let Ok(state) = entry.state.try_lock() else {
                 return false;
             };
-            if state.pending.is_some()
+            // A start that failed because the engine ended keeps its record.
+            // Recovery undoes it. One that is still running handles its own.
+            if (state.pending.is_some() && state.state != "failed")
                 || state.retiring.is_some()
                 || matches!(state.state.as_str(), "starting" | "waking" | "stopping")
             {
                 return false;
             }
-            if let Some(binding) = &state.binding {
-                if pid.is_some_and(|old| old != binding.pid) {
+            let binding = state.binding.as_ref().map(|b| b.pid);
+            for next in binding
+                .into_iter()
+                .chain(state.pending.as_ref().map(Pending::process))
+            {
+                if pid.is_some_and(|old| old != next) {
                     return false;
                 }
-                pid = Some(binding.pid);
+                pid = Some(next);
             }
         }
         self.pool.lost_vm(pid)

@@ -1,7 +1,7 @@
 //! Resume only a fully bound VM. Neither a free port nor an absent process is
 //! sufficient authority to start a container. Inspect the entire stopped
 //! inventory before starting the first service, then verify the live routes.
-use super::{Binding, Machine, Pool, Project, dmx_pid, engine_id, grace};
+use super::{Binding, Machine, Pending, Pool, Project, dmx_pid, engine_id, grace, provision};
 use crate::project::hash;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,8 @@ pub(super) fn check_disk(root: &Path, booted: bool) -> Result<()> {
 }
 
 // After an abrupt shutdown Unix socket files can outlive their listener.
-// Only the manager holding the service lock calls this, before recovery.
+// Only the manager holding the service lock calls this, before recovery or
+// while it holds the pool's engine, so it can never race its own boot.
 // A live dmx daemon holds daemon.lock for its lifetime. Any doubt about
 // ownership, the original disk or either endpoint leaves both paths alone.
 pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
@@ -382,28 +383,46 @@ impl Proof {
 }
 
 impl Pool {
+    /// Remove the sockets of an engine that ended without cleaning up. A boot
+    /// or shutdown holds the engine, and a live one is always left alone.
+    pub(crate) fn clear_dead_engine(&self) {
+        if let Ok(_engine) = self.inner.try_lock()
+            && let Err(error) = recover_sockets(self.root())
+        {
+            eprintln!("Could not clear the sockets of a stopped engine: {error:#}");
+        }
+    }
     pub(crate) fn lost_vm(&self, pid: Option<u32>) -> bool {
         let Ok(guard) = self.inner.try_lock() else {
             return false;
         };
-        let Some(rt) = guard.as_ref() else {
-            return false;
-        };
-        let pid = pid.or_else(|| (!rt.grace.providers.is_empty()).then_some(rt.grace.pid));
+        // A failed shutdown keeps the binding but no longer holds the engine.
+        // An idle engine has neither a binding nor a retained service.
+        let pid = pid.or_else(|| {
+            let rt = guard.as_ref()?;
+            if rt.grace.providers.is_empty() {
+                rt.vm.daemon()
+            } else {
+                Some(rt.grace.pid)
+            }
+        });
         pid.is_some_and(|pid| Binding::stopped(&self.root().join("engine"), pid))
     }
 
     pub(super) async fn resume(
         &self,
         entries: &[(&Project, &Binding)],
+        pending: &[(&Project, &Pending)],
         grace: &mut grace::Grace,
     ) -> Result<Machine> {
         let root = self.root();
         let storage = root.join("engine");
+        // An unfinished start has no proof of its own. It still needs the disk
+        // that every start checks, and below, the engine that it recorded.
+        check_disk(root, false)?;
         let saved = disk(&storage)?;
-        let (pid, engine) = entries
-            .first()
-            .map_or((grace.pid, &grace.engine), |(_, b)| (b.pid, &b.engine));
+        let (pid, engine) = last_engine(entries, pending, grace).context("Engines differ")?;
+        let engine = engine.to_owned();
         let mut all = BTreeMap::new();
         for (p, b) in entries {
             ensure!(p.present(), "Checkout identity changed");
@@ -420,20 +439,25 @@ impl Pool {
                 .merge(&saved, b.containers.values(), &mut all)?;
         }
         if !grace.providers.is_empty() {
-            ensure!(grace.pid == pid && &grace.engine == engine);
             grace
                 .proof
                 .as_ref()
                 .context("Missing provider proof")?
                 .merge(&saved, grace.endpoints(), &mut all)?;
         }
-        ensure!(!all.is_empty() && Binding::stopped(&storage, pid));
+        ensure!((!all.is_empty() || !pending.is_empty()) && Binding::stopped(&storage, pid));
         let vm = Machine::resume(&self.cache, storage.clone()).await?;
         ensure!(
-            disk(&storage)? == saved && engine_id(&vm).await? == *engine,
+            disk(&storage)? == saved && engine_id(&vm).await? == engine,
             "Unexpected recovered VM"
         );
         let ids = all.keys().cloned().collect::<BTreeSet<_>>();
+        // Undo unfinished starts while everything is still stopped. The checks
+        // below then see only what the environments and shared services own.
+        if !pending.is_empty() {
+            let retained = grace.identities();
+            provision::rollback(root, &vm, true, pending, entries, &ids, &retained).await?;
+        }
         // Everything is stopped here, so a sleeping container looks like one
         // of ours. Only containers that nobody marked as kept are unexpected.
         // The next check proves that each recorded container still exists.
@@ -441,6 +465,9 @@ impl Pool {
             vm.awake().await?.iter().all(|id| ids.contains(id)),
             "Unexpected VM inventory"
         );
+        if ids.is_empty() {
+            return Ok(vm);
+        }
         ensure!(
             inspect(&vm, &ids, "exited").await? == all,
             "Changed service, port, volume or network"
@@ -472,6 +499,23 @@ impl Pool {
         grace.pid = dmx_pid(root)?;
         Ok(vm)
     }
+}
+
+/// The one engine that every record names. Records of different engines are
+/// ambiguous, so they never lead to a boot.
+pub(super) fn last_engine<'a>(
+    entries: &'a [(&Project, &Binding)],
+    pending: &'a [(&Project, &Pending)],
+    grace: &'a grace::Grace,
+) -> Option<(u32, &'a str)> {
+    let retained = (!grace.providers.is_empty()).then_some((grace.pid, grace.engine.as_str()));
+    let mut all = entries
+        .iter()
+        .map(|(_, b)| (b.pid, b.engine.as_str()))
+        .chain(pending.iter().map(|(_, p)| (p.process(), p.engine())))
+        .chain(retained);
+    let first = all.next()?;
+    all.all(|next| next == first).then_some(first)
 }
 
 pub(super) async fn start(vm: &Machine, started: &mut BTreeSet<String>, id: &str) -> Result<bool> {
@@ -567,14 +611,49 @@ mod tests {
         recover_sockets(root)?;
         assert!(control.exists() && docker.exists());
         lock.unlock()?;
-        recover_sockets(root)?;
+        // The same leftovers must not outlive a running manager's next check.
+        let pool = Pool::new(root);
+        let pid = {
+            let mut process = std::process::Command::new("/usr/bin/true").spawn()?;
+            process.wait()?;
+            process.id()
+        };
+        assert!(!pool.lost_vm(Some(pid)));
+        let booting = pool.inner.try_lock()?;
+        pool.clear_dead_engine();
+        assert!(control.exists() && docker.exists());
+        drop(booting);
+        pool.clear_dead_engine();
         assert!(!control.exists() && !docker.exists());
+        assert!(pool.lost_vm(Some(pid)));
+        assert!(!pool.lost_vm(None));
         recover_sockets(root)?;
         fs::write(&docker, b"keep")?;
         symlink(&docker, &control)?;
         assert!(recover_sockets(root).is_err());
         assert!(control.is_symlink());
         assert_eq!(fs::read(docker)?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn unfinished_starts_recover_only_from_one_known_engine() -> Result<()> {
+        let project = crate::preview::testing::project("web.localhost");
+        let attempt = |pid: u32, engine: &str| -> Result<Pending> {
+            Ok(serde_json::from_value(serde_json::json!({
+                "pid":pid, "engine":engine, "network":null, "containers":[], "borrowed":{}
+            }))?)
+        };
+        let (a, b) = (attempt(7, "vm")?, attempt(7, "vm")?);
+        let (restarted, other) = (attempt(8, "vm")?, attempt(7, "other")?);
+        let none = grace::Grace::default();
+        assert_eq!(last_engine(&[], &[], &none), None);
+        let same = [(&project, &a), (&project, &b)];
+        assert_eq!(last_engine(&[], &same, &none), Some((7, "vm")));
+        for changed in [&restarted, &other] {
+            let mixed = [(&project, &a), (&project, changed)];
+            assert_eq!(last_engine(&[], &mixed, &none), None);
+        }
         Ok(())
     }
 

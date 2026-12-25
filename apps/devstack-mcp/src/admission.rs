@@ -416,8 +416,9 @@ impl Admission {
     }
     async fn measured(&self) -> Option<Claims> {
         // Another project that goes to sleep can remove a container, or stop
-        // the engine, between two readings.
-        for _ in 0..8 {
+        // the engine, between two readings. After a crash, the manager clears
+        // the engine's sockets within three seconds. Wait for that as well.
+        for _ in 0..14 {
             if let Some(samples) = self.measure().await {
                 return Some(samples);
             }
@@ -616,7 +617,9 @@ impl Admission {
         } else if policy.is_err() {
             Some("Review the resource limits in Cradle before starting another environment.".into())
         } else if observed.is_none() {
-            Some("Could not verify current engine use. Refresh and retry.".into())
+            Some(
+                "The Cradle engine isn't answering. Quit and reopen Cradle, then try again.".into(),
+            )
         } else {
             let over = observed.unwrap_or(0).saturating_sub(limits.workload_mib);
             short = shortage(cost, left, over);
