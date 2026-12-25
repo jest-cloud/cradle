@@ -12,6 +12,7 @@ import runpy
 import shutil
 import subprocess as sp
 import tempfile
+import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
@@ -192,6 +193,25 @@ def exercise(lab):
     row = lab.listed()[str(first)]
     assert row["url"] == first_url and row["state"] == "ready"
     print("Two environments run together, past a budget that estimates called too small.")
+    for path in (second, first):
+        lab.bridge("--sleep", path)
+    # Both at once, with images to build again. The later one waits its turn.
+    for path in (first, second):
+        page = path / "Dockerfile"
+        page.write_text(page.read_text().replace("built<", f"{path.name} again<"))
+    began = time.monotonic()
+    starts = [
+        sp.Popen([lab.exe, "--start", path], stdout=sp.PIPE, stderr=sp.PIPE)
+        for path in (first, second)
+    ]
+    for item in starts:
+        out, err = item.communicate(timeout=400)
+        assert item.returncode == 0 and json.loads(out).get("ok", True), (out, err)
+    overlapped = {row["state"] for row in lab.listed().values()}
+    for path in (first, second):
+        start_again = f"<main>{path.name} again</main>".encode()
+        assert start(path, start_again).startswith("https://")
+    print(f"Two overlapping starts finished in {time.monotonic() - began:.0f}s.", overlapped)
     for path in (second, first):
         lab.bridge("--sleep", path)
     wait(lambda: not status()["engine_active"])

@@ -86,14 +86,9 @@ impl Entry {
         // build out until the updated reservation has been decided.
         let _turn = match self.pool.try_reclaim().await {
             Ok(Some(turn)) => turn,
-            Ok(None) => {
-                if quote.blocked.is_some() {
-                    quote.blocked = Some(
-                        "The engine is busy. Let the current operation finish and replan.".into(),
-                    );
-                }
-                return quote;
-            }
+            // Another start has the engine. This one waits for it later, unless
+            // something else is in the way. Say what that is.
+            Ok(None) => return quote,
             Err(_) => {
                 quote.blocked = Some(
                     "Could not verify a retained provider. Review its ownership before retrying."
@@ -271,11 +266,19 @@ mod tests {
         let result = tokio::time::timeout(Duration::from_secs(1), target.quote(false, true, &[]))
             .await
             .unwrap();
-        assert!(result.blocked.unwrap().contains("busy"));
+        let reason = result.blocked.unwrap();
+        assert!(reason.contains("limit of 1 active"), "{reason}");
         assert_eq!(idle.state.lock().await.state, "ready");
+        // Short memory during another start is no reason to refuse.
+        Limits {
+            workload_mib: 256,
+            ..Limits::default()
+        }
+        .save(root.path())
+        .unwrap();
+        let result = target.quote(false, true, &[]).await;
+        assert!(result.blocked.is_none() && result.short.is_some());
         drop(turn);
-        Limits::default().save(root.path()).unwrap();
-        assert!(target.quote(false, true, &[]).await.blocked.is_none());
         assert_eq!(idle.state.lock().await.state, "ready");
     }
 
