@@ -79,15 +79,28 @@ pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
 pub async fn summary() -> Result<Value> {
     Ok(call(&["--summary"]).await?["data"].take())
 }
-/// Move an idle manager to this build. It refuses while environments run, and
-/// the Environments page then offers the same step.
-pub async fn activate() -> Result<()> {
-    call(&["--activate"]).await?;
-    Ok(())
+/// Replace the manager of an earlier build. Stops its environments and says how
+/// many. If that fails, the Environments page offers the same step.
+pub async fn activate() -> Result<u64> {
+    let reply = call(&["--activate"]).await?;
+    Ok(reply["stopped"].as_u64().unwrap_or(0))
 }
+const UPDATED: &str = "Cradle was updated and your environments were stopped. Open a link or choose Start to run one again.";
 pub async fn quit_all() -> Result<()> {
     call(&["--quit-all"]).await?;
     Ok(())
+}
+
+/// The same from an app that is already ending, so nothing can wait for it.
+pub fn quit_later() {
+    if let Ok(bridge) = bridge() {
+        let _ = std::process::Command::new(bridge)
+            .arg("--quit-all")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
 }
 
 pub async fn shutdown() -> Result<()> {
@@ -233,6 +246,22 @@ fn checkout<'a>(list: &'a Value, id: &str, verb: &str) -> Result<&'a Value> {
     Ok(p)
 }
 
+/// Follow a start without taking a turn from the dashboard's own commands.
+/// The view names an environment and, for a linked build, its manager.
+pub async fn boot_log(target_env: &str) -> Value {
+    let read = async {
+        let (scope, id) = split_scope(target_env)?;
+        ensure!(valid_project_id(id), "Invalid checkout");
+        let reply = call_at(&target(scope).await?, &["--boot-log", id]).await?;
+        ensure!(reply["ok"] == true, "The start log is unavailable.");
+        anyhow::Ok(reply["data"].clone())
+    };
+    let log = read
+        .await
+        .unwrap_or_else(|e| json!({"state":"unavailable","reason":e.to_string(),"lines":[]}));
+    json!({"kind":"boot-log","target":target_env,"log":log})
+}
+
 // Menu operations leave the current dashboard tab and any pending approval alone.
 pub async fn menu_action(action: &str) -> Result<Value> {
     let bridge = bridge()?;
@@ -298,6 +327,7 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
             // Approval always uses the candidate retained by native code.
             ensure!(
                 matches!(cmd, "choose" | "activate")
+                    || valid_project_id(cmd)
                     || registration::action(cmd).is_some()
                     || link_selection(cmd).is_some()
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
@@ -355,6 +385,8 @@ pub struct Projects {
     update: Option<update::Prepared>,
     placement: Option<controls::Review>,
     candidate: Option<Candidate>,
+    /// An update stopped environments, and nobody has been told yet.
+    pub stopped: bool,
 }
 impl Projects {
     pub async fn handle(&mut self, action: &str) -> Result<Value> {
@@ -457,10 +489,19 @@ impl Projects {
                 worktrees::desktop(verb, id).await?;
             }
             command if command.starts_with("limits-") && scope.is_none() => {
+                let (values, restart) = match command[7..].strip_suffix("-restart") {
+                    Some(values) => (values, true),
+                    None => (&command[7..], false),
+                };
                 let mut args = vec!["--limits"];
-                args.extend(limit_values(&command[7..])?);
+                args.extend(limit_values(values)?);
+                note = if restart {
+                    args.push("--restart");
+                    "The engine has its new size. Your environments are starting again."
+                } else {
+                    "Resource limits saved. Running environments are unchanged."
+                };
                 call(&args).await?;
-                note = "Resource limits saved. Running environments are unchanged.";
             }
             "trust" | "untrust" => {
                 let message = if action == "trust" {
@@ -711,7 +752,12 @@ impl Projects {
                     note = "Checking configured projects for worktree changes…";
                 }
             }
-            "list" => self.candidate = None,
+            "list" => {
+                self.candidate = None;
+                if std::mem::take(&mut self.stopped) {
+                    note = UPDATED;
+                }
+            }
             cmd if cmd.starts_with("unit") => {
                 let (verb, id) = cmd.split_once('-').context("Missing checkout")?;
                 ensure!(valid_project_id(id), "Invalid checkout");
@@ -720,7 +766,7 @@ impl Projects {
             }
             "activate" => {
                 call_at(&target(scope).await?, &["--activate"]).await?;
-                note = "Updated manager active. Sleeping environments retain their URLs.";
+                note = "The updated manager is running. Open a link or choose Start to run an environment again.";
             }
             _ => {
                 let (verb, id) = action.split_once('-').context("Unknown project action")?;
@@ -839,7 +885,7 @@ impl Projects {
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
-            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
+            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"max_engine_mib":trust["max_engine_mib"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });
@@ -848,6 +894,7 @@ impl Projects {
         }
         worktrees::repositories(&mut reply).await;
         registration::annotate(&mut reply);
+        worktrees::dates(&mut reply).await;
         Ok(reply)
     }
 }

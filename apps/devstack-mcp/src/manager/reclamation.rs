@@ -52,6 +52,17 @@ impl Entry {
     }
 
     pub(super) async fn quote(&self, sleeping: bool, reserve: bool, private: &[String]) -> Quote {
+        let quote = self.fit(sleeping, reserve, private).await;
+        // Idle work made what room it could. Short memory is only an estimate,
+        // so say so and start anyway.
+        if reserve && quote.blocked.is_none() && quote.short.is_some() {
+            let p = &self.route.p;
+            return self.pool.admission.admit(p, sleeping, private).await;
+        }
+        quote
+    }
+
+    async fn fit(&self, sleeping: bool, reserve: bool, private: &[String]) -> Quote {
         let admission = &self.pool.admission;
         let p = &self.route.p;
         let mut quote = admission.quote(p, sleeping, reserve, private).await;
@@ -75,11 +86,9 @@ impl Entry {
         // build out until the updated reservation has been decided.
         let _turn = match self.pool.try_reclaim().await {
             Ok(Some(turn)) => turn,
-            Ok(None) => {
-                quote.blocked =
-                    Some("The engine is busy. Let the current operation finish and replan.".into());
-                return quote;
-            }
+            // Another start has the engine. This one waits for it later, unless
+            // something else is in the way. Say what that is.
+            Ok(None) => return quote,
             Err(_) => {
                 quote.blocked = Some(
                     "Could not verify a retained provider. Review its ownership before retrying."
@@ -257,11 +266,19 @@ mod tests {
         let result = tokio::time::timeout(Duration::from_secs(1), target.quote(false, true, &[]))
             .await
             .unwrap();
-        assert!(result.blocked.unwrap().contains("busy"));
+        let reason = result.blocked.unwrap();
+        assert!(reason.contains("limit of 1 active"), "{reason}");
         assert_eq!(idle.state.lock().await.state, "ready");
+        // Short memory during another start is no reason to refuse.
+        Limits {
+            workload_mib: 256,
+            ..Limits::default()
+        }
+        .save(root.path())
+        .unwrap();
+        let result = target.quote(false, true, &[]).await;
+        assert!(result.blocked.is_none() && result.short.is_some());
         drop(turn);
-        Limits::default().save(root.path()).unwrap();
-        assert!(target.quote(false, true, &[]).await.blocked.is_none());
         assert_eq!(idle.state.lock().await.state, "ready");
     }
 
@@ -283,16 +300,15 @@ mod tests {
         .save(root.path())?;
         hub.pool.admission.critical.store(true, SeqCst);
         let blocked = requester.quote(false, true, &[]).await.blocked.unwrap();
-        assert!(
-            blocked.contains("critical") && blocked.contains("Short by 312 MiB"),
-            "{blocked}"
-        );
+        assert!(blocked.contains("critical"), "{blocked}");
         assert_eq!(pinned.state.lock().await.state, "ready");
         assert_eq!(idle.state.lock().await.state, "sleeping");
         assert_eq!(hub.pool.admission.remaining().await, Some(1600));
         hub.pool.admission.critical.store(false, SeqCst);
-        Limits::default().save(root.path())?;
-        assert!(requester.quote(false, true, &[]).await.blocked.is_none());
+        // Still 312 MiB short of the budget. It starts anyway.
+        let start = requester.quote(false, true, &[]).await;
+        assert!(start.blocked.is_none() && start.short.is_some());
+        assert_eq!(hub.pool.admission.remaining().await, Some(0));
         assert_eq!(pinned.state.lock().await.state, "ready");
         Ok(())
     }

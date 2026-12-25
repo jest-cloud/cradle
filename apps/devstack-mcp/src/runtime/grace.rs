@@ -237,6 +237,7 @@ impl Runtime {
         let rows = recipe.plan(p, &[]);
         let mut staged = self.grace.clone();
         let mut changed = false;
+        let mut ended = BTreeSet::new();
         for row in &rows {
             if row.scope == "worktree" || !keys.contains(&row.key) {
                 continue;
@@ -244,6 +245,16 @@ impl Runtime {
             let (container, users) = &self.compose.nodes[&row.key];
             ensure!(users.contains(&env));
             if users.len() != 1 || staged.providers.contains_key(&row.key) {
+                continue;
+            }
+            // Only a running service can wait for its next user. One that ended
+            // by itself, or needs one that did, stops with its last user.
+            let state = ["inspect", "-f", "{{.State.Running}}", container];
+            let needs = recipe.dependencies(&row.service);
+            if self.vm.engine(&state).await? != "true"
+                || needs.iter().any(|name| ended.contains(name.as_str()))
+            {
+                ended.insert(row.service.as_str());
                 continue;
             }
             let mut downstream = BTreeMap::new();
@@ -419,6 +430,10 @@ impl Pool {
         let Some(runtime) = rt.as_mut() else {
             return Ok(false);
         };
+        if shutdown {
+            // It has to be running to prove that it's the original.
+            runtime.revive().await;
+        }
         let mut changed = false;
         loop {
             let mut progress = false;

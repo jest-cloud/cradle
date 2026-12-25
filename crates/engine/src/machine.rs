@@ -37,9 +37,28 @@ pub fn max_managed_cpus() -> u64 {
 
 /// The most that images, volumes and the build cache may use together. The file
 /// takes only the space that they need, and an older, smaller one grows.
-const DISK_GIB: u64 = 64;
+/// The most the engine's disk can hold. The file on the Mac is sparse, so it
+/// takes only what is stored. dmx grows a smaller disk in place when it boots.
+pub const DISK_GIB: u64 = 256;
+/// The size that every engine had before.
+pub const FIRST_DISK_GIB: u64 = 64;
 pub const MIN_MANAGED_MIB: u64 = 4096;
-pub const MAX_MANAGED_MIB: u64 = 16384;
+
+/// Leave a quarter of the Mac's memory to macOS. The VM's limit is a ceiling
+/// that it grows towards, so every Mac may choose at least 16 GiB.
+pub fn max_managed_mib() -> u64 {
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let mac = u64::try_from(pages).unwrap_or(0) * u64::try_from(size).unwrap_or(0);
+    largest_engine(mac)
+}
+fn largest_engine(mac: u64) -> u64 {
+    ((mac >> 30) * 3 / 4 * 1024).max(16384)
+}
 const DOCKER: &str = "/opt/homebrew/bin/docker";
 const PREFIX: &str = "cradle-pilot";
 
@@ -82,6 +101,21 @@ pub struct Machine {
     pub volume: std::sync::Mutex<Option<u32>>,
     pid: Option<u32>,
     started: bool,
+}
+async fn follow(
+    stream: impl tokio::io::AsyncRead + Unpin,
+    line: &(dyn Fn(&str) + Send + Sync),
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncBufReadExt;
+    let mut reader = tokio::io::BufReader::new(stream);
+    let mut all = Vec::new();
+    loop {
+        let start = all.len();
+        if reader.read_until(b'\n', &mut all).await? == 0 {
+            return Ok(all);
+        }
+        line(String::from_utf8_lossy(&all[start..]).trim_end());
+    }
 }
 fn checked(out: std::process::Output, name: &str) -> Result<String> {
     if !out.status.success() {
@@ -251,6 +285,37 @@ impl Machine {
         .await
         .context("private engine timed out")??;
         checked(out, "Docker CLI")
+    }
+    /// The same, passing on each line as soon as the command prints it.
+    pub async fn engine_lines(
+        &self,
+        args: &[&str],
+        seconds: u64,
+        line: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<String> {
+        use std::process::Stdio;
+        let mut child = tokio::process::Command::from(self.command(&self.docker))
+            .kill_on_drop(true)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = follow(child.stdout.take().unwrap(), line);
+        let stderr = follow(child.stderr.take().unwrap(), line);
+        let (stdout, stderr, status) = timeout(Duration::from_secs(seconds), async {
+            tokio::try_join!(stdout, stderr, child.wait())
+        })
+        .await
+        .context("private engine timed out")??;
+        checked(
+            std::process::Output {
+                status,
+                stdout,
+                stderr,
+            },
+            "Docker CLI",
+        )
     }
     /// Detect the previous engine before the new helper can take over its
     /// socket, change the journal or present an empty replacement engine.
@@ -440,12 +505,31 @@ impl Machine {
             config.as_object().is_some_and(|values| values.len() == 5)
                 && config["shares"] == serde_json::json!([])
                 && config["idle_timeout"] == 1200
-                && matches!(config["disk_size"].as_str(), Some("64G" | "8G"))
+                && matches!(config["disk_size"].as_str(), Some("256G" | "64G" | "8G"))
                 && config["cpus"].as_u64().is_some_and(|n| n > 0)
                 && config["memory"].is_string(),
             "Unsafe or incompatible VM settings. Use a new Cradle manager for dmx."
         );
         Ok(config)
+    }
+    /// Whether the next managed boot gives this engine a larger disk.
+    pub fn disk_will_grow(storage: &Path) -> Result<bool> {
+        Ok(Self::config(storage)?["disk_size"] != format!("{DISK_GIB}G"))
+    }
+    /// The space left for images and volumes: in the VM's disk, or on the Mac
+    /// if that has less.
+    pub async fn free_mib(&self) -> Result<u64> {
+        let mut cmd = tokio::process::Command::from(self.command(&self.dmx));
+        let output = timeout(
+            Duration::from_secs(10),
+            cmd.kill_on_drop(true)
+                .args(["exec", "--", "df", "-Pk", "/var/lib/docker"])
+                .output(),
+        )
+        .await
+        .context("The VM did not answer")??;
+        let inside = free_kib(&checked(output, "dmx exec")?).context("Unreadable disk size")?;
+        Ok((inside / 1024).min(mac_free_mib(&self.storage())?))
     }
     pub fn configured_cpus(storage: &Path) -> Result<u64> {
         Self::config(storage)?["cpus"]
@@ -460,7 +544,7 @@ impl Machine {
             .and_then(|n| n.parse().ok())
             .context("Missing VM memory ceiling")?;
         ensure!(
-            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&mib),
+            (MIN_MANAGED_MIB..=max_managed_mib()).contains(&mib),
             "Invalid dmx memory ceiling"
         );
         Ok(mib)
@@ -495,8 +579,9 @@ impl Machine {
             "Invalid engine CPU count"
         );
         ensure!(
-            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&memory_mib),
-            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{MAX_MANAGED_MIB} MiB."
+            (MIN_MANAGED_MIB..=max_managed_mib()).contains(&memory_mib),
+            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{} MiB.",
+            max_managed_mib()
         );
         ensure!(!Self::active(&storage)?, "Managed VM already active");
         Self::launch(
@@ -760,7 +845,7 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains("CPU count"), "{error}");
         }
-        for mib in [4095, 16385, u64::MAX] {
+        for mib in [4095, max_managed_mib() + 1, u64::MAX] {
             let error = Machine::managed_with_memory(None, storage.clone(), mib)
                 .await
                 .unwrap_err();
@@ -780,6 +865,19 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_engine_leaves_a_quarter_of_the_mac() {
+        for (gib, mib) in [
+            (8, 16384),
+            (16, 16384),
+            (32, 24576),
+            (36, 27648),
+            (64, 49152),
+        ] {
+            assert_eq!(largest_engine(gib << 30), mib);
+        }
+    }
+
+    #[test]
     fn read_memory_checks_isolation_before_a_cold_resize_or_reconnect() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.json");
@@ -792,6 +890,21 @@ mod tests {
         std::fs::write(&path, config.to_string())?;
         assert!(Machine::configured_memory(dir.path()).is_err());
         assert_eq!(std::fs::read_to_string(path)?, config.to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_free_space_and_knows_when_a_disk_grows() -> Result<()> {
+        let table = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 65871404 60451344 2048236 97% /var/lib";
+        assert_eq!(free_kib(table), Some(2048236));
+        assert_eq!(free_kib("df: no such folder"), None);
+        let dir = tempfile::tempdir()?;
+        assert!(mac_free_mib(dir.path())? > 0);
+        for (size, grows) in [("64G", true), ("256G", false)] {
+            let config = serde_json::json!({"cpus":5,"memory":"8192M","shares":[],"disk_size":size,"idle_timeout":1200});
+            std::fs::write(dir.path().join("config.json"), config.to_string())?;
+            assert_eq!(Machine::disk_will_grow(dir.path())?, grows);
+        }
         Ok(())
     }
 
@@ -835,6 +948,23 @@ mod tests {
         assert!(!owns_forward(unsafe { libc::getppid() } as u32, port)?);
         Ok(())
     }
+}
+
+/// The "Available" column of `df -Pk`.
+fn free_kib(table: &str) -> Option<u64> {
+    let row = table.lines().find(|line| line.starts_with('/'))?;
+    row.split_whitespace().nth(3)?.parse().ok()
+}
+fn mac_free_mib(folder: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    // SAFETY: the path ends with NUL and statvfs only fills this zeroed struct.
+    let (code, info) = unsafe {
+        let mut info: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(path.as_ptr(), &mut info), info)
+    };
+    ensure!(code == 0, std::io::Error::last_os_error());
+    Ok(u64::from(info.f_bavail) * info.f_frsize / (1024 * 1024))
 }
 
 #[cfg(test)]

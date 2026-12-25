@@ -35,6 +35,10 @@ fn private(path: &Path) -> Result<fs::Metadata> {
     Ok(m)
 }
 
+// dmx grows a disk in place, which keeps its inode and creation time. Identities
+// that must outlast that use the size every disk had when they were first saved.
+const IDENTITY_BYTES: u64 = cradle_engine::machine::FIRST_DISK_GIB << 30;
+
 // A sleeping project has no live binding to check before its next boot.
 // Keep the disk identity outside the VM folder so a missing folder or a
 // substituted image cannot silently start a second, empty Docker engine.
@@ -53,8 +57,16 @@ pub(super) fn check_disk(root: &Path, booted: bool) -> Result<()> {
         return Ok(());
     }
     let m = private(&image).context("Restore the original Cradle engine disk before starting.")?;
-    let id = hash(serde_json::to_vec(&(m.ino(), m.len(), m.created()?))?);
+    let id = hash(serde_json::to_vec(&(
+        m.ino(),
+        IDENTITY_BYTES,
+        m.created()?,
+    ))?);
     if let Some(saved) = saved {
+        ensure!(
+            m.len() >= IDENTITY_BYTES,
+            "The engine disk is incomplete. Restore the original disk before starting."
+        );
         ensure!(
             saved == id,
             "The engine disk changed. Restore the original disk before starting."
@@ -137,7 +149,7 @@ fn disk(engine: &Path) -> Result<String> {
     ))?))
 }
 
-// For a stopped shared service, the CPU count and memory ceiling can
+// For a stopped shared service, the CPU count, memory ceiling and disk size can
 // legitimately change. Keep the full configuration proof for crash recovery.
 fn provider_disk(engine: &Path) -> Result<String> {
     Machine::check_storage(engine)?;
@@ -152,9 +164,13 @@ fn provider_disk(engine: &Path) -> Result<String> {
         .context("Invalid VM configuration")?;
     object.remove("cpus");
     object.remove("memory");
+    object.insert(
+        "disk_size".into(),
+        format!("{}G", cradle_engine::machine::FIRST_DISK_GIB).into(),
+    );
     Ok(hash(serde_json::to_vec(&(
         image.ino(),
-        image.len(),
+        IDENTITY_BYTES,
         image.created()?,
         hash(fs::read(guest)?),
         settings,
@@ -167,7 +183,8 @@ pub(super) fn prepare_resize(root: &Path, cpus: u64, memory: u64) -> Result<()> 
     let engine = root.join("engine");
     if !engine.join("data.img").try_exists()?
         || (Machine::configured_cpus(&engine)? == cpus
-            && Machine::configured_memory(&engine)? == memory)
+            && Machine::configured_memory(&engine)? == memory
+            && !Machine::disk_will_grow(&engine)?)
     {
         return Ok(());
     }
@@ -499,6 +516,14 @@ mod tests {
         Ok(())
     }
 
+    // Sparse, as dmx creates it.
+    fn full_size(image: &Path) -> Result<()> {
+        Ok(fs::File::options()
+            .write(true)
+            .open(image)?
+            .set_len(IDENTITY_BYTES)?)
+    }
+
     #[test]
     fn only_orphaned_sockets_of_the_original_engine_can_be_removed() -> Result<()> {
         use std::os::unix::net::UnixListener;
@@ -517,6 +542,7 @@ mod tests {
         let docker = engine.join("docker.sock");
         drop(UnixListener::bind(&control)?);
         let live = UnixListener::bind(&docker)?;
+        full_size(&engine.join("data.img"))?;
         check_disk(root, true)?;
         assert!(recover_sockets(root).is_err());
         assert!(control.exists() && docker.exists());
@@ -562,6 +588,7 @@ mod tests {
         let image = engine.join("data.img");
         let config = engine.join("config.json");
         crate::project::atomic(&image, b"disk")?;
+        full_size(&image)?;
         crate::project::atomic(&engine.join("guest/manifest.json"), b"guest")?;
         let mut settings = serde_json::json!({"cpus":2,"memory":"4096M","disk_size":"64G","idle_timeout":1200,"shares":[]});
         crate::project::atomic(&config, &serde_json::to_vec(&settings)?)?;
@@ -574,6 +601,16 @@ mod tests {
         assert_ne!(disk(&engine)?, recovery);
         assert_eq!(provider_disk(&engine)?, first);
         check_disk(root, false)?;
+        // Growing it in place changes the size, but not which disk it is.
+        settings["disk_size"] = "256G".into();
+        fs::write(&config, serde_json::to_vec(&settings)?)?;
+        let file = fs::File::options().write(true).open(&image)?;
+        file.set_len(256 << 30)?;
+        assert_eq!(provider_disk(&engine)?, first);
+        check_disk(root, true)?;
+        file.set_len(1 << 30)?;
+        assert!(check_disk(root, false).is_err());
+        file.set_len(256 << 30)?;
         settings["shares"] = serde_json::json!(["/Users"]);
         fs::write(&config, serde_json::to_vec(&settings)?)?;
         assert!(provider_disk(&engine).is_err());

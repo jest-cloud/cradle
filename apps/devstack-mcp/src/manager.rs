@@ -14,7 +14,10 @@ use std::{
     sync::{Arc, atomic::Ordering::SeqCst},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokio::{sync::Mutex, time::Duration};
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 mod adding;
 mod cancellation;
 mod checks;
@@ -30,6 +33,7 @@ mod renewal;
 pub(crate) mod retention;
 mod retirement;
 mod shutdown;
+use shutdown::PAUSED;
 
 type Map<T> = BTreeMap<String, T>;
 // Reading a large repository runs Git and stats thousands of files. Leave
@@ -274,7 +278,13 @@ impl StartJournal for Entry {
         self.state.lock().await.state == "stopping"
     }
 
+    fn say(&self, service: &str, text: &str) {
+        self.route.boot.say(service, text);
+    }
+
     async fn begin_rollback(&self, error: &anyhow::Error) -> Option<Pending> {
+        // The rollback removes the containers and what they printed.
+        self.route.boot.close().await;
         let mut s = self.state.lock().await;
         if s.state == "stopping" {
             return s.pending.clone();
@@ -329,6 +339,7 @@ impl Entry {
     fn new(project: Project, hub: &Hub, state: State) -> Arc<Self> {
         let route = Route::new(project);
         route.activity.store(state.activity, SeqCst);
+        let _ = route.boot.engine.set(hub.root.join("engine"));
         route.missing.store(!route.p.present(), SeqCst);
         route.closed.store(state.retiring.is_some(), SeqCst);
         Arc::new(Self {
@@ -418,13 +429,13 @@ impl Entry {
                     }
                 }
                 _=self.route.wake.notified()=>{
-                    let Ok(gate)=self.shutdown.try_read() else {self.route.refuse("Cradle is quitting.");continue};
+                    let Ok(gate)=self.shutdown.try_read() else {self.route.refuse(PAUSED);continue};
                     if *gate {return}
-                    let mut s=self.state.lock().await;
+                    let s=self.state.lock().await;
                     if self.route.closed.load(SeqCst) {return}
                     match s.state.as_str(){
                         "sleeping" if s.current.is_some()=>continue,
-                        "sleeping"=>{}
+                        "sleeping"=>self.route.boot.clear(),
                         "stopping" if s.current.as_ref().and_then(|id| s.jobs.get(id)).is_some_and(|j| j.value["kind"] == "start") => {
                             self.route.refuse_again("The start was cancelled."); continue
                         }
@@ -434,21 +445,46 @@ impl Entry {
                         "stopped"=>{self.route.refuse("Choose Start for this worktree in Cradle.");continue}
                         _=>{self.route.refuse_again("It did not start or stop cleanly. Check it in Cradle.");continue}
                     }
-                    if let Ok(src)=self.route.p.sources(){
-                        let Ok(private)=Preferences::read(&self.root,&self.route.p).and_then(|prefs|prefs.effective(&self.route.p,&s.private)) else{
-                            self.route.refuse("Check project service settings.");continue
-                        };
-                        let quote=self.quote(true,true,&private).await;
-                        if let Some(reason)=quote.blocked {s.event(&reason);self.route.refuse(&reason);continue}
-                        s.private=private;s.state="waking".into();s.snapshot=src.key();s.job("browser","start");
-                        if self.save(&mut s).is_err(){self.pool.release(&self.route.p).await;s.finish(false,"Journal unavailable");s.state="sleeping".into();self.route.refuse("Cradle could not save its state.");continue}
-                        drop(s);self.clone().begin(src.key());
-                    }else{
-                        self.route.refuse("Its checkout changed or cannot be read. Check it in Cradle.");
-                    }
+                    self.wake(s,"browser").await;
                 }
             }
         }
+    }
+    /// Start a sleeping environment again with the settings it had.
+    async fn wake(self: &Arc<Self>, mut s: MutexGuard<'_, State>, who: &str) {
+        let Ok(src) = self.route.p.sources() else {
+            self.route
+                .refuse("Its checkout changed or cannot be read. Check it in Cradle.");
+            return;
+        };
+        let Ok(private) = Preferences::read(&self.root, &self.route.p)
+            .and_then(|prefs| prefs.effective(&self.route.p, &s.private))
+        else {
+            self.route.refuse("Check project service settings.");
+            return;
+        };
+        let quote = self.quote(true, true, &private).await;
+        if let Some(reason) = quote.blocked {
+            s.event(&reason);
+            self.route.refuse(&reason);
+            return;
+        }
+        if let Some(note) = quote.short {
+            s.event(&note);
+        }
+        s.private = private;
+        s.state = "waking".into();
+        s.snapshot = src.key();
+        s.job(who, "start");
+        if self.save(&mut s).is_err() {
+            self.pool.release(&self.route.p).await;
+            s.finish(false, "Journal unavailable");
+            s.state = "sleeping".into();
+            self.route.refuse("Cradle could not save its state.");
+            return;
+        }
+        drop(s);
+        self.clone().begin(src.key());
     }
     async fn sync(&self) -> Result<()> {
         let p = &self.route.p;
@@ -529,7 +565,7 @@ impl Entry {
         let result = async {
             let binding = self.state.lock().await.binding.clone();
             if let Some(binding) = binding {
-                self.pool.confirm(&self.route.p, &binding).await?;
+                self.pool.confirm_owned(&self.route.p, &binding).await?;
             }
             self.pool.stop(&self.route.p).await
         }
@@ -561,21 +597,22 @@ impl Entry {
         tokio::spawn(async move {
             let p = &self.route.p;
             let start = async {
+                let private = {
+                    let mut s = self.state.lock().await;
+                    s.event("Starting the approved Compose services.");
+                    s.private.clone()
+                };
+                self.route.boot.begin(p, &private);
                 let mut listener = self.listener.lock().await;
                 if !*listener {
                     self.route.listen(&self.root).await?;
                     *listener = true;
                 }
                 drop(listener);
-                self.state
-                    .lock()
-                    .await
-                    .event("Starting the approved Compose services.");
-                let private = self.state.lock().await.private.clone();
                 let older = self.state.lock().await.binding.clone();
                 if let Some(binding) = older {
                     self.route.port.store(0, SeqCst);
-                    self.pool.confirm(p, &binding).await?;
+                    self.pool.confirm_owned(p, &binding).await?;
                     self.pool.stop(p).await?;
                     *self.worker.lock().await = None;
                     let mut s = self.state.lock().await;
@@ -584,6 +621,7 @@ impl Entry {
                 }
                 let worker = self.pool.start(p, &key, &private, self.as_ref()).await?;
                 self.attach(worker).await;
+                self.say("", "Waiting for the app to answer");
                 // The first start of an ordinary project often installs its
                 // packages. Wait for as long as it keeps running.
                 let limit = Duration::from_secs(900);
@@ -622,6 +660,7 @@ impl Entry {
                     .map(|said| said.0.clone())
                     .unwrap_or_default();
                 self.route.port.store(0, SeqCst);
+                self.route.boot.close().await;
                 let cancellation = err.downcast_ref::<crate::runtime::Cancelled>();
                 let stopped = !matches!(cancellation, Some(crate::runtime::Cancelled::Unverified))
                     && self.pool.stop(p).await.is_ok();
@@ -641,6 +680,7 @@ impl Entry {
                 }
                 let msg = msg.as_str();
                 eprintln!("Start failed: {msg}");
+                self.say("", msg);
                 if stopped {
                     self.pool.release(p).await;
                 }
@@ -665,6 +705,7 @@ impl Entry {
                 s.first_failure = None;
                 s.output.clear();
                 self.route.waking.store(false, SeqCst);
+                self.route.boot.clear();
                 s.snapshot = key;
                 s.sync_error = false;
                 s.outdated = None;
@@ -817,6 +858,8 @@ impl Entry {
                 },
             );
             let quote = self.quote(s.state == "sleeping", false, &private).await;
+            let mut warnings = warnings.to_vec();
+            warnings.extend(quote.short.as_deref());
             return ok(
                 json!({"environment_id":env,"plan_id":key,"expires_at":iso(end),"placements":quote.placements,"additional_mib":quote.cost,"blockers":quote.blockers(),"warnings":warnings}),
             );
@@ -898,6 +941,9 @@ impl Entry {
                 let quote = self.quote(s.state == "sleeping", true, &private).await;
                 if let Some(message) = quote.blocked {
                     return fail("CAPACITY", &message);
+                }
+                if let Some(note) = quote.short {
+                    s.event(&note);
                 }
             }
             s.private = private;
@@ -1313,10 +1359,19 @@ impl Hub {
             }
             return self.shutdown_all().await;
         }
-        let Ok(gate) = self.shutdown.try_read() else {
-            return fail("IN_USE", "Cradle is quitting.");
-        };
-        if *gate {
+        if who == "desktop" && tool == "desktop_limits" && a["restart"] == true {
+            return self.resize(a).await;
+        }
+        let gate = self.shutdown.try_read();
+        // Keep the lists current while the engine restarts.
+        let reads = matches!(
+            tool,
+            "desktop_list" | "desktop_summary" | "desktop_boot_log"
+        );
+        if gate.is_err() && !(who == "desktop" && reads) {
+            return fail("IN_USE", PAUSED);
+        }
+        if gate.is_ok_and(|quitting| *quitting) {
             return fail("IN_USE", "Cradle is quitting.");
         }
         if let Some(pause) = self.recovery_pause
@@ -1494,6 +1549,7 @@ impl Hub {
                 item["missing"] = json!(!present);
                 item["timed_pins"] = json!(true);
                 item["diagnostics"] = json!(true);
+                item["boot_log"] = json!(true);
                 item["can_retire"] = json!(self.recovery_pause.is_none());
                 let mut private = Vec::new();
                 let entry = self.entries.lock().await.get(&p.env()).cloned();
@@ -1596,6 +1652,7 @@ impl Hub {
                 if item["blocker"].is_null() {
                     item["blocker"] = json!(quote.blocked);
                 }
+                item["memory_note"] = json!(quote.short);
                 item["placements"] = json!(quote.placements);
                 let c = &p.compose;
                 item["private_options"] = json!(
@@ -1627,6 +1684,7 @@ impl Hub {
                 tool,
                 "desktop_unpin"
                     | "desktop_cancel_start"
+                    | "desktop_boot_log"
                     | "desktop_diagnose"
                     | "desktop_containers"
                     | "desktop_retry"
@@ -1680,6 +1738,9 @@ impl Hub {
                 Ok(()) => ok(json!({})),
                 Err(error) => fail("CONFLICT", &error.to_string()),
             };
+        }
+        if who == "desktop" && tool == "desktop_boot_log" {
+            return ok(e.route.boot_log().await);
         }
         if tool == "desktop_cancel_start" {
             return e.cancel_start(who, &a).await;
@@ -2131,7 +2192,11 @@ mod lifecycle_tests {
         monitor.abort();
         let _ = monitor.await;
         for _ in 0..2 {
-            assert!(ask(&e.route, "GET /", TYPED).await.contains("refresh: 3"));
+            assert!(
+                ask(&e.route, "GET /", TYPED)
+                    .await
+                    .contains("retry-after: 3")
+            );
         }
         let pending = || tokio::time::timeout(Duration::from_millis(1), e.route.wake.notified());
         assert!(pending().await.is_ok());
@@ -2221,11 +2286,11 @@ mod lifecycle_tests {
 
         // Four other environments use every slot, so this wake is refused.
         let get = "GET /orders?page=2";
-        assert!(ask(&e.route, get, TYPED).await.contains("refresh: 3"));
+        assert!(ask(&e.route, get, TYPED).await.contains("retry-after: 3"));
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let page = ask(&e.route, get, SELF_RELOAD).await;
-            assert!(page.starts_with("HTTP/1.1 503") && !page.contains("refresh:"));
+            assert!(page.starts_with("HTTP/1.1 503") && !page.contains("retry-after:"));
             let s = e.state.lock().await;
             let reason = s.events.back().unwrap().split_once(' ').unwrap().1;
             assert!(page.contains(reason), "{page}");
@@ -2241,7 +2306,9 @@ mod lifecycle_tests {
 
 const OUTDATED: &str = "Files that an image was built from changed, and the app still runs the older build. Call stack_plan and stack_start to rebuild it.";
 fn start_failure(reason: &str) -> &'static str {
-    if reason.contains("Pending recovery") {
+    if reason.contains("Cradle storage is full") {
+        "Cradle ran out of disk space and removed the build files it no longer needs. Try again. If it happens again, free space on your Mac or remove worktrees you no longer use."
+    } else if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
     } else if reason.contains("Existing provider") {
         "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."

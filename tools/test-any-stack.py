@@ -454,6 +454,14 @@ def main():
             bridge("--sleep", path)
             print(f"{name}: ready in {took:.0f} s, data kept through sleep", flush=True)
         if args.only in (None, "starting"):
+            # What a browser sends for the start page's own requests.
+            BOOT = ["-H", "Sec-Fetch-Site: same-origin", "-H", "X-Cradle-Boot: 1"]
+
+            def follow(now, route, headers=()):
+                port = "" if now["port"] == 443 else f":{now['port']}"
+                command = ["/usr/bin/curl", "-q", "-sS", "--max-time", "10", *headers]
+                return sp.check_output([*command, f"https://{now['host']}{port}{route}"], text=True)
+
             start = """services:
   web:
     image: python:3.13-alpine
@@ -467,7 +475,7 @@ def main():
                 "h.HTTPServer(('0.0.0.0',8000),H).serve_forever()"
             )
             for name, command, state_after, says in (
-                ("slow-login", f'sh -c "sleep 35; python -c \\"{answer}\\""', "ready", "a few minutes"),
+                ("slow-login", f'sh -c "echo installing packages; sleep 35; python -c \\"{answer}\\""', "ready", "a few minutes"),
                 ("exits", 'sh -c "echo because-of-this; sleep 3; exit 1"', "failed", "stopped before it answered"),
                 ("no-build", "sh", "failed", "build failed"),
             ):
@@ -483,11 +491,28 @@ def main():
                 sp.run(["/usr/bin/git", "-C", path, "add", "-A", "-f"], check=True)
                 bridge("--approve", path, bridge("--discover", path)["approval"])
                 bridge("--start", path)
+                live, page = [], ""
                 for _ in range(200):
                     now = row(path)
                     if now["state"] in ("ready", "failed"):
                         break
+                    said = bridge("--boot-log", now["id"])
+                    if said["state"] == "starting":
+                        live = said["lines"] or live
+                    if ["web", "installing packages"] in live and not page:
+                        # The container runs, but nothing answers in it yet.
+                        page = follow(now, "/")
+                        assert "Starting your environment" in page and "installing" not in page, page
+                        assert json.loads(follow(now, "/.cradle/boot", BOOT))["lines"]
+                        assert "installing" not in follow(now, "/.cradle/boot", BOOT[2:])
                     time.sleep(0.5)
+                log = bridge("--boot-log", now["id"])
+                assert any(service == "web" for service, _ in live), live
+                if state_after == "ready":
+                    assert page and log == {"state": "ready", "reason": None, "lines": []}, log
+                else:
+                    assert log["state"] == "failed" and says in log["reason"], log
+                    assert any("because-of-this" in text for _, text in log["lines"]), log
                 assert now["state"] == state_after, now["events"][:5]
                 assert any(says in event for event in now["events"]), now["events"][:5]
                 if state_after == "ready":

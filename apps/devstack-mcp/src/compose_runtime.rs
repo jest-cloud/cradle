@@ -365,6 +365,7 @@ async fn prepare(
     values: &Settings,
     root: &std::path::Path,
     builder: &tokio::sync::OnceCell<()>,
+    say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<String> {
     let recipe = &p.compose;
     let source = recipe.image(&row.service);
@@ -396,6 +397,7 @@ async fn prepare(
         {
             return Ok(expected);
         }
+        say("Building its image");
         // A warm start needs no builder installation, download or prune.
         builder
             .get_or_try_init(|| async {
@@ -424,7 +426,7 @@ async fn prepare(
         ];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
-        let done = vm.engine_timeout(&build, 900).await.map_err(|error| {
+        let done = vm.engine_lines(&build, 900, say).await.map_err(|error| {
             let said = LastOutput::read(&error.to_string());
             error.context(said)
         });
@@ -458,7 +460,8 @@ async fn prepare(
             .await
             .is_err()
         {
-            vm.engine_timeout(&["pull", source], 600)
+            say(&format!("Downloading {source}"));
+            vm.engine_lines(&["pull", source], 600, say)
                 .await
                 .map_err(|error| {
                     let said = LastOutput::read(&error.to_string());
@@ -468,6 +471,9 @@ async fn prepare(
         Ok(source.to_owned())
     }
 }
+/// Less than this may not hold the images of one more large project.
+const LOW_MIB: u64 = 10 * 1024;
+
 // A consumer may only resume a matching kept container, never create its
 // volumes, replace its image or write the owner's mounted files.
 #[allow(clippy::too_many_arguments)]
@@ -805,14 +811,16 @@ impl Runtime {
                     (p, row.clone())
                 };
                 let _turn = turns.acquire().await?;
+                let say = |text: &str| provision.say(&row.service, text);
                 ensure!(!provision.cancelled().await, "Start cancelled");
-                let mut result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
+                let mut result =
+                    prepare(&self.vm, owner, &source, &values, root, &builder, &say).await;
                 if let Err(error) = &result
                     && metadata_timeout(&error.root_cause().to_string())
                 {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     ensure!(!provision.cancelled().await, "Start cancelled");
-                    result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
+                    result = prepare(&self.vm, owner, &source, &values, root, &builder, &say).await;
                 }
                 result.map(Some)
             });
@@ -843,6 +851,7 @@ impl Runtime {
                 // the consumer. All other checks gate the completed environment.
                 for dep in r.health_dependencies(&row.service) {
                     if let Some((id, health)) = pending.remove(dep) {
+                        provision.say(dep, "Waiting for its health check");
                         check_health(
                             &self.vm,
                             || provision.cancelled(),
@@ -854,6 +863,7 @@ impl Runtime {
                         .await?;
                     }
                 }
+                provision.say(&row.service, "Starting");
                 if r.runs_once(&row.service) {
                     self.run_once(
                         p,
@@ -1096,6 +1106,7 @@ impl Runtime {
             }
         }
         for (name, (id, health)) in pending {
+            provision.say(&name, "Waiting for its health check");
             check_health(
                 &self.vm,
                 || provision.cancelled(),
@@ -1355,7 +1366,7 @@ impl Runtime {
             .iter()
             .any(|row| p.compose.builds_locally(&row.service))
         {
-            return Ok(());
+            return self.trim_cache(root).await;
         }
         let filter = format!("reference={BUILT}*");
         let names = self
@@ -1377,11 +1388,48 @@ impl Runtime {
         self.vm
             .engine(&["image", "prune", "--force", "--filter", filter])
             .await?;
-        // The build cache still holds the files of those images. What current
-        // images use stays, so an unchanged service doesn't build again.
+        self.trim_cache(root).await
+    }
+    /// The build cache still holds the files of removed images. What current
+    /// images use stays, so an unchanged service doesn't build again.
+    async fn trim_cache(&self, root: &std::path::Path) -> Result<()> {
+        // A manager that hasn't built anything yet hasn't linked the tool.
+        let state = root.to_owned();
+        let tool =
+            tokio::task::spawn_blocking(move || crate::installation::saved_builder(&state)).await?;
+        let Some(tool) = tool else {
+            return Ok(()); // It never built anything.
+        };
+        self.vm.add_builder(&tool)?;
         let cache = ["buildx", "prune", "--force", "--max-used-space", "2GB"];
-        self.vm.engine(&cache).await?;
+        self.vm.engine_timeout(&cache, 180).await?;
         Ok(())
+    }
+    /// Remove unused build files when little space is left. Returns how much
+    /// there was before.
+    pub(super) async fn make_room(
+        &self,
+        p: &Project,
+        root: &std::path::Path,
+        journal: &impl super::StartJournal,
+    ) -> Option<u64> {
+        let free = match self.vm.free_mib().await {
+            Ok(free) => free,
+            Err(error) => {
+                eprintln!("Could not read the engine's free space: {error:#}");
+                return None;
+            }
+        };
+        if free < LOW_MIB {
+            journal.say("", "Little disk space is left. Removing unused build files");
+            if let Err(error) = self.tidy_images(p, root).await {
+                eprintln!("Could not free disk space: {error:#}");
+            }
+            if let Ok(now) = self.vm.free_mib().await {
+                journal.say("", &format!("{:.1} GB is free", now as f64 / 1024.0));
+            }
+        }
+        Some(free)
     }
     pub(super) async fn stop_compose(&mut self, p: &Project) -> Result<()> {
         let env = p.env();

@@ -3,6 +3,8 @@
 use super::*;
 
 pub(super) type Gate = Arc<tokio::sync::RwLock<bool>>;
+pub(super) const PAUSED: &str =
+    "Cradle is quitting or restarting its engine. Try again in a moment.";
 
 impl Hub {
     pub(super) async fn shutdown_all(&self) -> Value {
@@ -17,20 +19,91 @@ impl Hub {
         }
         let _changes = self.changes.lock().await;
         let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
-        for entry in &entries {
+        if let Err(error) = self.stop_engine(&entries).await {
+            return error;
+        }
+        *stopping = true;
+        ok(json!({"stopped":true}))
+    }
+
+    async fn stop_engine(&self, entries: &[Arc<Entry>]) -> Result<(), Value> {
+        for entry in entries {
             if let Err(error) = entry.stop_for_quit().await {
-                return fail("CONFLICT", &error.to_string());
+                return Err(fail("CONFLICT", &error.to_string()));
             }
         }
         // The last consumer can leave a shared service in its grace period.
         if self.pool.admission.recovery_required() || self.pool.reap(true).await.is_err() {
-            return fail(
+            return Err(fail(
                 "ENGINE_DOWN",
                 "Could not verify shared service shutdown. Review Projects.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The VM takes its memory and CPUs at boot. Stop what is running, save
+    /// the new size and start the same environments again.
+    pub(super) async fn resize(&self, a: Value) -> Value {
+        let Ok(change) = serde_json::from_value::<crate::admission::LimitsUpdate>(a) else {
+            return fail("INVALID_POLICY", "Review resource limits.");
+        };
+        let stopping = self.shutdown.write().await;
+        if *stopping {
+            return fail("IN_USE", PAUSED);
+        }
+        if self.recovery_pause.is_some() || self.pool.admission.recovery_required() {
+            return fail(
+                "ENGINE_DOWN",
+                "Check engine recovery in Projects before changing the engine.",
             );
         }
-        *stopping = true;
-        ok(json!({"stopped":true}))
+        // An invalid size must not stop anyone's work.
+        let restart = match self.pool.admission.resizes(change) {
+            Ok(restart) => restart,
+            Err(error) => return fail("INVALID_POLICY", &error.to_string()),
+        };
+        let _changes = self.changes.lock().await;
+        let mut running = Vec::new();
+        let mut stopped = Ok(());
+        if restart {
+            let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
+            for entry in &entries {
+                let s = entry.state.lock().await;
+                if matches!(s.state.as_str(), "ready" | "starting" | "waking") {
+                    running.push((entry.clone(), s.clone()));
+                }
+            }
+            stopped = self.stop_engine(&entries).await;
+        }
+        let saved = match stopped {
+            Ok(()) => match self.pool.admission.update_limits(change).await {
+                Ok(limits) => ok(json!(limits)),
+                Err(error) => fail("INVALID_POLICY", &error.to_string()),
+            },
+            Err(error) => error,
+        };
+        // Even after a failure, bring back whatever this stopped.
+        for (entry, before) in running {
+            let mut s = entry.state.lock().await;
+            if !matches!(s.state.as_str(), "sleeping" | "stopped") || s.current.is_some() {
+                continue;
+            }
+            s.keep_holds(before);
+            entry.route.boot.clear();
+            entry.wake(s, "desktop").await;
+        }
+        saved
+    }
+}
+
+impl State {
+    fn keep_holds(&mut self, before: State) {
+        self.pinned = before.pinned;
+        self.pin_until = before.pin_until;
+        self.review = before.review;
+        self.leases = before.leases;
+        self.prune();
     }
 }
 
@@ -141,6 +214,55 @@ mod tests {
             hub.request("codex", "stack_start", json!({})).await["error"]["code"],
             "IN_USE"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_resize_checks_the_size_first_and_brings_environments_back() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let hub = Hub::new(root.path().to_owned()).await?;
+        let p = crate::preview::testing::project("resize.localhost");
+        let entry = Entry::new(p.clone(), &hub, State::new());
+        hub.entries.lock().await.insert(p.env(), entry.clone());
+        entry.state.lock().await.state = "ready".into();
+        entry.state.lock().await.pinned = true;
+        let engine = root.path().join("engine");
+        std::fs::create_dir(&engine)?;
+        std::fs::write(engine.join("dmx.sock"), "")?;
+        let change = |mib: u64, restart: bool| {
+            json!({"environments":4,"workload_mib":4096,"engine_mib":mib,
+                "engine_cpus":null,"restart":restart})
+        };
+        // Without a yes, nothing stops. Neither does it for a size that can't be used.
+        for (mib, restart) in [(8192, false), (100, true)] {
+            let reply = hub
+                .request("desktop", "desktop_limits", change(mib, restart))
+                .await;
+            assert_eq!(reply["ok"], false);
+            assert_eq!(entry.state.lock().await.state, "ready");
+        }
+        let agent = hub
+            .request("codex", "desktop_limits", change(8192, true))
+            .await;
+        assert_eq!(agent["ok"], false);
+        assert_eq!(entry.state.lock().await.state, "ready");
+        // The lists stay readable while the engine restarts.
+        let stopping = hub.shutdown.write().await;
+        for (who, tool, ok) in [
+            ("desktop", "desktop_summary", true),
+            ("codex", "stack_start", false),
+        ] {
+            assert_eq!(hub.request(who, tool, json!({})).await["ok"], ok, "{tool}");
+        }
+        drop(stopping);
+        // This engine is only a file, so it never stops and the size can't
+        // change. The environment keeps its pin either way.
+        let reply = hub
+            .request("desktop", "desktop_limits", change(8192, true))
+            .await;
+        assert_eq!(reply["ok"], false);
+        let s = entry.state.lock().await;
+        assert!(s.pinned && s.state == "sleeping", "{}", s.state);
         Ok(())
     }
 

@@ -13,7 +13,8 @@ impl std::fmt::Display for ServiceFailure {
 }
 
 /// The last lines of a failed build or service. They can hold secrets, so
-/// they're never saved, logged or given to agents. Only the app shows them.
+/// they're never saved, logged or given to agents. Only the app and its start
+/// page show them.
 #[derive(Debug)]
 pub(crate) struct LastOutput(pub Vec<String>);
 impl std::fmt::Display for LastOutput {
@@ -21,23 +22,35 @@ impl std::fmt::Display for LastOutput {
         f.write_str("The app shows its last output")
     }
 }
+/// A line without colors and cursor movements.
+pub(crate) fn plain(line: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = line.rsplit('\r').next().unwrap_or(line).chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
+            while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
+        } else if c == '\t' || !c.is_control() {
+            plain.push(c);
+        }
+    }
+    plain.trim_end().chars().take(300).collect()
+}
+/// Whether the person starting this project may read what a service prints.
+pub(crate) fn readable(p: &Project, row: &crate::compose::Placement) -> bool {
+    // A client of another project's provider may log its connection string.
+    let borrows = p
+        .compose
+        .dependencies(&row.service)
+        .iter()
+        .any(|dep| p.compose.existing(dep));
+    // Services shared by the whole Mac can belong to other projects.
+    !borrows && matches!(row.scope.as_str(), "worktree" | "project")
+}
 impl LastOutput {
     pub fn read(text: &str) -> Self {
         let mut lines: Vec<String> = text
             .lines()
-            .map(|line| {
-                // Without colors and cursor movements.
-                let mut plain = String::new();
-                let mut chars = line.rsplit('\r').next().unwrap_or(line).chars().peekable();
-                while let Some(c) = chars.next() {
-                    if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
-                        while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
-                    } else if c == '\t' || !c.is_control() {
-                        plain.push(c);
-                    }
-                }
-                plain.trim_end().chars().take(300).collect()
-            })
+            .map(plain)
             .filter(|line: &String| !line.is_empty())
             .collect();
         lines.drain(..lines.len().saturating_sub(40));
@@ -57,16 +70,7 @@ impl super::Runtime {
         let row = steps.iter().find(|row| {
             row.service == name || service == p.qualified() && row.service == p.compose.web
         })?;
-        // A client of another project's provider may log its connection string.
-        if p.compose
-            .dependencies(&row.service)
-            .iter()
-            .any(|dep| p.compose.existing(dep))
-        {
-            return None;
-        }
-        // Services shared by the whole Mac can belong to other projects.
-        if !matches!(row.scope.as_str(), "worktree" | "project") {
+        if !readable(p, row) {
             return None;
         }
         let (id, _) = self.compose.nodes.get(&row.key)?;

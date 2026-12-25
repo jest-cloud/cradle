@@ -152,13 +152,18 @@ fn stage_tools(from: &Path, cache: &Path, install: bool) -> Result<Vec<&'static 
     }
     Ok(staged)
 }
-/// The verified build client, from this manager's own cache.
+/// The verified build client, if this manager already downloaded it.
+pub fn saved_builder(state: &Path) -> Option<PathBuf> {
+    let file = state.join("cache/docker-buildx");
+    verify(&file, BUILDX_DIGEST).is_ok().then_some(file)
+}
+/// The same, downloaded when it is missing.
 pub fn builder(state: &Path) -> Result<PathBuf> {
-    let cache = state.join("cache");
-    let file = cache.join("docker-buildx");
-    if verify(&file, BUILDX_DIGEST).is_ok() {
+    if let Some(file) = saved_builder(state) {
         return Ok(file);
     }
+    let cache = state.join("cache");
+    let file = cache.join("docker-buildx");
     private_dir(&cache)?;
     let staging = tempfile::tempdir_in(&cache)?;
     let new = staging.path().join("docker-buildx");

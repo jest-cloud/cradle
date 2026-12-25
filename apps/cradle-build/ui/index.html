@@ -124,7 +124,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #projectFilter:focus-visible+#projectOptions .current{box-shadow:inset 0 0 0 1.5px #52927d}
 .board-head .title{gap:16px;min-width:0}.board-head h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo{margin-top:20px;container-type:inline-size}.repo h2{font-size:18px;overflow-wrap:anywhere}.repo p{font-size:13px}
-.repo .checkouts{margin-top:8px}.board.checkouts .state{width:23%}.board.checkouts .tree-url{display:block;font:11px/1.45 ui-monospace,monospace;max-width:100%;text-align:left;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.board.checkouts .manage{width:204px}
+.repo .checkouts{margin-top:8px}.board.checkouts .state{width:19%}.board.checkouts .count{width:88px}.board.checkouts .tree-url{display:block;font:11px/1.45 ui-monospace,monospace;max-width:100%;text-align:left;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.board.checkouts .manage{width:204px}
 @container (min-width:901px) and (max-width:1080px){.board.checkouts .amount{width:88px}.board.checkouts .manage{width:197px}.board.checkouts .tool:not(.link){padding-inline:8px}}
 .repo-menu{position:relative;flex:none}.repo-menu summary{display:grid;place-items:center;cursor:pointer;border-radius:7px;color:var(--gray);font-size:13px;letter-spacing:1px;width:32px;height:28px}
 .repo-menu summary::-webkit-details-marker{display:none}.repo-menu summary:hover,.repo-menu[open] summary{background:#e4ebe5;color:var(--ink)}
@@ -138,6 +138,11 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 @container (max-width:900px){.checkouts .amount{display:none}.board.checkouts .state{width:27%}.board.checkouts .manage{width:184px}}
 @container (max-width:700px){.checkouts .count,.checkouts .name .tree{display:none}.board.checkouts .state{width:30%}.board.checkouts .manage{width:155px}.repo .spread>.tools>p{display:none}}
 .checkouts .status-text+.status-text{margin-top:9px}.checkouts .link{white-space:normal;overflow-wrap:anywhere}
+.tree-tools{margin-top:16px;gap:14px}.tree-tools p{font-size:13px}
+.board.checkouts .edited{width:124px;text-align:left;font-size:13px;white-space:nowrap}.board.checkouts td.edited{color:var(--gray)}
+#bootLog{width:min(860px,calc(100vw - 60px));max-width:none}#bootLog h2{overflow-wrap:anywhere}#bootLog p{margin-top:6px}
+#bootLines{height:min(52vh,460px);margin:14px 0 18px;padding:12px 14px;overflow:auto;border-radius:11px;background:#0c1312;color:#cfd8d2;font:12px/1.55 var(--mono)}
+#bootLines div{white-space:pre-wrap;overflow-wrap:anywhere}#bootLines span{color:#8fb69a;margin-right:1ch}#bootLines .step{color:#8d9a92}#bootLines .bad{color:#ffb38a}
 .repo-title{margin:20px 0 8px;color:var(--green);overflow-wrap:anywhere}.repo-title+.project{margin-top:0}
 .switcher{position:sticky;top:0;z-index:1;background:var(--sand);display:flex;align-items:center;gap:24px;border-bottom:1px solid var(--line);margin-top:13px}
 .switcher button{position:relative;padding:10px 0 12px;border-radius:0;background:transparent;border:0;color:var(--gray);font-size:15px}
@@ -256,7 +261,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #unitList .idle .unit-primary{color:var(--green);background:#ecf7ec}
 .unit-name{font:600 13px 'Avenir Next',Avenir,sans-serif;text-align:left;border:0;background:transparent;padding:5px 0;border-radius:2px;user-select:text}
 .unit-name:hover{text-decoration:underline;color:var(--green)}
-#unitSearch{appearance:none;border:1px solid #c4d2c9;border-radius:9px;background:var(--paper);font:14px 'Avenir Next',Avenir,sans-serif;color:var(--ink);padding:7px 12px;min-width:118px;width:24%}
+#treeSearch{width:min(320px,60%)!important}:is(#unitSearch,#treeSearch){appearance:none;border:1px solid #c4d2c9;border-radius:9px;background:var(--paper);font:14px 'Avenir Next',Avenir,sans-serif;color:var(--ink);padding:7px 12px;min-width:118px;width:24%}
 #unitSelection{margin-left:auto;color:var(--gray);font-size:13px;gap:6px}
 #noMatch{text-align:center;padding:25px}
 #unitDialog{width:min(590px,90vw);max-width:none;overflow-wrap:anywhere}
@@ -302,6 +307,11 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 </header>
 <main class="shell" id="main" aria-live="polite"></main>
 <dialog id="unitDialog" aria-labelledby="unitTitle"></dialog>
+<dialog id="bootLog" aria-labelledby="bootTitle">
+ <h2 id="bootTitle"></h2><p id="bootState" role="status"></p>
+ <div id="bootLines" role="log" aria-label="Start log" tabindex="0"></div>
+ <div class="tools"><button id="copyBoot">Copy</button><button id="closeBoot" class="primary">Done</button></div>
+</dialog>
 <dialog id="developerTools" aria-labelledby="toolsTitle">
  <div class="flex spread"><h2 id="toolsTitle">Developer tools</h2><button id="closeTools" class="close" aria-label="Close developer tools" autofocus>×</button></div>
  <section class="utility">
@@ -345,6 +355,13 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 <p>Cradle will finish the current engine operation, then remove the services created for this start. Other environments, saved data and worktree settings stay in place.</p>
 <div class="tools"><button id="keepStarting" autofocus>Keep starting</button><button class="primary" id="cancelStart">Cancel start</button></div>
 </dialog>
+<dialog id="restartReview" aria-labelledby="restartTitle" aria-describedby="restartDetail">
+<h2 id="restartTitle">Restart the engine?</h2>
+<p id="restartDetail"></p>
+<ul id="restartList" class="mono" style="margin:12px 0"></ul>
+<p>Saved data stays in place. Anything a service keeps only in memory is lost.</p>
+<div class="tools" style="margin-top:18px;justify-content:flex-end"><button id="keepEngine" autofocus>Cancel</button><button class="primary" id="restartEngine">Restart engine</button></div>
+</dialog>
 <dialog id="removeProject" aria-labelledby="removeTitle">
 <h2 id="removeTitle">Remove project from Cradle?</h2>
 <p id="removeSummary" class="mono" style="margin:14px 0;overflow-wrap:anywhere"></p>
@@ -361,7 +378,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 </dialog>
 <dialog id="updateReady" aria-labelledby="updateTitle" aria-describedby="updateDetail">
  <h2 id="updateTitle"></h2>
- <p id="updateDetail">The update has been downloaded and verified. Cradle will reopen after installation. Your environments will keep running.</p>
+ <p id="updateDetail">The update has been downloaded and verified. Installing it stops your running environments and reopens Cradle. Your data and links stay. Open a link or choose Start to run an environment again.</p>
  <form method="dialog" class="tools">
   <button value="later" autofocus>Later</button>
   <button value="install" class="primary">Install and Reopen</button>
@@ -793,6 +810,91 @@ function bindEnvironmentMenus(){
 function closeEnvironmentMenu(){document.querySelector('.env-menu:popover-open')?.hidePopover()}
 window.addEventListener('scroll',closeEnvironmentMenu);
 window.addEventListener('resize',closeEnvironmentMenu);
+let treeSearch='';
+// Today and yesterday by name, then a date that stays right while it's shown.
+function editedText(at){
+ const then=new Date(at*1000),now=new Date();
+ const days=Math.round((new Date(now).setHours(0,0,0,0)-new Date(then).setHours(0,0,0,0))/86400000);
+ if(days<=0)return 'Today '+then.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ if(days===1)return 'Yesterday';
+ return then.toLocaleDateString([],{month:'short',day:'numeric',...(then.getFullYear()===now.getFullYear()?{}:{year:'numeric'})});
+}
+const latestFirst=rows=>[...rows].sort((a,b)=>(b.edited??-1)-(a.edited??-1));
+function filterWorktrees(){
+ const words=treeSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ let shown=0;
+ el.querySelectorAll('[data-page=worktrees] .repo').forEach(repo=>{
+  let any=false;
+  repo.querySelectorAll('tr[data-find]').forEach(line=>{
+   line.hidden=!words.every(word=>line.dataset.find.includes(word));
+   if(!line.hidden){any=true;shown++}
+  });
+  repo.hidden=!any;
+ });
+ if($('noTree'))$('noTree').hidden=shown>0;
+ if($('treeCount'))$('treeCount').textContent=words.length?shown+' found':'Latest edits first';
+}
+function bindWorktreeSearch(){
+ const input=$('treeSearch');
+ if(!input)return;
+ input.oninput=()=>{treeSearch=input.value;filterWorktrees()};
+ input.onkeydown=e=>{if(e.key==='Escape'){input.value=treeSearch='';filterWorktrees();input.blur()}};
+ filterWorktrees();
+}
+// From the menu bar. Leave an open dialog or review alone.
+function findWorktree(){
+ if(!$('treeSearch')||document.querySelector('dialog[open]'))return;
+ showPage('worktrees');
+ $('treeSearch').focus();
+ $('treeSearch').select();
+}
+const hasBootLog=p=>p.boot_log===true&&!p.missing&&['starting','waking','failed'].includes(p.state);
+const bootButton=(lab,p)=>hasBootLog(p)?'<button class="tool" data-boot="'+scopePrefix(lab)+p.id+'" data-boot-title="'+escapeText(p.root.split('/').pop()+(p.branch?' · '+p.branch:''))+'">Logs</button>':'';
+// The dialog follows its own start and never waits for the dashboard's commands.
+let bootTarget='',bootTimer,bootShown='';
+function openBootLog(target,title){
+ bootTarget=target;bootShown='';
+ $('bootTitle').textContent=title;
+ $('bootState').textContent='Reading the log…';
+ $('bootLines').replaceChildren();
+ $('bootLog').showModal();
+ readBootLog();
+}
+function readBootLog(){
+ clearTimeout(bootTimer);
+ if($('bootLog').open)window.ipc.postMessage('boot-log-'+bootTarget);
+}
+function receiveBootLog({target,log}){
+ if(target!==bootTarget||!$('bootLog').open)return;
+ const box=$('bootLines'),problem=/(^|[^\w./-])(error|fatal|panic|exception|failed|refused|denied|not found)(?![\w./-]*\.\w)(?=\W|$)/i;
+ // A finished start clears its log. Keep the last lines on screen.
+ const lines=log.lines.length?log.lines:null,next=JSON.stringify(lines);
+ if(lines&&next!==bootShown){
+  const end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
+  bootShown=next;
+  box.replaceChildren(...lines.map(([service,text])=>{
+   const row=document.createElement('div'),name=document.createElement('span');
+   row.className=problem.test(text)&&!/\b(0|no) (errors?|failed)\b/i.test(text)?'bad':service?'':'step';
+   name.textContent=service||'cradle';
+   row.append(name,text);
+   return row;
+  }));
+  if(end)box.scrollTop=box.scrollHeight;
+ }
+ $('bootState').textContent=log.state==='starting'?'Starting…':log.state==='ready'?'The app is ready.':log.reason||'This environment isn’t starting.';
+ if(log.state==='starting')bootTimer=setTimeout(readBootLog,1000);
+}
+$('closeBoot').onclick=()=>$('bootLog').close();
+$('bootLog').onclose=()=>{clearTimeout(bootTimer);bootTarget='';pollProjects()};
+$('copyBoot').onclick=()=>{
+ const range=document.createRange(),selection=getSelection();
+ range.selectNodeContents($('bootLines'));
+ selection.removeAllRanges();selection.addRange(range);
+ document.execCommand('copy');
+};
+function bindBootLogs(){
+ el.querySelectorAll('[data-boot]').forEach(b=>b.onclick=()=>openBootLog(b.dataset.boot,b.dataset.bootTitle));
+}
 function worktreesPanel(m,data,scope){
  const pending=new Set(scope.environments.flatMap(p=>p.family?.pending||[]));
  const enrolled=new Map();
@@ -809,7 +911,7 @@ function worktreesPanel(m,data,scope){
    sharedCounts.set(group,(sharedCounts.get(group)||0)+1);
   }
  }
- const row=({root,branch,setup},owners)=>{
+ const row=({root,branch,setup,edited},owners)=>{
   const entries=enrolled.get(root)||[];
   const multiple=entries.length>1;
   const active=entries.some(({p})=>p.state==='ready');
@@ -818,27 +920,30 @@ function worktreesPanel(m,data,scope){
    return statusText(p.state)+(address?'<button class="tool link tree-url" data-worktree-action="'+scopePrefix(lab.id)+'open-'+p.id+'">'+escapeText(address)+'</button>':'');
   }).join('');
   const issue=pending.has(root);
-  const launch=(lab,verb,id,label)=>'<button class="tool" data-worktree-action="'+scopePrefix(lab.id)+verb+'-'+id+'">'+label+'</button>';
+  const launch=(lab,verb,id,label,why)=>'<button class="tool"'+(why?' title="'+escapeText(why)+'"':'')+' data-worktree-action="'+scopePrefix(lab.id)+verb+'-'+id+'">'+label+'</button>';
   const first=setup&&!entries.length?owners.map(lab=>launch(lab,'launch',setup,'Start'+(owners.length>1?' · '+labName(lab):''))).join(''):'';
-  const actions=first+entries.map(({lab,p})=>{
+  const actions=first+entries.map(({lab,p})=>bootButton(lab.id,p)).join('')+entries.map(({lab,p})=>{
    const sleep=!multiple&&p.state==='ready'&&p.held===false&&p.requests===0&&!p.job&&!p.pinned&&!p.leases&&!p.review_until;
-   const start=!multiple&&!p.job&&!p.blocker&&['sleeping','stopped','failed'].includes(p.state);
+   const start=!multiple&&!p.job&&['sleeping','stopped','failed'].includes(p.state);
    return (!multiple&&(p.url||p.state==='ready'&&p.wake_url)?launch(lab,'open',p.id,'Open'):'')+
-    (start?launch(lab,'start',p.id,'Start'):'')+
+    (start?launch(lab,'start',p.id,'Start',p.blocker||p.memory_note):'')+
     (sleep?launch(lab,'sleep',p.id,'Sleep'):'');
   }).join('')+environmentMenu(setup,owners,entries);
   const services=entries.flatMap(({lab,p})=>(lab.resources?.services||[]).filter(s=>s.owner===p.id));
   const measured=services.filter(s=>s.container);
   const complete=entries.length&&entries.every(({lab})=>lab.resources&&!lab.resources.unavailable);
   const total=key=>complete&&measured.length?sum(measured.map(s=>s[key])):null;
-  return '<tr '+(setup?'id="tree-'+setup+'" ':'')+'class="'+(active?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
+  const find=[root,branch,...entries.map(({p})=>p.state==='ready'?'ready active':p.state)].join(' ').toLowerCase();
+  return '<tr '+(setup?'id="tree-'+setup+'" ':'')+'data-find="'+escapeText(find)+'" class="'+(active?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
    '<div class="path"><b>'+escapeText(branch)+'</b><span class="mono">'+escapeText(root)+'</span></div></div></td>'+
+   '<td class="edited"'+(edited?' title="'+escapeText(new Date(edited*1000).toLocaleString())+'"':'')+'>'+(edited?escapeText(editedText(edited)):'—')+'</td>'+
    '<td class="state">'+(statuses||'<span class="read">'+(issue?'Different settings':first?'Not started':'Not configured')+'</span>')+'</td>'+
    '<td class="count">'+(complete?services.length:'—')+'</td>'+amount(total('bytes'))+amount(total('disk'))+
    '<td><div class="tools">'+(actions||'<span class="read">Read only</span>')+'</div></td></tr>';
  };
  if(!scope.groups.length)return buildsPanel(data);
- return scope.visible.map(group=>{
+ const search='<div class="flex spread tree-tools"><input type="search" id="treeSearch" placeholder="Find a worktree or branch" aria-label="Find a worktree or branch" autocomplete="off" spellcheck="false" value="'+escapeText(treeSearch)+'"><p id="treeCount" aria-live="polite"></p></div>';
+ return search+scope.visible.map(group=>{
   const count=scope.environments.filter(p=>!p.missing&&scope.byRoot.get(p.root)===group).length;
   const shared=sharedCounts.get(group)||0;
   const owners=data.managers.filter(lab=>lab.updated&&!lab.unavailable&&lab.projects.some(p=>!p.missing&&scope.byRoot.get(p.root)===group));
@@ -847,10 +952,10 @@ function worktreesPanel(m,data,scope){
   return '<section class="repo"><div class="flex spread"><h2>'+escapeText(group.label)+'</h2><div class="tools"><p>'+
    group.rows.length+' worktree'+(group.rows.length===1?'':'s')+' · '+count+' environment'+(count===1?'':'s')+
    (shared?' · '+shared+' shared service'+(shared===1?'':'s'):'')+'</p>'+projectMenu(group,owners)+'</div></div>'+
-   '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="state">Environment</th>'+
+   '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="edited" aria-sort="descending">Last edited</th><th class="state">Environment</th>'+
    '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="manage">Actions</th></tr></thead>'+
-   '<tbody>'+group.rows.map(item=>row(item,owners)).join('')+'</tbody></table></div>'+builds+'</section>';
- }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Start uses the project defaults and shows a link when the app is ready.</p>';
+   '<tbody>'+latestFirst(group.rows).map(item=>row(item,owners)).join('')+'</tbody></table></div>'+builds+'</section>';
+ }).join('')+'<p id="noTree" hidden>No matching worktrees</p><p class="legend">Last edited is the newest uncommitted change, commit or branch switch. Each row counts private services, including inactive ones. See shared services in Containers. Start uses the project defaults and shows a link when the app is ready.</p>';
 }
 function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
  const rows=labs.map(l=>{
@@ -1124,13 +1229,14 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const leases=Number.isSafeInteger(p.leases)&&p.leases>0?p.leases+' active lease'+(p.leases===1?'':'s')+' · ':'';
  let controls='';
  if(p.url||p.wake_url)controls+=action('open','Open site')+action('copyurl','Copy URL');
- if(['sleeping','stopped','failed'].includes(state)&&!p.blocker&&!p.job)controls+=action('start',state==='sleeping'?'Wake environment':'Start environment','primary');
- if(!scope&&!sample&&p.blocker&&p.additional_mib>p.headroom_mib)controls+='<button data-limits>Review limits</button>';
+ if(['sleeping','stopped','failed'].includes(state)&&!p.job)controls+=action('start',state==='sleeping'?'Wake environment':'Start environment','primary');
+ if(!scope&&!sample&&p.memory_note)controls+='<button data-limits>Review limits</button>';
  if(updated&&state==='starting'&&p.job==='start'&&/^job_[a-f0-9]{40}$/.test(p.cancel_start))controls+=action('cancel'+p.cancel_start,'Cancel start…');
  if(updated&&state==='ready'&&!p.pinned){
   controls+=action('pin','Pin');
   if(!sample&&p.timed_pins)controls+='<details><summary>Pin for…</summary><div class="tools">'+action('pin30','30 minutes')+action('pin60','1 hour')+action('pin240','4 hours')+'</div></details>';
  }
+ if(!sample)controls+=bootButton(scope,p);
  if(updated&&p.diagnostics&&!pending)controls+=action('diagnose','Diagnose');
  if(updated&&p.url&&!p.job&&p.review_until==null)controls+=action('review','Review 30 min');
  if(p.missing)controls='';
@@ -1139,7 +1245,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
   const summary=p.root+' · '+p.family.members.length+' worktree'+(p.family.members.length===1?'':'s');
   controls+='<button class="tool" data-summary="'+escapeText(summary)+'" id="project-'+scopePrefix(scope)+'removeproject'+p.family.revision+'-'+id+'">'+(p.family.removing?'Finish removal':'Remove project')+'</button>';
  }
- const cost=p.blocker||(p.additional_mib!=null?'+'+p.additional_mib+' MiB estimated'+(p.headroom_mib!=null?' · '+p.headroom_mib+' MiB available':''):'');
+ const cost=p.blocker||p.memory_note||(p.additional_mib!=null?'+'+p.additional_mib+' MiB estimated'+(p.headroom_mib!=null?' · '+p.headroom_mib+' MiB available':''):'');
  const checks=updated&&p.url&&!p.job&&!p.missing?(p.checks||[]).map((check,i)=>action('check'+i,'Run '+escapeText(check))).join(''):'';
  const info='<div class="flex spread activity"><div>'+(cost?'<p>'+escapeText(cost)+'</p>':'')+'<details><summary>'+escapeText(p.latest_event||'Placements and recent activity')+'</summary>'+
   (p.placements||[]).map(s=>'<p>'+escapeText(s.service+' · '+s.scope+' · '+s.action+' · +'+s.additional_mib+' MiB'+(s.reason?' · '+s.reason:''))+'</p>').join('')+
@@ -1147,7 +1253,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const changes=p.changed_inputs?.length?'<div class="notice"><b>Changed since the latest plan</b>'+p.changed_inputs.map(path=>'<p class="mono">'+escapeText(path)+'</p>').join('')+'<p>Review these inputs, then plan again.</p></div>':'';
  const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
  const output=p.last_output?.length&&state==='failed'?'<details class="fold output" id="output-'+(scope||'local')+'-'+id+'"><summary>Last output</summary><p>Agents can’t read this, because it can hold secrets.</p><pre>'+escapeText(p.last_output.join('\n'))+'</pre></details>':'';
- const detail=p.missing?'This worktree is unavailable. Reconnect its folder to use it again. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Cleaning up worktree settings…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Start blocked. Refresh after resolving the issue below.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
+ const detail=p.missing?'This worktree is unavailable. Reconnect its folder to use it again. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Cleaning up worktree settings…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Check the note below before starting.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
  const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
  const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
  return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
@@ -1220,8 +1326,7 @@ function environmentGroup(l,m,scope){
  const heading=m.development?'':'<div class="group flex spread"><div><h2>'+title+'</h2><p class="mono">'+detail+'</p></div>'+
   (l.id&&l.updated?projectButton(prefix+'choose','Add project','tool'):'')+'</div>';
  const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
- const waiting=l.projects.some(p=>p.held||p.job||p.requests||!['stopped','sleeping','failed'].includes(p.state));
- const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
+ const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Activating the update stops the running environments here. Your data and links stay.</p>'+projectButton(prefix+'activate','Activate update','primary')+'</section>';
  const card=p=>'<div data-worktree-detail>'+projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+'</div>';
  const leftovers=visible.filter(p=>p.missing);
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
@@ -1256,16 +1361,17 @@ function runtimePanel(m){
 function resourcePanel(m){
  const count=m.limits?.environments??4,mb=m.limits?.workload_mib??5120,engine=m.limits?.engine_mib??7168;
  const cpus=m.limits?.engine_cpus??m.default_cpus??5;
- const cpuField=m.max_cpus?'<label>Engine CPUs<input type="number" id="cpuLimit" min="1" max="'+Number(m.max_cpus)+'" required value="'+Number(cpus)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>':'';
+ const cpuField=m.max_cpus?'<label>Engine CPUs<input type="number" id="cpuLimit" min="1" max="'+Number(m.max_cpus)+'" required value="'+Number(cpus)+'" aria-describedby="engineHint"></label>':'';
+ const largest=Number(m.max_engine_mib??16384);
  const heading='<section class="panel pad limits" id="resourceLimits" tabindex="-1"><h2>Resource limits</h2>';
  if(!m.updated||typeof m.engine_active!=='boolean')return heading+'<p>Refresh or update this manager to edit its limits.</p></section>';
- return heading+'<p>Cradle reserves 2,048 MiB for the engine. The workload budget covers environments and builds on this manager.</p>'+
+ return heading+'<p>Engine memory is a ceiling, and the engine grows towards it as needed. Up to 2,048 MiB of it is left for Linux, Docker and file caching. If a start looks likely to go over the workload budget, Cradle puts idle environments to sleep and shows a note. The start still goes ahead.</p>'+
  (m.limits===null?'<p class="notice">Could not read saved limits. Save valid limits to replace them. The defaults are shown below.</p>':'')+
- '<div class="tools">'+cpuField+'<label>Engine memory (MiB)<input type="number" id="engineLimit" min="4096" max="16384" required value="'+Number(engine)+'" aria-describedby="engineHint"'+(m.engine_active?' disabled':'')+'></label>'+
+ '<div class="tools">'+cpuField+'<label>Engine memory (MiB)<input type="number" id="engineLimit" min="4096" max="'+largest+'" required value="'+Number(engine)+'" aria-describedby="engineHint"></label>'+
  '<label>Workload budget (MiB)<input type="number" id="memoryLimit" min="256" required value="'+Number(mb)+'" aria-describedby="budgetHint"></label>'+
  '<label>Active environments<input type="number" id="countLimit" min="1" max="16" required value="'+Number(count)+'"></label>'+
  btn('saveLimits','Save limits','primary')+'</div><p id="budgetHint" role="status"></p>'+
- '<p id="engineHint">'+(m.engine_active?'CPUs and engine memory are locked while the engine is in use. Sleep all environments, wait for the engine to stop, then refresh. You can still edit the budget and environment count.':(m.max_cpus?'Choose 1–'+Number(m.max_cpus)+' CPUs and ':'Choose ')+'4,096–16,384 MiB for the next engine start.')+'</p></section>';
+ '<p id="engineHint">'+(m.max_cpus?'Choose 1–'+Number(m.max_cpus)+' CPUs and ':'Choose ')+'4,096–'+largest.toLocaleString('en-US')+' MiB of engine memory. '+(m.engine_active?'Changing either restarts the running engine, and Cradle asks first.':'Changes apply at the next engine start.')+'</p></section>';
 }
 function providerCatalog(m){
  const rows=new Map();
@@ -1512,6 +1618,8 @@ function projects(m){
   projects(m);
  });
  bindEnvironmentMenus();
+ bindWorktreeSearch();
+ bindBootLogs();
  el.querySelectorAll('[data-worktree-action]').forEach(button=>button.onclick=()=>{
   if(busy)return;
   const action=button.dataset.worktreeAction;
@@ -1562,7 +1670,7 @@ function projects(m){
   target?.querySelector('.tools button')?.focus({preventScroll:true});
   focusTree='';
  }
- $('projectNote').textContent=m.note||(activating?'Cradle will finish updating when active environments are idle.':'');
+ $('projectNote').textContent=m.note||(activating?'Cradle could not finish updating. Choose Activate update in Environments.':'');
  projectActions();
  if(m.preparing)setupPolls=12;
  scheduleProjects(m,managers,scope);
@@ -1597,9 +1705,11 @@ function pollProjects(){
 // the table, move focus or reset the timestamp under someone's pointer.
 function dashboardState(m){
  const hosts=[m,...(m.labs||[])].map(l=>[l.id,l.updated,l.unavailable,l.resources?.unavailable,
-  l.projects?.map(p=>[p.id,p.root,p.branch,p.state,p.job,p.url,p.wake_url,p.blocker,p.missing,p.held,p.pinned,p.leases,p.review_until,!!p.requests,p.family?.pending,p.service_settings?.revision]),
+  l.projects?.map(p=>[p.id,p.root,p.branch,p.state,p.job,p.url,p.wake_url,p.blocker,p.memory_note,p.missing,p.held,p.pinned,p.leases,p.review_until,!!p.requests,p.family?.pending,p.service_settings?.revision]),
   l.resources?.services?.map(s=>[s.owner,s.name,s.container,s.state,s.ticket])]);
- return JSON.stringify([hosts,m.repositories,m.discovery_error,m.trust,m.readiness,m.machine_revision,m.app]);
+ // An edit alone moves no row until the next refresh.
+ const trees=m.repositories?.map(rows=>rows.map(({edited,...row})=>row));
+ return JSON.stringify([hosts,trees,m.discovery_error,m.trust,m.readiness,m.machine_revision,m.app]);
 }
 function finishPoll(reading){
  const discard=pollPending==='discard';
@@ -1743,6 +1853,7 @@ function keepReadings(m,previous){
 window.receive=message=>{
  if(message.kind==='project-changed'){pollProjects();return}
  if(message.kind==='project-poll'){finishPoll(message.snapshot);return}
+ if(message.kind==='boot-log'){receiveBootLog(message);return}
  if(message.kind==='update-ready'){
   busy=false;
   $('updateTitle').textContent='Install Cradle Build '+message.version+'?';
@@ -1894,8 +2005,10 @@ function testProjectCards(){
  check(says('Managed job')&&says('Waiting for the private container')&&!has('sleep')&&!has('start'),'startup');
  render({state:'sleeping',url:null});
  check(has('start')&&!has('sleep')&&!card.querySelector('.address,.protection'),'sleeping checkout');
- render({state:'sleeping',url:null,blocker:'Insufficient memory'});
- check(!has('start')&&says('Insufficient memory'),'blocked wake');
+ render({state:'sleeping',url:null,blocker:'The limit of 4 active environments was reached.'});
+ check(has('start')&&says('4 active environments'),'a problem keeps Start and says why');
+ render({state:'sleeping',url:null,memory_note:'Memory may be tight.'});
+ check(has('start')&&says('Memory may be tight.'),'short memory is only a note');
 }
 function testDashboard(){
  const check=(ok,desc)=>{if(!ok)throw Error('Dashboard · '+desc)};
@@ -2107,6 +2220,38 @@ function testProjectFilter(){
  }
  select(2);
  check(!el.querySelector('[data-dependencies]'),'hide unrelated dependency forms');
+ select(0);
+ const day=86400,today=Math.floor(Date.now()/1000);
+ const dated=[{root:'/w/main',branch:'main',edited:today-9*day},{root:'/w/pay',branch:'fix/refund',edited:today-day},{root:'/w/none',branch:'spare'},{root:'/w/ui',branch:'feat/menu',edited:today}];
+ const booting={...app,root:'/w/pay',branch:'fix/refund',state:'starting',url:null,boot_log:true};
+ projects({...m,repositories:[dated],labs:[],projects:[booting]});
+ showPage('worktrees');
+ const trees=()=>[...el.querySelectorAll('.checkouts tbody tr')].filter(r=>!r.hidden).map(r=>r.querySelector('b').textContent).join();
+ check(trees()==='feat/menu,fix/refund,main,spare','latest edits first and unknown dates last');
+ check([...el.querySelectorAll('td.edited')].map(c=>c.textContent.split(' ')[0]).slice(0,2).join()==='Today,Yesterday'&&el.querySelectorAll('td.edited')[3].textContent==='—','readable dates');
+ const find=text=>{$('treeSearch').value=text;$('treeSearch').dispatchEvent(new Event('input'))};
+ find('PAY refund');
+ check(trees()==='fix/refund'&&$('treeCount').textContent==='1 found','search folder and branch together');
+ projects({...m,repositories:[dated],labs:[],projects:[booting]});
+ check(trees()==='fix/refund'&&$('treeSearch').value==='PAY refund','search survives a refresh');
+ find('nothing');
+ check(el.querySelector('.repo').hidden&&!$('noTree').hidden,'empty search');
+ find('');
+ check(trees().split(',').length===4&&$('noTree').hidden,'clear search');
+ el.querySelector('.checkouts [data-boot]').click();
+ check($('bootLog').open&&$('bootTitle').textContent==='pay · fix/refund','open the log of a start');
+ const say=(state,lines,target=booting.id)=>window.receive({kind:'boot-log',target,log:{state,reason:state==='failed'?'App exited':null,lines}});
+ say('starting',[['web','other']],'env_ffffffffffffffff');
+ check(!$('bootLines').children.length,'ignore another environment’s log');
+ say('starting',[['','Starting the engine'],['web','<img> compiled with 0 errors'],['web','Error: missing module']]);
+ check($('bootLines').querySelectorAll('.bad').length===1&&!$('bootLines').querySelector('img')&&$('bootState').textContent==='Starting…','mark errors and escape output');
+ say('ready',[]);
+ check($('bootLines').children.length===3&&$('bootState').textContent==='The app is ready.','keep the last lines');
+ say('failed',[['web','gone']]);
+ check($('bootState').textContent==='App exited','show why a start failed');
+ $('closeBoot').click();
+ projects({...m,repositories:[dated],labs:[],projects:[{...booting,state:'sleeping'}]});
+ check(!el.querySelector('[data-boot]'),'no log without a start');
  projects({...m,repositories:[],labs:[],projects:[],resources:{services:[]}});
  check(!selectedRepo&&!$('projectFilter')&&!el.querySelector('[data-dependencies]'),'empty project selector');
  projects({...m,repositories:[first,other],labs:[],projects:[demo,{...shop,project_main:second,state:'ready',held:false,requests:0}]});
@@ -2190,24 +2335,36 @@ function testSettingsAndLinks(){
  projects(m);
  check($('engineLimit').value==='9216'&&$('memoryLimit').max==='7168'&&$('memoryLimit').value==='7168','preserve pending resize on refresh');
  let command;
- configureLimits(value=>{command=value});
+ configureLimits(m,value=>{command=value});
  $('saveLimits').click();
  check(command==='project-limits-3-7168-9216-6','separate engine and workload command');
- projects({...m,engine_active:true});
- check($('cpuLimit').disabled&&$('engineLimit').disabled&&$('engineLimit').value==='7168'&&!$('memoryLimit').disabled&&!$('memoryLimit').validity.valid,'live VM retains its size and revalidates edits');
- $('memoryLimit').value='2048';
- configureLimits(value=>{command=value});
+ const live={...m,engine_active:true,max_engine_mib:24576,projects:[{...app,state:'ready',branch:'<img>'},peer]};
+ projects(live);
+ command='';
+ for(const input of $('resourceLimits').querySelectorAll('input'))input.value=input.defaultValue;
+ configureLimits(live,value=>{command=value});
+ check($('engineLimit').max==='24576'&&![...$('resourceLimits').querySelectorAll('input')].some(input=>input.disabled),'a running engine can be resized');
+ $('countLimit').value='5';
  $('saveLimits').click();
- check(command==='project-limits-3-2048-7168','live edits retain engine CPU count');
+ check(command==='project-limits-5-2048-7168-6'&&!$('restartReview').open,'other limits need no restart');
+ command='';
+ $('engineLimit').value='24576';
+ $('saveLimits').click();
+ check(!command&&$('restartReview').open&&$('restartList').children.length===1&&$('restartList').textContent.includes('store · <img>'),'name what a restart stops');
+ $('keepEngine').click();
+ check(!command&&!$('restartReview').open,'keep the engine');
+ $('saveLimits').click();
+ $('restartEngine').click();
+ check(command==='project-limits-5-2048-24576-6-restart'&&!$('restartReview').open,'restart after a yes');
  showPage('containers');
  $('unitLimits').click();
  check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'containers links to manager limits');
- const blocked={...app,blocker:'Short by 54 MiB.',headroom_mib:2162,additional_mib:2216,
+ const blocked={...app,memory_note:'Memory may be tight.',headroom_mib:2162,additional_mib:2216,
   placements:[{service:'store.web',action:'wake',scope:'worktree',additional_mib:1262,reason:'Includes 512 MiB temporary build allowance <img>'}]};
  projects({...m,projects:[blocked],labs:[{...linked,projects:[blocked]}]});
  check(el.querySelectorAll('[data-limits]').length===1&&el.textContent.includes('temporary build allowance <img>')&&!el.querySelector('img'),'scoped limits and escaped build costs');
  el.querySelector('[data-limits]').click();
- check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'blocked environment links to local limits');
+ check(projectView==='settings'&&document.activeElement===$('resourceLimits'),'a memory note links to local limits');
  check(!settings.textContent.includes('Agents can manage projects'),'no agent control from an older manager');
  for(const [on,shown,hidden] of [[true,'agents-off','agents-on'],[false,'agents-on','agents-off']]){
   projects({...m,agents_can_add:on});
@@ -2322,7 +2479,11 @@ function selfTest(m){
   }
  }catch(e){window.ipc.postMessage('test-end '+String(e).slice(0,160))}
 }
-if(isStatic)showReport();else send('project-list');
+if(isStatic)showReport();else{
+ send('project-list');
+ // The first launch of a new version replaces its manager before it answers.
+ setTimeout(()=>{if(!el.textContent.trim())el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Getting Cradle ready</h2><p>After an update, Cradle first stops the environments that were running.</p></section>'},1500);
+}
 </script>
 </body>
 </html>

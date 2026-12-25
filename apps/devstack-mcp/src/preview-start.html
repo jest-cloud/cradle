@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <noscript><meta http-equiv="refresh" content="3"></noscript>
   <title>Cradle is starting your environment</title>
   <style>
     :root {
@@ -42,7 +43,42 @@
       letter-spacing: -.01em;
       text-wrap: balance;
     }
-    /* Meet the next refresh at the same position. */
+    button {
+      margin: 20px 0 0;
+      padding: 8px 16px;
+      border: 1px solid #3a4a41;
+      border-radius: 9px;
+      background: #17201b;
+      color: #d9e4dc;
+      font: inherit;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    button:hover { border-color: #6c8173; }
+    button:focus-visible { outline: 2px solid #c8f98d; outline-offset: 2px; }
+    button b { color: #ffb38a; font-weight: 600; }
+    #log {
+      box-sizing: border-box;
+      width: min(960px, 100vw - 48px);
+      height: min(46vh, 480px);
+      margin: 16px auto 0;
+      padding: 12px 14px;
+      overflow: auto;
+      border: 1px solid #26332c;
+      border-radius: 11px;
+      background: #080b0a;
+      color: #cfd8d2;
+      font: 12px/1.55 "SF Mono", Menlo, monospace;
+      text-align: left;
+    }
+    #log div { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #log span { color: #8fb69a; margin-right: 1ch; }
+    #log .step { color: #8d9a92; }
+    #log .bad { color: #ffb38a; }
+    [hidden] { display: none !important; }
+    .open svg { width: 96px; margin-bottom: 14px; }
+    .failed :is(.top, .middle) { animation: none !important; }
+    .failed svg { filter: grayscale(.9) brightness(.8); }
     @media (prefers-reduced-motion: no-preference) {
       .top { animation: lift 3s ease-in-out infinite; }
       .middle { animation: lift 3s -.2s ease-in-out infinite; --lift: -5px; }
@@ -120,7 +156,81 @@
       </g>
     </svg>
     <h1>Starting your environment</h1>
-    <p>Cradle will refresh this page automatically.</p>
+    <p id="detail">This page opens your app when it’s ready.</p>
+    <p id="retry" hidden>To retry, choose Start on the worktree in Cradle.</p>
+    <button id="toggle" aria-expanded="false" aria-controls="log" hidden>Show logs</button>
+    <div id="log" role="log" aria-label="Start log" tabindex="0" hidden></div>
   </main>
+  <script nonce="NONCE">
+    const $ = id => document.getElementById(id);
+    const log = $('log'), toggle = $('toggle');
+    // Not \b on both sides, so that "0 errors" and "error.tsx" stay plain.
+    const problem = /(^|[^\w./-])(error|fatal|panic|exception|failed|refused|denied|not found)(?![\w./-]*\.\w)(?=\W|$)/i;
+    const harmless = /\b(0|no) (errors?|failed)\b/i;
+    let shown = '', count = 0, open = false, misses = 0, atEnd = true;
+    function label() {
+      toggle.textContent = open ? 'Hide logs' : 'Show logs';
+      if (!open && count) {
+        const b = document.createElement('b');
+        b.textContent = ' · ' + count + (count === 1 ? ' error' : ' errors');
+        toggle.append(b);
+      }
+    }
+    function show(value) {
+      open = value;
+      log.hidden = !open;
+      toggle.setAttribute('aria-expanded', open);
+      document.body.classList.toggle('open', open);
+      label();
+      if (open) { atEnd = true; log.scrollTop = log.scrollHeight; }
+    }
+    toggle.onclick = () => show(!open);
+    // Stay with the newest line until someone scrolls up, also when a narrower
+    // window wraps the lines.
+    log.onscroll = () => { atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; };
+    new ResizeObserver(() => { if (atEnd) log.scrollTop = log.scrollHeight; }).observe(log);
+    function render(lines) {
+      const next = JSON.stringify(lines);
+      if (next === shown) return;
+      shown = next;
+      count = 0;
+      const end = atEnd;
+      log.replaceChildren(...lines.map(([service, text]) => {
+        const row = document.createElement('div');
+        if (problem.test(text) && !harmless.test(text)) { row.className = 'bad'; count++; }
+        else if (!service) row.className = 'step';
+        const name = document.createElement('span');
+        name.textContent = service || 'cradle';
+        row.append(name, text);
+        return row;
+      }));
+      toggle.hidden = !lines.length;
+      label();
+      if (end) log.scrollTop = log.scrollHeight;
+    }
+    function failed(reason) {
+      document.body.classList.add('failed');
+      document.title = 'Couldn’t start environment';
+      document.querySelector('h1').textContent = document.title;
+      if (reason) $('detail').textContent = reason;
+      $('retry').hidden = false;
+      if (!toggle.hidden) show(true);
+    }
+    async function follow() {
+      try {
+        const reply = await fetch('/.cradle/boot', { headers: { 'X-Cradle-Boot': '1' }, cache: 'no-store' });
+        const now = await reply.json();
+        misses = 0;
+        if (now.state === 'ready' || now.state === 'asleep') return location.reload();
+        render(now.lines);
+        if (now.state === 'failed') return failed(now.reason);
+      } catch {
+        // Cradle may be restarting. A reload shows whatever answers now.
+        if (++misses > 5) return location.reload();
+      }
+      setTimeout(follow, 1000);
+    }
+    follow();
+  </script>
 </body>
 </html>

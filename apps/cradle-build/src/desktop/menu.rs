@@ -5,12 +5,21 @@ use crate::{projects, worktrees};
 use anyhow::{Context, Result};
 use futures_util::future::join_all;
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tao::event_loop::EventLoopProxy;
 use tokio::{sync::mpsc, time::timeout};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{
+    Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    accelerator::{Accelerator, Code, Modifiers},
+};
 
 const PRIMARY: &str = "primary";
+/// The menu runs all day. Reading every checkout is only worth it now and then,
+/// and Refresh Projects or an open dashboard reads them sooner.
+const DATED: Duration = Duration::from_secs(600);
 
 pub(super) struct StatusMenu {
     icon: tray_icon::TrayIcon,
@@ -95,6 +104,28 @@ impl Host {
     }
 }
 
+// The date goes into the row, so a new day or edit counts as a change.
+async fn date(hosts: &mut [Host], fresh: Duration) {
+    let rows = hosts.iter().flat_map(|h| &h.rows);
+    let roots = rows
+        .filter(|p| p["missing"] != true)
+        .filter_map(|p| Some(PathBuf::from(p["root"].as_str()?)))
+        .collect();
+    let times = crate::edited::times(roots, fresh).await;
+    for p in hosts.iter_mut().flat_map(|h| &mut h.rows) {
+        let at = p["root"].as_str().and_then(|r| times.get(Path::new(r)));
+        p["edited"] = serde_json::json!(at);
+        p["date"] = serde_json::json!(at.map(|at| crate::edited::label(*at)));
+    }
+}
+
+/// Running environments first, then the checkouts with the latest work.
+fn ordered(rows: &[Value]) -> (Vec<&Value>, Vec<&Value>) {
+    let mut rows: Vec<_> = rows.iter().collect();
+    rows.sort_by_key(|p| std::cmp::Reverse(p["edited"].as_i64()));
+    rows.into_iter().partition(|p| is_active(p))
+}
+
 async fn refresh(hosts: &mut Vec<Host>, dashboard: Option<&Value>, full: bool) -> Result<bool> {
     let mut managers = vec![(PRIMARY.to_owned(), "Cradle".to_owned(), projects::bridge()?)];
     // A failed Git query must not disable the primary manager's own menu.
@@ -137,7 +168,8 @@ async fn refresh(hosts: &mut Vec<Host>, dashboard: Option<&Value>, full: bool) -
         }
         host
     });
-    let next = join_all(reads).await;
+    let mut next = join_all(reads).await;
+    date(&mut next, if full { Duration::ZERO } else { DATED }).await;
     if !full && dashboard.is_none() && next == *hosts {
         return Ok(false);
     }
@@ -157,7 +189,9 @@ async fn perform(hosts: &mut [Host], action: &str) -> Result<()> {
         let build = worktrees::manager(id).await?;
         projects::menu_action_at(&build.bridge(), command).await?
     };
-    host.load(&list)
+    host.load(&list)?;
+    date(hosts, DATED).await;
+    Ok(())
 }
 
 pub(super) async fn run(mut requests: mpsc::Receiver<Request>, proxy: EventLoopProxy<Ui>) {
@@ -240,18 +274,12 @@ fn commands(p: &Value) -> Vec<(&'static str, &'static str)> {
             }
         }
         Some("stopped" | "sleeping" | "failed") => {
-            if p["blocker"].is_string() {
-                items.push(("", "Start blocked · See Projects"));
+            let label = if p["state"] == "sleeping" {
+                "Wake"
             } else {
-                items.push((
-                    "start",
-                    if p["state"] == "sleeping" {
-                        "Wake"
-                    } else {
-                        "Start"
-                    },
-                ));
-            }
+                "Start"
+            };
+            items.push(("start", label));
         }
         _ => items.push(("", "In progress…")),
     }
@@ -265,17 +293,61 @@ fn active_environments(count: usize) -> String {
     }
 }
 
-fn submenu(host: &Host) -> Result<Submenu> {
-    let name = host.name.replace('&', "&&");
+// The menu belongs to Cradle and its first line has the totals. Only the other
+// hosts need a name, and only several hosts need their own counts.
+fn title(host: &Host, alone: bool) -> String {
+    let name = if host.id == PRIMARY {
+        "Environments"
+    } else {
+        &host.name
+    };
     let flagged = host.flagged();
     let status = if host.unavailable {
-        "unavailable".to_owned()
+        " · unavailable".to_owned()
+    } else if alone {
+        String::new()
     } else if flagged > 0 {
-        format!("{} · ⚠ {flagged}", active_environments(host.active()))
+        format!(" · {} active · ⚠ {flagged}", host.active())
     } else {
-        active_environments(host.active())
+        format!(" · {} active", host.active())
     };
-    let menu = Submenu::new(format!("{name} · {status}"), true);
+    format!("{name}{status}").replace('&', "&&")
+}
+
+fn row_title(p: &Value) -> String {
+    let root = Path::new(p["root"].as_str().unwrap_or(""))
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Project");
+    let branch = p["branch"].as_str().filter(|b| !b.is_empty() && *b != root);
+    let state = p["state"].as_str().unwrap_or("unknown");
+    let mut title = root.to_owned();
+    if let Some(branch) = branch {
+        title += &format!(" · {branch}");
+    }
+    // Sleeping and stopped are the rule below the active ones. The date says more.
+    let mut notes = Vec::new();
+    match state {
+        "ready" => notes.push("Active".to_owned()),
+        "starting" | "waking" | "stopping" => {
+            notes.push(format!("{}{}…", state[..1].to_uppercase(), &state[1..]));
+        }
+        "sleeping" | "stopped" => {}
+        _ => notes.push(state.to_owned()),
+    }
+    if !is_active(p)
+        && let Some(date) = p["date"].as_str()
+    {
+        notes.push(date.to_owned());
+    }
+    if !notes.is_empty() {
+        title += &format!(" — {}", notes.join(" · "));
+    }
+    title.replace('&', "&&")
+}
+
+fn submenu(host: &Host, alone: bool) -> Result<Submenu> {
+    let menu = Submenu::new(title(host, alone), true);
     if host.rows.is_empty() {
         let message = if host.unavailable {
             "Manager unavailable. Refresh Projects."
@@ -288,31 +360,29 @@ fn submenu(host: &Host) -> Result<Submenu> {
         menu.append(&MenuItem::new(format!("{left} MiB available"), false, None))?;
         menu.append(&PredefinedMenuItem::separator())?;
     }
-    for p in &host.rows {
-        let Some(id) = p["id"].as_str() else { continue };
-        let root = Path::new(p["root"].as_str().unwrap_or(""))
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Project");
-        let branch = p["branch"]
-            .as_str()
-            .filter(|b| !b.is_empty())
-            .map(|b| format!(" · {b}"))
-            .unwrap_or_default();
-        let title = format!(
-            "{root}{branch} — {}",
-            p["state"].as_str().unwrap_or("unknown")
-        );
-        let group = Submenu::new(title.replace('&', "&&"), true);
-        for (verb, label) in commands(p) {
-            let item = if verb.is_empty() {
-                MenuItem::new(label, false, None)
-            } else {
-                MenuItem::with_id(format!("{}:{verb}-{id}", host.id), label, true, None)
-            };
-            group.append(&item)?;
+    if host.id == PRIMARY && host.rows.len() > 1 {
+        menu.append(&MenuItem::with_id("find", "Find a Worktree…", true, None))?;
+        menu.append(&PredefinedMenuItem::separator())?;
+    }
+    let (active, rest) = ordered(&host.rows);
+    for (heading, rows) in [("Active", active), ("Recently Edited", rest)] {
+        if rows.is_empty() {
+            continue;
         }
-        menu.append(&group)?;
+        menu.append(&PredefinedMenuItem::section_header(heading))?;
+        for p in rows {
+            let Some(id) = p["id"].as_str() else { continue };
+            let group = Submenu::new(row_title(p), true);
+            for (verb, label) in commands(p) {
+                let item = if verb.is_empty() {
+                    MenuItem::new(label, false, None)
+                } else {
+                    MenuItem::with_id(format!("{}:{verb}-{id}", host.id), label, true, None)
+                };
+                group.append(&item)?;
+            }
+            menu.append(&group)?;
+        }
     }
     Ok(menu)
 }
@@ -321,7 +391,7 @@ fn dropdown(details: &MenuItem, hosts: &[Host]) -> Result<Menu> {
     let menu = Menu::new();
     menu.append(details)?;
     for host in hosts {
-        menu.append(&submenu(host)?)?;
+        menu.append(&submenu(host, hosts.len() == 1)?)?;
     }
     menu.append_items(&[
         &PredefinedMenuItem::separator(),
@@ -340,6 +410,47 @@ fn dropdown(details: &MenuItem, hosts: &[Host]) -> Result<Menu> {
         &MenuItem::with_id("quit", "Quit Cradle", true, None),
     ])?;
     Ok(menu)
+}
+
+/// The app's own menu bar, for its window. Quit stops every environment, as it
+/// does in the status menu, which only the primary app has.
+pub(super) fn bar(quits: bool) -> Result<Menu> {
+    let app = Submenu::with_items(
+        "Cradle",
+        true,
+        &[
+            &PredefinedMenuItem::hide(Some("Hide Cradle")),
+            &PredefinedMenuItem::hide_others(None),
+            &PredefinedMenuItem::show_all(None),
+        ],
+    )?;
+    if quits {
+        let keys = Accelerator::new(Modifiers::META, Code::KeyQ);
+        app.append(&PredefinedMenuItem::separator())?;
+        app.append(&MenuItem::with_id("quit", "Quit Cradle", true, Some(keys)))?;
+    }
+    let edit = Submenu::with_items(
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(None),
+            &PredefinedMenuItem::redo(None),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::cut(None),
+            &PredefinedMenuItem::copy(None),
+            &PredefinedMenuItem::paste(None),
+            &PredefinedMenuItem::select_all(None),
+        ],
+    )?;
+    let window = Submenu::with_items(
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(None),
+            &PredefinedMenuItem::close_window(None),
+        ],
+    )?;
+    Ok(Menu::with_items(&[&app, &edit, &window])?)
 }
 
 // Summaries omit stopped checkouts. Match by ID rather than by list position.
@@ -459,6 +570,32 @@ pub(super) fn ui_test() -> Result<()> {
         rows: vec![json!({"id":"env_same","root":"/shop","branch":"main","state":state})],
         ..Host::default()
     });
+    let mut alone = hosts[0].clone();
+    alone.rows = [
+        ("old", "sleeping", 1),
+        ("new", "failed", 3),
+        ("live", "ready", 2),
+    ]
+    .map(|(id, state, at)| {
+        json!({"id":id,"root":"/shop","branch":id,"state":state,"edited":at,"date":"Dec 1"})
+    })
+    .into();
+    let group = submenu(&alone, true)?;
+    ensure!(group.text() == "Environments");
+    let texts: Vec<_> = group
+        .items()
+        .iter()
+        .filter_map(|item| Some(item.as_submenu()?.text()))
+        .collect();
+    ensure!(
+        texts
+            == [
+                "shop · live — Active",
+                "shop · new — failed · Dec 1",
+                "shop · old — Dec 1"
+            ],
+        "{texts:?}"
+    );
     let menu = dropdown(&details, &hosts)?;
     let commands = menu.items();
     let quit: Vec<_> = commands
@@ -473,14 +610,17 @@ pub(super) fn ui_test() -> Result<()> {
         .filter_map(|item| item.as_submenu().cloned())
         .collect::<Vec<_>>();
     ensure!(groups.len() == 2);
-    ensure!(groups[0].text() == "Cradle · 0 active environments");
-    ensure!(groups[1].text() == "landing · 1 active environment");
+    ensure!(groups[0].text() == "Environments · 0 active");
+    ensure!(groups[1].text() == "landing · 1 active");
     for (group, expected) in groups
         .iter()
         .zip(["primary:start-env_same", "a-b:sleep-env_same"])
     {
         let entries = group.items();
-        let project = entries[0].as_submenu().context("Missing project menu")?;
+        let project = entries
+            .iter()
+            .find_map(|item| item.as_submenu())
+            .context("Missing project menu")?;
         ensure!(project.items().last().is_some_and(|i| i.id().0 == expected));
     }
     Ok(())
@@ -584,8 +724,9 @@ mod tests {
             p["state"] = json!(state);
             assert_eq!(verbs(&p), ["start"]);
         }
-        p["blocker"] = json!("Insufficient memory");
-        assert!(verbs(&p).is_empty());
+        // Starting says what is wrong. A missing command wouldn't.
+        p["blocker"] = json!("macOS reports critical memory pressure.");
+        assert_eq!(verbs(&p), ["start"]);
     }
 
     #[test]

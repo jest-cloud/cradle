@@ -2,6 +2,7 @@
 //! service. Only the stdio branch processes model-controlled input.
 mod admission;
 mod authority;
+mod boot;
 mod compose;
 mod configuration;
 mod file_lock;
@@ -51,7 +52,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 28;
+const DESKTOP_REVISION: u64 = 30;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -163,7 +164,9 @@ async fn send_request(
     let mut reader = BufReader::new(socket);
     let seconds = if method == "desktop_repair_project" {
         600
-    } else if method == "desktop_quit" && args["stop_environments"] == true {
+    } else if method == "desktop_quit" && args["stop_environments"] == true
+        || method == "desktop_limits" && args["restart"] == true
+    {
         1800
     } else {
         75
@@ -216,6 +219,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                         | "desktop_list"
                         | "desktop_sleep"
                         | "desktop_cancel_start"
+                        | "desktop_boot_log"
                         | "desktop_end_review"
                         | "desktop_quit"
                 ))
@@ -610,6 +614,8 @@ async fn main() -> Result<()> {
             Ok(())
         }
         "--limits" => {
+            let restart = args.last().is_some_and(|last| last == "--restart");
+            let args = &args[..args.len() - usize::from(restart)];
             ensure!(
                 matches!(args.len(), 3..=5),
                 "Expected environment count, workload MiB and optional engine MiB and CPU count."
@@ -619,6 +625,7 @@ async fn main() -> Result<()> {
                 workload_mib: arg(2)?.parse()?,
                 engine_mib: args.get(3).map(|s| s.parse()).transpose()?,
                 engine_cpus: args.get(4).map(|s| s.parse()).transpose()?,
+                restart,
             };
             println!("{}", update_limits(&state, settings).await?);
             Ok(())
@@ -640,6 +647,7 @@ async fn main() -> Result<()> {
                     "readiness":installation::readiness(&state),
                     "engine_active":cradle_engine::machine::Machine::active(&state.join("engine")).unwrap_or(true),
                     "max_cpus":cradle_engine::machine::max_managed_cpus(),
+                    "max_engine_mib":cradle_engine::machine::max_managed_mib(),
                     "default_cpus":cradle_engine::machine::default_managed_cpus(),
                     "limits":admission::Limits::read(&state).ok()
                 })
@@ -676,32 +684,44 @@ async fn main() -> Result<()> {
             let key = grant(&state, "desktop")?;
             let list = request(&state, &key, "desktop_list", json!({})).await?;
             ensure!(list["ok"] == true, "Cannot verify running manager");
+            let mut stopped = 0;
             if pending_update(&list["data"]) {
                 let rows = list["data"]["projects"]
                     .as_array()
                     .context("Cannot read active projects")?;
-                ensure!(
-                    rows.iter().all(|p| matches!(
-                        p["state"].as_str(),
-                        Some("stopped" | "sleeping" | "failed")
-                    ) && p["held"] != true
-                        && p["job"].is_null()
-                        && p["requests"].as_u64().unwrap_or(0) == 0),
-                    "Sleep the active environments before activating the update."
-                );
+                // The app says that an update stops what is running. Data and
+                // links stay, and opening a link starts it again.
+                let running = |p: &&Value| {
+                    !matches!(p["state"].as_str(), Some("stopped" | "sleeping" | "failed"))
+                };
+                stopped = rows.iter().filter(running).count();
+                let busy = stopped > 0
+                    || rows.iter().any(|p| {
+                        p["held"] == true
+                            || !p["job"].is_null()
+                            || p["requests"].as_u64().unwrap_or(0) > 0
+                    });
                 let sleeping: Vec<_> = rows
                     .iter()
-                    .filter(|p| p["state"] == "sleeping")
+                    .filter(|p| p["state"] == "sleeping" || running(p))
                     .map(|p| &p["id"])
                     .collect();
                 project::atomic(
                     &state.join("sleeping-upgrade.json"),
                     &serde_json::to_vec(&sleeping)?,
                 )?;
-                let result = request(&state, &key, "desktop_quit", json!({})).await?;
+                let how = if busy {
+                    json!({"stop_environments":true})
+                } else {
+                    json!({})
+                };
+                let result = request(&state, &key, "desktop_quit", how).await?;
                 ensure!(
                     result["ok"] == true,
-                    "The running manager still has active work."
+                    "{}",
+                    result["error"]["message"]
+                        .as_str()
+                        .unwrap_or("The running manager still has active work.")
                 );
                 for _ in 0..60 {
                     if !state.join("cradle.sock").exists() {
@@ -719,7 +739,7 @@ async fn main() -> Result<()> {
                     "Manager did not restart."
                 );
             }
-            println!("{}", json!({"active":true}));
+            println!("{}", json!({"active":true,"stopped":stopped}));
             Ok(())
         }
         "--agents" => {
@@ -875,6 +895,12 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
+        "--boot-log" => {
+            let key = grant(&state, "desktop")?;
+            let args = json!({"environment_id":arg(1)?});
+            println!("{}", request(&state, &key, "desktop_boot_log", args).await?);
+            Ok(())
+        }
         "--start" => {
             println!("{}", desktop_start(&state, arg(1)?).await?);
             Ok(())
@@ -1005,6 +1031,7 @@ mod worktree_tests {
             workload_mib: 4096,
             engine_mib: Some(6144),
             engine_cpus: None,
+            restart: false,
         };
         let mut pending = std::pin::pin!(update_limits(root, change));
         assert!(
@@ -1030,6 +1057,7 @@ mod worktree_tests {
             workload_mib: 4096,
             engine_mib: Some(6144),
             engine_cpus: None,
+            restart: false,
         };
         let manager = async {
             let (mut stream, _) = listener.accept().await?;
@@ -1059,6 +1087,7 @@ mod worktree_tests {
             workload_mib: 6144,
             engine_mib,
             engine_cpus: None,
+            restart: false,
         };
         let full = update_limits(root, change(Some(8192))).await?;
         assert_eq!(full["engine_mib"], 8192);

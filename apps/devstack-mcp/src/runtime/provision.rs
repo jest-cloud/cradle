@@ -12,7 +12,7 @@ use std::{
 
 const LABEL: &str = "cradle.provision";
 
-pub trait StartJournal {
+pub trait StartJournal: Sync {
     async fn pending(&self, pending: &Pending) -> Result<()>;
     async fn bind(&self, binding: Binding) -> Result<()>;
     async fn cancelled(&self) -> bool {
@@ -21,6 +21,8 @@ pub trait StartJournal {
     async fn begin_rollback(&self, _error: &anyhow::Error) -> Option<Pending> {
         None
     }
+    /// Tell the person waiting what happens. An empty service means Cradle.
+    fn say(&self, _service: &str, _text: &str) {}
 }
 
 #[derive(Debug)]
@@ -70,6 +72,9 @@ pub(super) struct Provision<'a, T> {
 impl<'a, T: StartJournal> Provision<'a, T> {
     pub(super) async fn cancelled(&self) -> bool {
         self.journal.cancelled().await
+    }
+    pub(super) fn say(&self, service: &str, text: &str) {
+        self.journal.say(service, text);
     }
     pub(super) async fn new(
         p: &Project,

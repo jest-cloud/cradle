@@ -4,8 +4,8 @@ mod peaks;
 use crate::project::{Project, hash};
 use anyhow::Context;
 use cradle_engine::machine::{
-    DEFAULT_MANAGED_CPUS, DEFAULT_MANAGED_MIB, MAX_MANAGED_MIB, MIN_MANAGED_MIB, Machine,
-    default_managed_cpus, max_managed_cpus,
+    DEFAULT_MANAGED_CPUS, DEFAULT_MANAGED_MIB, MIN_MANAGED_MIB, Machine, default_managed_cpus,
+    max_managed_cpus, max_managed_mib,
 };
 use peaks::Peaks;
 use serde_json::{Value, json};
@@ -17,7 +17,6 @@ use tokio::sync::Mutex;
 type Claims = BTreeMap<String, u64>;
 const ENGINE_RESERVE_MIB: u64 = 2048;
 const LIMIT: u64 = DEFAULT_MANAGED_MIB - ENGINE_RESERVE_MIB;
-const MAX_WORKLOAD_MIB: u64 = MAX_MANAGED_MIB - ENGINE_RESERVE_MIB;
 const MAX_ACTIVE: usize = 4;
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +41,7 @@ fn default_engine_mib() -> u64 {
 
 /// Older clients update only count and workload. Preserve an existing VM
 /// size even when an older desktop submits an edit to those two fields.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LimitsUpdate {
     pub environments: usize,
@@ -50,6 +49,27 @@ pub struct LimitsUpdate {
     pub engine_mib: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine_cpus: Option<u64>,
+    /// Someone agreed to restart a running engine at its new size.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart: bool,
+}
+impl LimitsUpdate {
+    fn over(self, previous: Option<Limits>) -> anyhow::Result<Limits> {
+        let limits = Limits {
+            environments: self.environments,
+            workload_mib: self.workload_mib,
+            engine_mib: self
+                .engine_mib
+                .or(previous.map(|p| p.engine_mib))
+                .context("Review all limits in Cradle Settings.")?,
+            engine_cpus: self
+                .engine_cpus
+                .or(previous.map(|p| p.engine_cpus))
+                .unwrap_or_else(default_managed_cpus),
+        };
+        limits.validate()?;
+        Ok(limits)
+    }
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -87,9 +107,10 @@ impl Limits {
         Ok(limits)
     }
     fn validate(self) -> anyhow::Result<()> {
+        let maximum = max_managed_mib();
         anyhow::ensure!(
-            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&self.engine_mib),
-            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{MAX_MANAGED_MIB} MiB."
+            (MIN_MANAGED_MIB..=maximum).contains(&self.engine_mib),
+            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{maximum} MiB."
         );
         let maximum_cpus = max_managed_cpus();
         anyhow::ensure!(
@@ -118,6 +139,8 @@ struct Claim {
     baseline: u64,
     fingerprint: String,
     container: Option<String>,
+    // False during a start, when a small reading says nothing about later use.
+    settled: bool,
 }
 #[derive(Default)]
 struct Reservation {
@@ -143,21 +166,29 @@ pub struct Quote {
     pub left: u64,
     pub placements: Vec<Value>,
     pub blocked: Option<String>,
+    /// Memory looks short. It is an estimate, so it never refuses a start.
+    pub short: Option<String>,
     pub reclaimable: bool,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Reserve {
+    No,
+    IfItFits,
+    Always,
 }
 impl Quote {
     pub fn blockers(&self) -> Vec<Value> {
         self.blocked.iter().map(|s|json!({"code":"CAPACITY","message":s,"retryable":true,"next_action":"Wait for capacity and replan."})).collect()
     }
 }
-fn limit(
-    count: usize,
-    cost: u64,
-    left: u64,
-    over: u64,
-    critical: bool,
-    max: usize,
-) -> Option<String> {
+fn shortage(cost: u64, left: u64, over: u64) -> Option<String> {
+    (cost > 0 && cost.saturating_add(over) > left).then(|| {
+        format!(
+            "Memory may be tight. This needs about {cost} MiB and {left} MiB of the budget is free."
+        )
+    })
+}
+fn limit(count: usize, critical: bool, max: usize) -> Option<String> {
     let mut blockers = Vec::new();
     if critical {
         blockers.push("macOS reports critical memory pressure.".to_string());
@@ -165,12 +196,6 @@ fn limit(
     if count >= max {
         blockers.push(format!(
             "The limit of {max} active environments was reached. Sleep an idle checkout first."
-        ));
-    }
-    if cost.saturating_add(over) > left {
-        blockers.push(format!(
-            "Needs {cost} MiB with {left} MiB available. Short by {} MiB.",
-            cost.saturating_add(over) - left
         ));
     }
     (!blockers.is_empty()).then(|| blockers.join(" "))
@@ -198,6 +223,7 @@ fn quote_rows(p: &Project, private: &[String]) -> Vec<(String, String, String, C
                     baseline: mb,
                     fingerprint,
                     container: None,
+                    settled: false,
                 },
                 build,
             )
@@ -225,27 +251,42 @@ impl Book {
     // Reconcile by exact container ID. An unrelated workload and a pending
     // reservation both occupy capacity. Do not erase one by taking max(total).
     fn occupied(&mut self, engine: &Path, used: &Rows, mut measured: Claims) -> u64 {
-        let mut observed = Claims::new();
+        let (mut settled, mut starting) = (Claims::new(), Claims::new());
+        let mut workload = 0;
+        let mut waiting = Vec::new();
         for c in used.values() {
-            if let Some(sample) = c.container.as_ref().and_then(|id| measured.remove(id)) {
-                let high = observed.entry(c.fingerprint.clone()).or_default();
+            let sample = c.container.as_ref().and_then(|id| measured.remove(id));
+            if let Some(sample) = sample {
+                let seen = if c.settled {
+                    &mut settled
+                } else {
+                    &mut starting
+                };
+                let high = seen.entry(c.fingerprint.clone()).or_default();
                 *high = (*high).max(sample);
             }
+            match sample {
+                Some(sample) if c.settled => workload += sample,
+                _ => waiting.push((c, sample.unwrap_or_default())),
+            }
         }
-        self.peaks.record(engine, observed);
-        let workload = used
-            .values()
-            .map(|c| self.peaks.estimate(&c.fingerprint, c.baseline))
-            .sum::<u64>();
-        let burst = used
-            .values()
-            .map(|c| self.peaks.burst(&c.fingerprint, c.baseline))
-            .max()
-            .unwrap_or_default();
+        self.peaks.record(engine, settled, starting);
+        for (c, sample) in waiting {
+            workload += sample.max(self.peaks.estimate(&c.fingerprint, c.baseline));
+        }
         workload
-            + burst
+            + self.burst(used)
             + measured.values().sum::<u64>()
             + if self.building() { BUILD_MIB } else { 0 }
+    }
+
+    // Services rarely peak together, whichever environment they belong to.
+    // Leave room for one of them.
+    fn burst(&self, used: &Rows) -> u64 {
+        used.values()
+            .map(|c| self.peaks.burst(&c.fingerprint, c.baseline))
+            .max()
+            .unwrap_or_default()
     }
 }
 impl Admission {
@@ -255,19 +296,7 @@ impl Admission {
         let book = self.book.lock().await;
         let root = self.engine.parent().unwrap();
         let previous = Limits::read(root).ok();
-        let limits = Limits {
-            environments: change.environments,
-            workload_mib: change.workload_mib,
-            engine_mib: change
-                .engine_mib
-                .or(previous.map(|p| p.engine_mib))
-                .context("Review all limits in Cradle Settings.")?,
-            engine_cpus: change
-                .engine_cpus
-                .or(previous.map(|p| p.engine_cpus))
-                .unwrap_or_else(default_managed_cpus),
-        };
-        limits.validate()?;
+        let limits = change.over(previous)?;
         if previous.is_none_or(|p| {
             p.engine_mib != limits.engine_mib || p.engine_cpus != limits.engine_cpus
         }) {
@@ -281,6 +310,16 @@ impl Admission {
         }
         limits.save(root)?;
         Ok(limits)
+    }
+    /// Check a change before stopping anything for it. True if the engine has
+    /// to restart to apply it.
+    pub fn resizes(&self, change: LimitsUpdate) -> anyhow::Result<bool> {
+        let previous = Limits::read(self.engine.parent().unwrap()).ok();
+        let limits = change.over(previous)?;
+        Ok(Machine::active(&self.engine)?
+            && previous.is_none_or(|p| {
+                p.engine_mib != limits.engine_mib || p.engine_cpus != limits.engine_cpus
+            }))
     }
     pub fn pause_starts(&self) {
         self.recovery_required
@@ -312,6 +351,7 @@ impl Admission {
             .into_iter()
             .map(|(key, _, _, mut claim, _)| {
                 claim.container = ids.get(&key).cloned();
+                claim.settled = true;
                 (key, claim)
             })
             .collect();
@@ -352,6 +392,7 @@ impl Admission {
                 baseline: cost,
                 fingerprint: hash(key),
                 container: Some(id.to_owned()),
+                settled: true,
             },
         );
     }
@@ -432,7 +473,17 @@ impl Admission {
         reserve: bool,
         private: &[String],
     ) -> Quote {
+        let reserve = if reserve {
+            Reserve::IfItFits
+        } else {
+            Reserve::No
+        };
         self.evaluate(p, sleeping, reserve, private, &[], None)
+            .await
+    }
+    /// Reserve for a start even if memory looks short.
+    pub async fn admit(&self, p: &Project, sleeping: bool, private: &[String]) -> Quote {
+        self.evaluate(p, sleeping, Reserve::Always, private, &[], None)
             .await
     }
     pub async fn project(
@@ -442,7 +493,8 @@ impl Admission {
         private: &[String],
         idle: &[String],
     ) -> Quote {
-        self.evaluate(p, sleeping, false, private, idle, None).await
+        self.evaluate(p, sleeping, Reserve::No, private, idle, None)
+            .await
     }
     pub async fn dashboard_quote(
         &self,
@@ -451,26 +503,27 @@ impl Admission {
         private: &[String],
         sample: &Option<Claims>,
     ) -> Quote {
-        self.evaluate(p, sleeping, false, private, &[], Some(sample))
+        self.evaluate(p, sleeping, Reserve::No, private, &[], Some(sample))
             .await
     }
     async fn evaluate(
         &self,
         p: &Project,
         sleeping: bool,
-        reserve: bool,
+        reserve: Reserve,
         private: &[String],
         idle: &[String],
         dashboard: Option<&Option<Claims>>,
     ) -> Quote {
         let mut book = self.book.lock().await;
         let mut used = book.used();
-        let replacing = !reserve && idle.contains(&p.env());
+        let replacing = reserve == Reserve::No && idle.contains(&p.env());
         let measured = match dashboard {
-            Some(sample) if !reserve => sample.clone(),
+            Some(sample) if reserve == Reserve::No => sample.clone(),
             _ => self.measured().await,
         }
         .map(|m| book.occupied(&self.engine, &used, m));
+        let running_burst = book.burst(&used);
         // Estimate the same transition that a real stop and start performs.
         // Retained providers stay charged during grace, including the one
         // being replaced. The old private instances and slot are released.
@@ -510,8 +563,8 @@ impl Admission {
                 "Approved compatible provider"
             }
             .to_owned();
-            if !exists && estimate > claim.baseline {
-                reason.push_str(". Based on recent use plus 25% margin");
+            if !exists && book.peaks.measured(&claim.fingerprint) {
+                reason.push_str(". Based on recent use");
             }
             if !exists {
                 let extra = book.peaks.burst(&claim.fingerprint, claim.baseline);
@@ -531,7 +584,11 @@ impl Admission {
                 "reason":reason, "additional_mib":amount
             }));
         }
-        if let (extra @ 1.., index) = burst {
+        // Only the part above the room already left for running services.
+        if let (peak, index) = burst
+            && peak > running_burst
+        {
+            let extra = peak - running_burst;
             cost += extra;
             let row = &mut placements[index];
             row["additional_mib"] = json!(row["additional_mib"].as_u64().unwrap_or(0) + extra);
@@ -551,6 +608,7 @@ impl Admission {
             .workload_mib
             .saturating_sub(observed.unwrap_or(limits.workload_mib));
         let paused = self.recovery_required();
+        let mut short = None;
         let blocked = if reuse {
             None
         } else if paused {
@@ -561,9 +619,11 @@ impl Admission {
             Some("Could not verify current engine use. Refresh and retry.".into())
         } else {
             let over = observed.unwrap_or(0).saturating_sub(limits.workload_mib);
-            limit(count, cost, left, over, critical, limits.environments)
+            short = shortage(cost, left, over);
+            limit(count, critical, limits.environments)
         };
-        if reserve && blocked.is_none() && !reuse {
+        let fits = short.is_none() || reserve == Reserve::Always;
+        if reserve != Reserve::No && fits && blocked.is_none() && !reuse {
             book.environments.insert(p.env(), reservation);
         }
         // Report the net impact relative to the current environment. Admission
@@ -582,8 +642,12 @@ impl Admission {
                 left
             },
             placements,
-            reclaimable: !paused && blocked.is_some() && policy.is_ok() && observed.is_some(),
+            reclaimable: !paused
+                && (blocked.is_some() || short.is_some())
+                && policy.is_ok()
+                && observed.is_some(),
             blocked,
+            short,
         }
     }
 }
@@ -607,7 +671,7 @@ mod tests {
                 engine_cpus: default_managed_cpus(),
             }
         );
-        for engine_mib in [4096, 7168, 8193, 16384] {
+        for engine_mib in [4096, 7168, 8193, 16384, max_managed_mib()] {
             let limits = Limits {
                 environments: 4,
                 workload_mib: engine_mib - 2048,
@@ -625,7 +689,7 @@ mod tests {
             );
             assert_eq!(Limits::read(root.path())?, limits);
         }
-        for engine_mib in [0, 4095, 16385, u64::MAX] {
+        for engine_mib in [0, 4095, max_managed_mib() + 1, u64::MAX] {
             assert!(
                 Limits {
                     engine_mib,
@@ -648,6 +712,7 @@ mod tests {
             workload_mib: 6144,
             engine_mib,
             engine_cpus: None,
+            restart: false,
         };
         for cpus in [0, max_managed_cpus() + 1] {
             assert!(
@@ -707,6 +772,7 @@ mod tests {
             workload_mib: 4096,
             engine_mib: Some(size),
             engine_cpus: None,
+            restart: false,
         };
         a.update_limits(change(7168)).await?;
         assert!(
@@ -763,16 +829,14 @@ mod tests {
     }
     #[test]
     fn capacity_does_not_evict_running_work() {
-        let limit = |n, mb, left, critical| super::limit(n, mb, left, 0, critical, MAX_ACTIVE);
-        assert!(limit(1, 896, 512, false).unwrap().contains("384 MiB"));
-        assert!(limit(3, 512, 512, false).is_none());
-        assert!(limit(4, 1, 1024, false).is_some());
-        assert!(limit(0, 1, 1024, true).is_some());
-        assert!(
-            super::limit(0, 100, 0, 200, false, 4)
-                .unwrap()
-                .contains("Short by 300")
-        );
+        assert!(limit(3, false, MAX_ACTIVE).is_none());
+        assert!(limit(4, false, MAX_ACTIVE).is_some());
+        assert!(limit(0, true, MAX_ACTIVE).unwrap().contains("critical"));
+        let note = shortage(896, 512, 0).unwrap();
+        assert!(note.contains("896 MiB") && note.contains("512 MiB"));
+        assert!(shortage(512, 512, 0).is_none());
+        assert!(shortage(100, 0, 200).is_some());
+        assert!(shortage(0, 0, 200).is_none());
     }
 }
 
@@ -786,8 +850,12 @@ mod measurement_tests {
         let root = tempfile::tempdir().unwrap();
         let storage = root.path().join("engine");
         let mut peaks = Peaks::default();
-        peaks.record(&storage, Claims::from([("large".into(), 4800)]));
-        assert_eq!(peaks.estimate("large", 256), 6000);
+        peaks.record(
+            &storage,
+            Claims::from([("large".into(), 18000)]),
+            Claims::new(),
+        );
+        assert_eq!(peaks.estimate("large", 256), 18000);
     }
 
     #[test]
@@ -796,12 +864,81 @@ mod measurement_tests {
         let storage = root.path().join("engine");
         let mut peaks = Peaks::default();
         for mib in [80, 2400, 160] {
-            peaks.record(&storage, Claims::from([("compiles".into(), mib)]));
+            peaks.record(
+                &storage,
+                Claims::from([("compiles".into(), mib)]),
+                Claims::new(),
+            );
+        }
+        // A new container of the same service has barely started.
+        for mib in [5, 2600] {
+            peaks.record(
+                &storage,
+                Claims::new(),
+                Claims::from([("compiles".into(), mib), ("new".into(), mib)]),
+            );
         }
         let peaks = Peaks::read(&storage);
-        assert_eq!(peaks.estimate("compiles", 100), 200);
-        assert_eq!(peaks.burst("compiles", 100), 2800);
+        assert_eq!(peaks.estimate("compiles", 256), 160);
+        assert_eq!(peaks.burst("compiles", 256), 2440);
+        assert_eq!(peaks.estimate("new", 256), 256);
         assert_eq!(peaks.burst("unknown", 100), 0);
+    }
+
+    #[tokio::test]
+    async fn a_second_copy_costs_what_the_first_one_uses() {
+        let root = tempfile::tempdir().unwrap();
+        let a = Admission::new(root.path());
+        let services = (0..12).map(|i| format!("  s{i}:\n    image: s{i}\n"));
+        let yaml = format!(
+            "services:\n  web:\n    image: web\n    ports: ['3000:3000']\n{}",
+            services.collect::<String>()
+        );
+        let mut first = project("a.localhost");
+        first.compose = crate::compose::Recipe::parse(&yaml, None, "demo", "repo").unwrap();
+        let mut second = first.clone();
+        second.identity = "b".repeat(32);
+        assert_eq!(a.quote(&first, false, false, &[]).await.cost, 13 * 256);
+        let rows = first.compose.plan(&first, &[]);
+        let ids = rows.iter().map(|r| (r.key.clone(), r.service.clone()));
+        a.bind(&first, &[], &ids.collect()).await;
+        let mut book = a.book.lock().await;
+        let used = book.used();
+        // Twelve small services, and an app that once took 2 GiB to compile.
+        for web in [2048, 1000] {
+            let sample = rows.iter().map(|r| match r.service.as_str() {
+                "web" => (r.service.clone(), web),
+                _ => (r.service.clone(), 30),
+            });
+            let total = book.occupied(&a.engine, &used, sample.collect());
+            assert_eq!(total, 360 + 2048);
+        }
+        drop(book);
+        assert_eq!(a.quote(&second, false, false, &[]).await.cost, 1360);
+    }
+
+    #[tokio::test]
+    async fn short_memory_is_a_note_and_never_refuses_a_start() {
+        let root = tempfile::tempdir().unwrap();
+        let a = Admission::new(root.path());
+        let p = project("a.localhost");
+        Limits {
+            workload_mib: 256,
+            ..Limits::default()
+        }
+        .save(root.path())
+        .unwrap();
+        // First let idle work make room. Then start regardless.
+        let quote = a.quote(&p, false, true, &[]).await;
+        assert!(quote.blocked.is_none() && quote.reclaimable && quote.short.is_some());
+        assert!(a.book.lock().await.environments.is_empty());
+        let quote = a.admit(&p, false, &[]).await;
+        assert!(quote.blocked.is_none() && quote.short.is_some());
+        assert_eq!(a.book.lock().await.environments.len(), 1);
+        a.release(&p).await;
+        a.critical.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(a.admit(&p, false, &[]).await.blocked.is_some());
+        assert!(a.book.lock().await.environments.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -820,11 +957,11 @@ mod measurement_tests {
             let mut b = a.book.lock().await;
             let rows = b.used();
             let measured = Claims::from([("active".into(), 1360), ("unrelated".into(), 300)]);
-            assert_eq!(b.occupied(&a.engine, &rows, measured), 2000);
+            assert_eq!(b.occupied(&a.engine, &rows, measured), 1660);
         }
         let restarted = Admission::new(root.path());
         let learned = restarted.quote(&p, false, false, &[]).await;
-        assert_eq!(learned.cost, 1700 + BUILD_MIB);
+        assert_eq!(learned.cost, 1360 + BUILD_MIB);
         assert!(
             learned.placements[0]["reason"]
                 .as_str()
@@ -911,14 +1048,10 @@ estimate_mib=128"#;
         // Old web 256 + retained renderer 128, private renderer 128,
         // replacement web 256 after drain and 512 of temporary overhead.
         assert_eq!((impact.cost, impact.left), (128 + BUILD_MIB, 616));
-        assert!(impact.blocked.unwrap().contains("Short by 24 MiB"));
+        assert!(impact.blocked.is_none() && impact.short.is_some());
         budget(1024);
-        assert!(
-            a.project(&p, true, &requested, &[p.env()])
-                .await
-                .blocked
-                .is_none()
-        );
+        let impact = a.project(&p, true, &requested, &[p.env()]).await;
+        assert!(impact.blocked.is_none() && impact.short.is_none());
         a.critical.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(
             a.project(&p, true, &requested, &[p.env()])
