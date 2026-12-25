@@ -22,7 +22,7 @@ pub(super) async fn setup(action: &str) -> Result<&'static str> {
     }
     let result = call(&args).await?;
     ensure!(result["ok"] == true, "Could not verify dmx.");
-    Ok("Runtime check passed. The test VM has stopped. Check local HTTPS before adding a checkout.")
+    Ok("Runtime check passed. The test VM has stopped. Check local HTTPS before using Add project.")
 }
 
 use super::{Context, Path, PathBuf, Value, call_at, json};

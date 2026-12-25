@@ -12,15 +12,15 @@
         "ok": false,
         "error": {
           "code": "UNREGISTERED",
-          "message": "Cradle doesn't have this checkout.",
+          "message": "Cradle hasn't registered this worktree.",
           "retryable": false,
-          "next_action": "For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns."
+          "next_action": "For a read-only review, report the missing registration and stop. For an explicit Add project request, call stack_add with scope project and this worktree. For ordinary worktree setup omit scope. Inspect the returned worktree."
         }
       },
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":false,\"error\":{\"code\":\"UNREGISTERED\",\"message\":\"Cradle doesn't have this checkout.\",\"retryable\":false,\"next_action\":\"For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns.\"}}"
+          "text": "{\"ok\":false,\"error\":{\"code\":\"UNREGISTERED\",\"message\":\"Cradle hasn't registered this worktree.\",\"retryable\":false,\"next_action\":\"For a read-only review, report the missing registration and stop. For an explicit Add project request, call stack_add with scope project and this worktree. For ordinary worktree setup omit scope. Inspect the returned worktree.\"}}"
         }
       ]
     }
@@ -153,13 +153,13 @@
           "code": "HTTPS_UNAVAILABLE",
           "message": "The verified HTTPS app URL is unavailable.",
           "retryable": false,
-          "next_action": "Use Repair HTTPS in Cradle Desktop, then recheck readiness."
+          "next_action": "Use Repair project in Cradle Desktop, then recheck readiness."
         }
       },
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":false,\"error\":{\"code\":\"HTTPS_UNAVAILABLE\",\"message\":\"The verified HTTPS app URL is unavailable.\",\"retryable\":false,\"next_action\":\"Use Repair HTTPS in Cradle Desktop, then recheck readiness.\"}}"
+          "text": "{\"ok\":false,\"error\":{\"code\":\"HTTPS_UNAVAILABLE\",\"message\":\"The verified HTTPS app URL is unavailable.\",\"retryable\":false,\"next_action\":\"Use Repair project in Cradle Desktop, then recheck readiness.\"}}"
         }
       ]
     }

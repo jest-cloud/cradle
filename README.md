@@ -25,6 +25,8 @@ Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your
 
 ## How do I check the UI?
 
+To register a repository from a connected agent, ask “Add this project to Cradle and start my current worktree. Give me its verified HTTPS link.” **Add project** prepares addresses for matching worktrees. You can ask for registration alone without starting any services.
+
 Ask each Codex session to start its environment, run the checks and share the app URL. Open the link in the reply or open the URL under **Projects → Worktrees**. Both open the same local HTTPS address. See the [example workflow](docs/Example-catalog.md). On macOS 15, use Chrome, Firefox or Edge, because Safari there can't open `.localhost` addresses. Safari on macOS 26 can.
 
 | Codex session | Example app URL | What to check |
@@ -104,7 +106,7 @@ done
 tools/worktree list
 ```
 
-Use a separate checkout for each branch and work on one Cradle task at a time. From inside the checkout, run **`tools/worktree rebuild`** after edits to compile, sign and restart just that app and manager. Use `tools/worktree status`, `show`, `stop`, `start` or `restart` to control the installed build. The host accepts the same actions with a checkout path, for example `tools/worktree show ../cradle-engine`. Refresh **Projects** after CLI changes. Choose **All environments** on a build to add a checkout to that manager or put its environments to sleep before stopping or restarting it.
+Use a separate checkout for each branch and work on one Cradle task at a time. From inside the checkout, run **`tools/worktree rebuild`** after edits to compile, sign and restart just that app and manager. Use `tools/worktree status`, `show`, `stop`, `start` or `restart` to control the installed build. The host accepts the same actions with a checkout path, for example `tools/worktree show ../cradle-engine`. Refresh **Projects** after CLI changes. Choose **All environments** on a build to add a project to that manager or put its environments to sleep before stopping or restarting it.
 
 The first local build compiles dependencies. Later builds reuse Cargo’s incremental development artifacts in that checkout’s `target/debug`. The local script defaults to two Cargo jobs. Set `CARGO_BUILD_JOBS=1` on a busy Mac. Both the app and helper are signed locally and the Linux fixture is still embedded. For a final optimized local build, run `tools/build-mac.sh --release`. Packaging always builds the release profile.
 

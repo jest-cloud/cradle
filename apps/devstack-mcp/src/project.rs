@@ -93,7 +93,7 @@ fn gitdir(path: &Path, flag: &str) -> Result<PathBuf> {
     let out = git(path, &["rev-parse", "--path-format=absolute", flag])?;
     Ok(Path::new(std::str::from_utf8(&out)?.trim_end()).canonicalize()?)
 }
-fn identity(root: &Path) -> Result<String> {
+pub(crate) fn identity(root: &Path) -> Result<String> {
     Ok(git_identity(root)?.0)
 }
 
@@ -309,6 +309,16 @@ impl Project {
     }
     pub fn discover(folder: &Path) -> Result<Self> {
         Self::discover_with_sources(folder, &mut BTreeMap::new(), None)
+    }
+    /// Resolve cross-project aliases only during configuration. Regular
+    /// source verification replays the saved keys instead of following names.
+    pub fn discover_bound(state: &Path, folder: &Path) -> Result<Self> {
+        let mut p = Self::discover(folder)?;
+        if p.compose.uses_existing() {
+            p.compose
+                .bind_existing(&crate::offers::sources(state, registered(state)?)?)?;
+        }
+        Ok(p)
     }
     pub fn with_dependencies(
         folder: &Path,

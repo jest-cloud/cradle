@@ -196,11 +196,18 @@ impl Route {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        let html = format!(
+        let html = if reason.is_empty() {
             "<!doctype html><meta charset=utf-8><title>Environment asleep</title>\
-            <p>This environment is asleep. {reason}</p>\
+            <p>This environment is asleep.</p>\
             <p><a href=\"\" rel=\"noreferrer\">Wake it</a></p>"
-        );
+                .to_owned()
+        } else {
+            format!(
+                "<!doctype html><meta charset=utf-8><title>Couldn’t start environment</title>\
+                <h1>Couldn’t start environment</h1><p>{reason}</p>\
+                <p>To retry, choose Start on the worktree in Cradle.</p>"
+            )
+        };
         Ok(Response::builder()
             .status(503)
             .header("content-type", "text/html; charset=utf-8")
@@ -934,6 +941,17 @@ mod wake_tests {
             assert!(body.contains("Cradle is starting your environment"));
             assert!(body.contains("<h1>Starting your environment</h1>"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_stops_refreshing_the_tab() {
+        let route = Route::new(project("demo.localhost"));
+        route.starting();
+        route.refuse("Could not start <app>.");
+        let reply = ask(&route, "GET /orders?page=2", SELF_RELOAD).await;
+        assert!(!reply.contains("refresh:") && !woke(&route).await);
+        assert!(reply.contains("Could not start &lt;app&gt;."));
+        assert!(reply.contains("choose Start") && !reply.contains("Wake it"));
     }
 
     #[tokio::test]

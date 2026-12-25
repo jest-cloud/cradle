@@ -78,7 +78,7 @@ services:
       isolation: external
 ```
 
-Configure the consumer in Cradle. Verify the source, provider key and worktree name. Both projects can reach the same server over their own networks. Connect only projects you trust together.
+Use **Add project** for the consumer in Cradle or explicitly ask your connected agent to add the project. Both paths validate the same provider definitions. Verify the source, provider key and worktree name. Both projects can reach the same server over their own networks. Connect only projects you trust together.
 
 **External isolation.** Use `isolation: external` when the owner uses fixed data across its worktrees and your project manages its own access. The owner must have no per-worktree setup command. Your application or coding agent must arrange separate database access before use. For MongoDB, give the app a user with read and write access only to its database, using the database name shown in Cradle. Supply `APP_DATABASE_URL` through your usual runtime settings, using the `db` hostname and the correct authentication database. Keep administrator credentials out of the consumer.
 
@@ -109,7 +109,7 @@ Leave out `x-cradle`, or use `share: worktree`, to go back to private copies.
 
 ## Verification
 
-After a local build with trusted local HTTPS and the [test dependencies](../tools/requirements.txt), run `python3 tools/test-existing-provider.py --review-only`. It creates two disposable Git repositories on a separate manager, checks that all three provider keys match and verifies that discovery alone grants no connection and that an existing connection cannot fall back to a private copy. It starts no VM.
+After a local build with trusted local HTTPS and the [test dependencies](../tools/requirements.txt), run `python3 tools/test-existing-provider.py --review-only`. It creates two disposable Git repositories on a separate manager, uses the agent’s Add project workflow, checks that all three provider keys match and verifies that discovery alone grants no connection and that an existing connection cannot fall back to a private copy. It starts no VM.
 
 With both dmx archives cached, omit `--review-only` to exercise the servers in a disposable VM. The [test recipe](../tools/test-existing-provider.py) shows the Redis key prefix and the Temporal namespace setup. It checks that the consumer keeps all three container IDs, can only use its own MongoDB database, and keeps its data across owner sleep, a manager restart and a consumer-first wake. It then promotes all three providers, removes the original project, takes its source folder offline and wakes the consumer after another manager restart. The test re-adds the original project, disconnects the consumer and checks the original data.
 

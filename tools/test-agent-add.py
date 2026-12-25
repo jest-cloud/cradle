@@ -1,4 +1,4 @@
-"""Check that agents can add their own checkouts, with throwaway Git repositories.
+"""Exercise Add project and worktree setup with throwaway Git repositories.
 
 Runs private managers with synthetic client grants. Never starts a VM,
 changes a client or touches the host's approvals. Needs the trusted local HTTPS
@@ -116,6 +116,108 @@ def worktree(repo, name, path=None):
     path = path or repo.parent / f"{repo.name}-{name}"
     git(repo, "worktree", "add", "-q", "-b", name, path)
     return path
+
+
+def profile_refresh(lab):
+    main = lab.root / "demo"
+    repository(main, compose=None)
+    legacy = worktree(main, "legacy")
+    sibling = worktree(main, "sibling")
+    profile = Path(sp.check_output([lab.exe, "--profile-path", legacy], text=True).strip())
+    profile.mkdir(parents=True, mode=0o700)
+    file = profile / "compose.yaml"
+    file.write_text(SITE)
+    original = lab.approve(legacy)
+    for path in [main, legacy, sibling]:
+        source = lab.bridge("--setup-source", path)
+        assert source == dict(folder=str(profile), file="compose.yaml", local=True, main=str(main)), source
+    assert lab.bridge("--repair-project", main)["restored"] == 3
+    original_urls = {path: row["wake_url"] for path, row in lab.listed().items()}
+    old = lab.bridge("--discover-project", main)
+    file.write_text(SITE + "  extra:\n    image: nginx:alpine\n")
+    stale = sp.run([lab.exe, "--save-project", main, old["approval"]], capture_output=True)
+    assert stale.returncode, "Old review authorized a new service"
+    preview = lab.bridge("--discover-project", main)
+    assert len(preview["compose"]) == 2
+    lab.bridge("--save-project", main, preview["approval"])
+    for _ in range(80):
+        rows = lab.listed()
+        if all(len(p["instances"]) == 2 for p in rows.values()):
+            break
+        time.sleep(0.25)
+    assert len(rows) == 3 and all(len(p["instances"]) == 2 for p in rows.values())
+    assert original["id"] == rows[str(legacy)]["id"]
+    assert original_urls == {path: row["wake_url"] for path, row in rows.items()}
+    assert not any((path / "compose.yaml").exists() for path in (main, legacy, sibling))
+    print("Saving the local profile updated existing worktrees without losing their addresses")
+
+
+def project_repair(lab):
+    main = lab.root / "shop"
+    repository(main)
+    member = worktree(main, "item")
+    legacy = worktree(main, "legacy")
+    spare = worktree(main, "spare")
+    changed = worktree(main, "different")
+    (changed / "compose.yaml").write_text(SITE.replace("3.13", "3.14"))
+    lab.approve(legacy)
+    source = lab.bridge("--setup-source", member)
+    assert source == dict(folder=str(member), file="compose.yaml", main=str(main), local=False), source
+    info = lab.bridge("--discover-environment", member)
+    lab.bridge("--save-environment", member, info["approval"], "{}")
+    rows = lab.listed()
+    assert set(rows) == {str(member), str(legacy)}
+    assert rows[str(member)]["wake_url"] and rows[str(legacy)]["state"] == "stopped"
+    result = sp.run([lab.exe, "--save-environment", member, info["approval"], "{}"], capture_output=True)
+    assert result.returncode, "A stale setup overwrote an existing registration"
+    for path, branch in [(changed, "different"), (spare, "moved")]:
+        failed = sp.run([lab.exe, "--start-worktree", path, branch, main], capture_output=True)
+        assert failed.returncode and str(path) not in lab.listed(), "Started an unapproved worktree"
+    repaired = lab.bridge("--repair-project", main)
+    assert repaired == dict(restored=4, skipped=1, blocked=[]), repaired
+    rows = lab.listed()
+    assert set(rows) == {str(p) for p in [main, member, legacy, spare]}
+    assert len({row["wake_url"] for row in rows.values()}) == 4
+    assert all(row["state"] == "sleeping" for row in rows.values())
+    leaf = lab.state / "tls" / rows[str(member)]["host"] / "cert.pem"
+    leaf.unlink()
+    assert lab.bridge("--repair-project", main) == repaired
+    assert leaf.is_file()
+    assert lab.listed()[str(member)]["wake_url"] == rows[str(member)]["wake_url"]
+    (main / "compose.yaml").write_text(SITE.replace("3.13", "3.12"))
+    reply = json.loads(sp.check_output([lab.exe, "--repair-project", main]))
+    assert not reply["ok"] and "Configure project" in reply["error"]["message"], reply
+    print("Single setup, automatic project repair, stable URLs and policy boundaries passed")
+
+
+def environment_options(lab):
+    main = lab.root / "shop"
+    repository(main, SITE + SHARED)
+    member = worktree(main, "feature")
+    lab.approve(main)
+
+    def review(path):
+        return lab.bridge("--discover-environment", path)
+
+    def placement(path):
+        options = review(path)["service_settings"]["options"]
+        return next(o for o in options if o["service"] == "db")
+
+    first = review(member)
+    assert placement(member)["worktree"] == "inherit" and str(member) not in lab.listed()
+    bad = sp.run([lab.exe, "--save-environment", member, first["approval"],
+                  json.dumps({"db": "private", "unknown": "private"})], capture_output=True)
+    assert bad.returncode and str(member) not in lab.listed()
+    lab.bridge("--save-environment", member, first["approval"], json.dumps({"db": "private"}))
+    assert placement(member)["effective_private"]
+    assert not placement(main)["effective_private"]
+    second = review(member)
+    lab.bridge("--save-environment", member, second["approval"], json.dumps({"db": "inherit"}))
+    assert not placement(member)["effective_private"]
+    stale = sp.run([lab.exe, "--save-environment", member, second["approval"],
+                    json.dumps({"db": "private"})], capture_output=True)
+    assert stale.returncode and not placement(member)["effective_private"]
+    print("Configure environment edits a single worktree before and after registration")
 
 
 def adding(lab):
@@ -236,7 +338,7 @@ def refusals(lab):
     m = lab.client(ledger)
     error = m.call("add", denied="APPROVAL_REQUIRED")
     assert "shares a service" in error["message"], error
-    assert "Add checkout" in error["next_action"], error
+    assert "Add project" in error["next_action"] and "scope project" in error["next_action"], error
     lab.approve(ledger)
     assert not m.call("add")["added"]
     (lab.root / "feature").mkdir()
@@ -261,6 +363,7 @@ def refusals(lab):
     error = linked.call("plan", denied="APPROVAL_REQUIRED")
     assert "stack_add" not in error["next_action"], error
     linked.call("add", denied="APPROVAL_REQUIRED")
+    linked.call("add", scope="project", denied="APPROVAL_REQUIRED")
     slots = lab.listed()[str(consumer)]["compose"]
     assert any(s["linked"] for s in slots), slots
     git(letters, "symbolic-ref", "HEAD", "refs/heads/other")
@@ -296,7 +399,103 @@ def shared_data(lab):
     f.call("add", denied="APPROVAL_REQUIRED")
     assert f.call("inspect")["policy"] == "changed"
     assert client.call("plan")["plan_id"]
-    print("Shared data needs one desktop review per repository and setup")
+    print("Worktree setup cannot introduce shared data or change its policy")
+
+
+def add_project(lab):
+    owner, shop = lab.root / "library", lab.root / "shop"
+    repository(owner, SITE + SHARED)
+    alias = SITE + """    environment: {DATABASE: "${CRADLE_NAME}"}
+    depends_on: [store]
+  store:
+    image: postgres:17-alpine
+    x-cradle: {share: existing, from: library.db}
+"""
+    repository(shop, alias)
+    feature = worktree(shop, "feature")
+    peer = worktree(shop, "peer")
+    mismatch = worktree(shop, "different")
+    (mismatch / "compose.yaml").write_text(SITE)
+    client = lab.client(feature / "src/deep", "codex")
+    client.call("add", scope="project", denied="INVALID_POLICY")
+    assert not lab.listed(), "A missing provider must not produce a private fallback"
+    lab.client(owner).call("add", scope="project")
+    # Refuse an unsafe consumer or a divergent selection before saving defaults.
+    recipe = shop / "compose.yaml"
+    for broken in (alias.replace("17-alpine", "16-alpine"), alias.replace("${CRADLE_NAME}", "fixed")):
+        recipe.write_text(broken)
+        lab.client(shop).call("add", scope="project", denied="INVALID_POLICY")
+    recipe.write_text(alias)
+    lab.client(mismatch).call("add", scope="project", denied="INVALID_POLICY")
+    symlink = lab.root / "alias"
+    symlink.symlink_to(feature)
+    client.call("add", scope="project", worktree=str(symlink), denied="AMBIGUOUS_ROOT")
+    assert set(lab.listed()) == {str(owner)}
+    info = client.call("inspect", denied="UNREGISTERED")
+    assert "Add project" in info["next_action"]
+    refusal = client.call("add", denied="APPROVAL_REQUIRED")
+    assert "scope project" in refusal["next_action"]
+    added = client.call("add", scope="project")
+    assert added["worktree_count"] == 4 and added["added"]
+    assert added["worktree"] == str(feature)
+    selected = lab.client(feature)
+    assert selected.call("inspect")["environment_id"] == added["environment_id"]
+    assert selected.call("plan")["plan_id"]
+    assert selected.call("add", scope="project") == {**added, "added": False}
+    main = lab.client(shop)
+    assert main.call("inspect")["environment_id"] == added["project_id"]
+    assert added["project_id"] != added["environment_id"]
+    later = worktree(shop, "later")
+    lab.bridge("--refresh-projects")
+    for _ in range(80):
+        rows = lab.listed()
+        if str(later) in rows and str(peer) in rows:
+            break
+        time.sleep(0.25)
+    assert str(mismatch) not in rows
+    assert "Codex added this project" in str(rows[str(shop)]["events"])
+    owner_key = next(i["key"] for i in rows[str(owner)]["instances"] if i["name"] == "db")
+    consumers = [rows[str(path)] for path in (shop, feature, peer, later)]
+    assert len({r["wake_url"] for r in consumers}) == 4
+    assert all(r["state"] == "sleeping" for r in consumers)
+    stores = [next(s for s in r["compose"] if s["service"] == "store") for r in consumers]
+    assert {s["existing_key"] for s in stores} == {owner_key}
+    assert len({s["namespace"] for s in stores}) == 4
+    assert not (lab.state / "engine").exists()
+    # A renewed Add project must not silently repoint a surviving alias.
+    other = lab.root / "other"
+    repository(other, SITE + SHARED)
+    lab.client(other).call("add", scope="project")
+    recipe.write_text(alias.replace("library.db", "other.db"))
+    main.call("add", scope="project", denied="INVALID_POLICY")
+    recipe.write_text(alias)
+    assert main.call("inspect")["policy"] == "approved"
+    assert main.call("plan")["plan_id"]
+    print("Add project preserved the selected worktree, isolated namespaces and pinned provider")
+
+
+def upgrade_project(lab):
+    main = lab.root / "demo"
+    repository(main)
+    legacy = worktree(main, "legacy")
+    client = lab.client(main)
+    first = client.call("add")
+    peer = lab.client(legacy).call("add")
+    assert "wake_url" not in lab.listed()[str(legacy)]
+    project = client.call("add", scope="project")
+    assert not project["added"] and project["project_id"] == first["environment_id"]
+    for _ in range(40):
+        rows = lab.listed()
+        if "wake_url" in rows[str(legacy)]:
+            break
+        time.sleep(0.25)
+    assert rows[str(legacy)]["id"] == peer["environment_id"]
+    assert rows[str(legacy)]["wake_url"] != rows[str(main)]["wake_url"]
+    assert client.call("add", scope="project") == project
+    assert [e for e in rows[str(main)]["events"] if "added this project" in e]
+    assert lab.listed()[str(main)]["events"] == rows[str(main)]["events"]
+    assert not (lab.state / "engine").exists()
+    print("Add project upgraded earlier worktrees in place and prepared their URLs")
 
 
 def desktop_setting(lab):
@@ -309,6 +508,7 @@ def desktop_setting(lab):
     untrusted = worktree(shop, "untrusted")
     (lab.state / "authority").mkdir()
     u = lab.client(untrusted)
+    u.call("add", scope="project", denied="HTTPS_TRUST_REQUIRED")
     error = u.call("add", denied="HTTPS_TRUST_REQUIRED")
     assert "Set up HTTPS" in error["next_action"], error
     assert str(untrusted) not in lab.listed()
@@ -345,6 +545,7 @@ def desktop_setting(lab):
         error = z.call(action, denied=code)
         assert "Agents can manage projects" in error["next_action"], error
         assert "stack_add" not in error["next_action"], error
+    z.call("add", scope="project", denied="ACCESS_DENIED")
     assert str(last) not in lab.listed()
     assert c.call("plan")["plan_id"]
     assert "Claude added" in str(lab.listed()[str(shop)]["events"])
@@ -377,7 +578,7 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor() as pool:
         jobs = [
             pool.submit(run, scenario, binary)
-            for scenario in [adding, refusals, shared_data, desktop_setting]
+            for scenario in [adding, refusals, shared_data, add_project, upgrade_project, project_repair, profile_refresh, environment_options, desktop_setting]
         ]
     for job in jobs:
         job.result()

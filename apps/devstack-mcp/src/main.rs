@@ -51,7 +51,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 22;
+const DESKTOP_REVISION: u64 = 28;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -161,7 +161,9 @@ async fn send_request(
     let msg = json!({"key":secret,"tool":method,"args":args});
     socket.write_all(format!("{msg}\n").as_bytes()).await?;
     let mut reader = BufReader::new(socket);
-    let seconds = if method == "desktop_quit" && args["stop_environments"] == true {
+    let seconds = if method == "desktop_repair_project" {
+        600
+    } else if method == "desktop_quit" && args["stop_environments"] == true {
         1800
     } else {
         75
@@ -191,6 +193,8 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                 && matches!(
                     method,
                     "desktop_enroll"
+                        | "desktop_environment"
+                        | "desktop_repair_project"
                         | "desktop_project"
                         | "desktop_shared"
                         | "desktop_remove_project"
@@ -450,6 +454,75 @@ async fn main() -> Result<()> {
             println!("{}", configuration::edit(&state, &args[1..])?);
             Ok(())
         }
+        "--setup-source" => {
+            let root = project::checkout_root(Path::new(arg(1)?))?;
+            let main = project::family::primary(&root)?.0;
+            let profile = profile::location(&state, &root)?;
+            let local = profile.try_exists()?;
+            let dir = if local { profile } else { root };
+            ensure!(
+                dir.is_dir() && dir.canonicalize()? == dir,
+                "Check the configuration folder."
+            );
+            let file = if local {
+                "compose.yaml"
+            } else {
+                compose::file(&dir).unwrap_or("compose.yaml")
+            };
+            println!(
+                "{}",
+                json!({"main":main,"folder":dir,"local":local,"file":file})
+            );
+            Ok(())
+        }
+        "--repair-project" => {
+            let root = project::checkout_root(Path::new(arg(1)?))?;
+            ensure!(args.len() == 2 && project::family::primary(&root)?.0 == root);
+            let reply = request(
+                &state,
+                &grant(&state, "desktop")?,
+                "desktop_repair_project",
+                json!({"root":root}),
+            )
+            .await?;
+            println!("{reply}");
+            Ok(())
+        }
+        "--start-worktree" | "--discover-environment" | "--save-environment" => {
+            let root = arg(1)?;
+            ensure!(
+                project::checkout_root(Path::new(root))? == Path::new(root),
+                "Refresh Worktrees."
+            );
+            let request_args = match action {
+                "--start-worktree" => {
+                    json!({"action":"prepare","root":root,"branch":arg(2)?,"main":arg(3)?})
+                }
+                "--save-environment" => json!({"action":"save","root":root,"approval":arg(2)?,
+                    "placements":serde_json::from_str::<Value>(arg(3)?)?}),
+                _ => json!({"action":"review","root":root}),
+            };
+            let reply = request(
+                &state,
+                &grant(&state, "desktop")?,
+                "desktop_environment",
+                request_args,
+            )
+            .await?;
+            ensure!(
+                reply["ok"] == true,
+                "{}",
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Could not prepare this worktree.")
+            );
+            if action == "--start-worktree" {
+                println!("{}", desktop_start(&state, root).await?);
+            } else {
+                println!("{}", reply["data"]);
+            }
+            Ok(())
+        }
         "--discover" | "--approve" | "--discover-project" | "--save-project" => {
             let folder = Path::new(arg(1)?);
             let whole = action.ends_with("-project");
@@ -463,10 +536,8 @@ async fn main() -> Result<()> {
             } else {
                 (folder.to_path_buf(), 1)
             };
-            let mut p = project::Project::discover(&root)?;
+            let mut p = project::Project::discover_bound(&state, &root)?;
             if p.compose.uses_existing() {
-                p.compose
-                    .bind_existing(&offers::sources(&state, project::registered(&state)?)?)?;
                 ensure!(
                     action != "--approve" || args.get(2).is_some(),
                     "Review this existing provider before approval."
@@ -612,8 +683,10 @@ async fn main() -> Result<()> {
                 ensure!(
                     rows.iter().all(|p| matches!(
                         p["state"].as_str(),
-                        Some("stopped" | "sleeping")
-                    ) && p["held"] != true),
+                        Some("stopped" | "sleeping" | "failed")
+                    ) && p["held"] != true
+                        && p["job"].is_null()
+                        && p["requests"].as_u64().unwrap_or(0) == 0),
                     "Sleep the active environments before activating the update."
                 );
                 let sleeping: Vec<_> = rows

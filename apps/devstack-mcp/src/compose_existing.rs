@@ -38,6 +38,7 @@ impl Recipe {
             named = r.separate(name) == Some("name");
         }
         let mut recipe = Recipe {
+            health_timeout_seconds: original.and_then(|p| p.compose.health_timeout_seconds),
             file: String::new(),
             profile: None,
             live_reload: Map::new(),

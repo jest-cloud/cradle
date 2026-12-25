@@ -69,6 +69,9 @@ struct Dependency {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Health {
+    // Runtime policy is separate from the provider and storage identity.
+    #[serde(skip)]
+    pub budget_seconds: Option<u64>,
     pub test: Vec<String>,
     pub retries: Option<u32>,
     pub interval: Option<String>,
@@ -201,6 +204,8 @@ fn usual_file() -> String {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    health_timeout_seconds: Option<u64>,
     #[serde(default = "usual_file")]
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +481,7 @@ impl Recipe {
             order.push(name.clone());
         }
         let mut recipe = Self {
+            health_timeout_seconds: doc.health_timeout_seconds,
             file: usual_file(),
             profile: None,
             live_reload: Map::new(),
@@ -530,15 +536,46 @@ impl Recipe {
     }
     /// Files that a shared service is built from or mounts are part of it too.
     fn identify_shared(&mut self) -> Result<()> {
+        self.identify_with_retired_checks(None)
+    }
+
+    // Original storage identities include the probe. A local profile may
+    // retire it without changing volumes. Only the hash input sees the old
+    // definition. No supplied provider ID or arbitrary mapping is accepted.
+    fn identify_with_retired_checks(&mut self, retired: Option<&Map<Health>>) -> Result<()> {
+        if let Some(checks) = retired {
+            for name in checks.keys() {
+                ensure!(
+                    self.sharing
+                        .get(name)
+                        .is_some_and(|rule| rule.from.is_none())
+                        && self
+                            .services
+                            .get(name)
+                            .is_some_and(|s| s.healthcheck.is_none()),
+                    "Retire checks only on project services with no active healthcheck. Review {name}."
+                );
+            }
+        }
         for name in self.order.clone() {
             let Some(rules) = self.sharing.get(&name) else {
                 continue;
             };
             if rules.from.is_some() {
-                // Only a desktop review can fill this placement.
+                // Resolve this placement during project configuration.
                 continue;
             }
             let svc = &self.services[&name];
+            let original;
+            let svc = if let Some(check) = retired.and_then(|checks| checks.get(&name)) {
+                original = Service {
+                    healthcheck: Some(check.clone()),
+                    ..svc.clone()
+                };
+                &original
+            } else {
+                svc
+            };
             let upstream: Vec<_> = svc
                 .depends_on
                 .iter()
@@ -554,7 +591,7 @@ impl Recipe {
         }
         Ok(())
     }
-    /// An agent can't start sharing data. Someone approves it in the app.
+    /// Worktree-only enrollment requires a matching approval for shared data.
     pub fn shares_data(&self) -> bool {
         !self.sharing.is_empty()
     }
@@ -737,6 +774,7 @@ impl Recipe {
         let Some(mut health) = self.health(name).cloned() else {
             return Ok(None);
         };
+        health.budget_seconds = self.health_timeout_seconds;
         for word in &mut health.test {
             *word = settings.fill(word)?;
         }
@@ -938,6 +976,71 @@ mod tests {
 
 #[cfg(test)]
 mod review_tests {
+    #[test]
+    fn retiring_a_probe_keeps_storage_but_never_installs_the_command() -> anyhow::Result<()> {
+        let yaml = "services:
+  web:
+    image: web
+    ports: ['8000']
+    depends_on: [db]
+  db:
+    image: db
+    x-cradle: {share: project}
+";
+        let parse = |text: &str| Recipe::parse(text, None, "app", "repo");
+        let before = parse(&format!(
+            "{yaml}    healthcheck: {{test: [CMD, old-probe]}}\n"
+        ))?;
+        let retired = Map::from([("db".to_owned(), before.health("db").unwrap().clone())]);
+        let mut after = parse(yaml)?;
+        assert_ne!(after.provider, before.provider);
+        after.identify_with_retired_checks(Some(&retired))?;
+        assert_eq!(after.provider, before.provider);
+        assert!(after.health("db").is_none());
+        assert!(!serde_json::to_string(&after)?.contains("old-probe"));
+        for modified in [
+            parse(&yaml.replace("image: db", "image: other"))?,
+            Recipe::parse(yaml, None, "app", "other-repo")?,
+        ] {
+            let mut changed = modified;
+            changed.identify_with_retired_checks(Some(&retired))?;
+            assert_ne!(changed.provider, before.provider);
+        }
+        assert!(
+            before
+                .clone()
+                .identify_with_retired_checks(Some(&retired))
+                .is_err()
+        );
+        assert!(
+            parse(&yaml.replace("    x-cradle: {share: project}", ""))?
+                .identify_with_retired_checks(Some(&retired))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_shorter_wait_preserves_the_existing_database() {
+        let yaml = "services:
+  web:
+    image: web
+    ports: ['8000']
+    depends_on: [db]
+  db:
+    image: db
+    x-cradle: {share: project}
+    healthcheck: {test: [CMD, check], interval: 3s, retries: 200}
+";
+        let parse = |text: &str| super::Recipe::parse(text, None, "app", "repo");
+        let before = parse(yaml).unwrap();
+        let after = parse(&format!("x-cradle-health-timeout-seconds: 30\n{yaml}")).unwrap();
+        assert!(!before.provider.is_empty());
+        assert_eq!(before.provider, after.provider);
+        assert_eq!(after.health_timeout_seconds, Some(30));
+        assert!(parse(&format!("x-cradle-health-timeout-seconds: 0\n{yaml}")).is_err());
+    }
+
     use super::*;
     #[test]
     fn reject_unapproved_capabilities() {

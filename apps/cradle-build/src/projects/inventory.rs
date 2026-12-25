@@ -102,7 +102,9 @@ fn include_inactive(projects: &[Value], services: &mut Vec<Value>) {
     // only once per engine. Never grant controls based on a container name.
     for project in projects.iter().filter(|p| p["missing"] != true) {
         let state = &project["state"];
-        let inactive = matches!(state.as_str(), Some("sleeping" | "stopped"));
+        // A failed launch can leave no VM at all. Keep its configured
+        // services in the inventory without granting container controls.
+        let inactive = matches!(state.as_str(), Some("sleeping" | "stopped" | "failed"));
         for (key, (owner, name)) in configured_services(project) {
             let i = match seen.get(&key) {
                 Some(&i) => i,
@@ -259,10 +261,11 @@ async fn inventory(bridge: &Path, home: Option<&Path>, projects: &[Value]) -> Re
     if cradle_engine::machine::Machine::lighter_storage(&engine)? {
         return Ok(json!({"services":[],"unavailable":true}));
     }
-    if !engine.join("docker.sock").exists()
-        && projects
-            .iter()
-            .all(|p| matches!(p["state"].as_str(), Some("stopped" | "sleeping")))
+    if !cradle_engine::machine::Machine::active(&engine)?
+        && projects.iter().all(|p| {
+            matches!(p["state"].as_str(), Some("stopped" | "sleeping"))
+                || (p["state"] == "failed" && p["job"].is_null() && p["inactive_count"].is_null())
+        })
     {
         return Ok(json!({"services":[],"host_bytes":null}));
     }
@@ -391,6 +394,22 @@ mod tests {
         );
         assert_eq!(sample[0]["owner"], "app");
         assert!(sample[1]["ticket"].is_null() && sample[1]["owner"].is_null());
+    }
+
+    #[tokio::test]
+    async fn failed_start_with_the_engine_off_is_an_offline_inventory() {
+        let folder = tempfile::tempdir().unwrap();
+        let bridge = folder.path().join("devstack-mcp");
+        let mut projects = [json!({"id":"a","state":"failed","instances":[
+            {"key":"web","name":"Web","scope":"worktree"}
+        ]})];
+        let mut result = inventory(&bridge, None, &projects).await.unwrap();
+        assert_ne!(result["unavailable"], true);
+        let rows = result["services"].as_array_mut().unwrap();
+        include_inactive(&projects, rows);
+        assert_eq!(rows[0], json!({"owner":"a","state":"failed","name":"Web"}));
+        projects[0]["state"] = json!("ready");
+        assert!(inventory(&bridge, None, &projects).await.is_err());
     }
 
     #[test]

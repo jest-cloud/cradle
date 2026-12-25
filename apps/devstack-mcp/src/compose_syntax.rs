@@ -81,6 +81,7 @@ const GRANTED: [&str; 7] = [
 ];
 
 pub struct Normal {
+    pub health_timeout_seconds: Option<u64>,
     pub services: Map<Value>,
     pub volumes: Vec<String>,
     /// Services that publish a port, in name order, with the container port.
@@ -1105,7 +1106,16 @@ pub fn normalize(yaml: &str, env: &Map<String>) -> Result<Normal> {
         services.insert(name.to_owned(), value);
     }
     published.sort();
+    let health_timeout_seconds = root
+        .get("x-cradle-health-timeout-seconds")
+        .map(|v| {
+            v.as_u64()
+                .filter(|n| (1..=900).contains(n))
+                .context("Choose x-cradle-health-timeout-seconds from 1 to 900.")
+        })
+        .transpose()?;
     Ok(Normal {
+        health_timeout_seconds,
         services,
         volumes,
         published,

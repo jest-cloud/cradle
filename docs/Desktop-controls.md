@@ -4,6 +4,14 @@
 
 An environment runs an app and its services for a Git checkout. Find it under **Projects → Environments**. Choose **Start environment** to launch it, **Open site** to visit its app URL, or **Sleep** to stop idle services. **Wake environment** brings it back at the same URL.
 
+## Open a worktree
+
+In **Projects → Worktrees**, choose **Start** on the branch you want. Cradle uses the project defaults on first start, launches the required services and checks the app over HTTPS. Choose **Open** or click the URL when it appears. A saved URL can also wake a sleeping app.
+
+For a different service configuration, choose **••• → Configure environment** on the worktree row. Save changes before the first start or for the next time you start it. Other worktrees keep their settings. If this branch needs different access, review its services here before starting it.
+
+Use **•••** beside the project name for **Configure project** and **Repair project**. Repair runs immediately and restores matching worktrees and their addresses. Configure lets you [change the services the project runs](Real-projects.md).
+
 ## Manage containers
 
 Open **Projects → Containers** and choose a repository. Scroll the table, filter by service or branch, and sort by memory or writable disk. **Refresh** keeps the filter, search and scroll position. If an engine misses a reading, its last inventory stays visible without live measurements or container actions until it responds again.
@@ -96,7 +104,7 @@ The [engine memory test](../tools/test-engine-memory.py) uses disposable Compose
 
 If a launch is refused after a plan, refresh **Environments** before asking the client to plan again. The checkout can show up to eight added, changed or removed source paths relative to the latest plan. Review any extra changes in Git. A changed Compose file or Dockerfile needs a new review. Other source edits don’t. A new file under a private placement rule must be reviewed and tracked in Git first. File contents and change hints stay out of client logs. The hint can be unavailable after a restart, for a missing manifest or when Cradle cannot safely read the directory.
 
-For [agent registration](../contract/MCP.md#adding-a-checkout), choose the real local checkout and app directories. A symlink to another checkout cannot stand in for the selected directory. An agent can target multiple approved checkouts under the same paired grant. Service names must match the selected checkout. A grant never authorizes desktop-only operations.
+For [agent registration](../contract/MCP.md#add-project), choose the real local checkout and app directories. A symlink to another checkout cannot stand in for the selected directory. An agent can target multiple approved checkouts under the same paired grant. Service names must match the selected checkout. A grant never authorizes desktop-only operations.
 
 Run the following checks with the Python dependencies for the contract tests. They use disposable Git checkouts, managers and synthetic client grants.
 

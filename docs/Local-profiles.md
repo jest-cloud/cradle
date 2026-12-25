@@ -24,6 +24,14 @@ Prepare the files outside the repository. Copy the folder into that location wit
 
 Each manager has its own profiles. Worktrees sharing the same Git repository use the same profile. A separate clone or a different repository of the same name has its own identity. While the folder exists, its `compose.yaml` and optional `cradle.toml` take precedence over checkout configuration. A missing or invalid profile file causes an error. The desktop policy editor saves to the profile. Service environment files, mount sources and build contexts still come from the checkout under the normal file rules.
 
+## Change a profile
+
+In **Projects → Worktrees**, choose **••• → Configure project** beside the repository name. **Show in Finder** opens the active profile even if it lives outside the checkout. Edit the service definitions and build files there. Select **Reload** and review the new services, then **Save project**. Worktrees using the same profile keep their addresses. A running environment must sleep before it can adopt new settings.
+
+### Use a different profile in one worktree
+
+For a worktree that needs a different set of services, place a complete profile under `worktrees/<environment_id>/` in the project profile folder. Use the environment ID from `stack_inspect`. Cradle reads that folder only for this checkout, including its own build files and local edits. Review it in **••• → Configure environment**. Removing the override folder restores the project profile for the next review. A profile change does not copy database contents.
+
 ## Relocated worktrees
 
 An installed manager can also have a registered profile in `~/.cradle/profiles/<name>` and a linked Git worktree in `~/.cradle/worktrees/<name>`. Use `--profile-path` to find the active folder. A private relocation record ties the folder to the repository, with a matching `.repository` marker in the profile. Leave both in place. Repositories with the same display name cannot inherit each other’s profile.
@@ -83,3 +91,13 @@ Each search string must match exactly once at its step. If a source change inval
 ## Change or remove a profile
 
 Sleep the affected environments first. Changes to the profile invalidate the earlier approval. Review the changes in Cradle before starting again. For a profile in the default location, move the entire profile folder outside the profiles directory to return to ordinary checkout discovery. A registered relocation must keep its profile and matching record together. Removing just the YAML file leaves an incomplete profile. The services and any database sharing still follow the approved configuration. Keep shared service definitions unchanged if you want to reuse the same data.
+
+## Remove a shared service's startup check while keeping its volume
+
+Older provider identities include the health check. When removing one from a local profile, save its normalized definition under the service name in `retired-healthchecks.json` beside `compose.yaml`. Change callers from `service_healthy` to `service_started` if the application handles readiness. For a former command with a three-second interval and five attempts, the file would contain
+
+```json
+{"store":{"test":["CMD","check"],"interval":"3s","retries":5}}
+```
+
+Keep the file with the profile. Cradle uses this input only to reproduce the original storage identity. It never runs the retired command. Check the provider identities before starting. Changes to the image, configuration, upstream providers or repository can still select different storage. A service with an active check or a provider owned by another project cannot use this option.

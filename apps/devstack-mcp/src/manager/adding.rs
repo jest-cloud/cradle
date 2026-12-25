@@ -1,14 +1,15 @@
-//! Agents add the checkout they work in. This runs the same discovery and
-//! enrollment as the desktop. Linked services, HTTPS trust and new machine-wide sharing still need a desktop decision.
+//! Add project is explicit. An ordinary worktree request cannot grant a
+//! repository new access or change its defaults.
 use super::*;
-use crate::project::{checkout_root, repository};
+use crate::project::{checkout_root, family, repository};
 use std::{
     fmt,
     path::{Path, PathBuf},
 };
 
-const TURNED_OFF: &str = "Ask the user to choose Add checkout in Cradle → Projects, or to turn on Agents can manage projects under Settings there.";
-const DESKTOP: &str = "Ask the user to choose Add checkout in Cradle → Projects and review it.";
+const TURNED_OFF: &str = "Ask the user to choose Add project in Cradle → Projects, or to turn on Agents can manage projects under Settings there.";
+const PROJECT: &str = "If the user explicitly requested Add project, call stack_add with scope project and this same worktree. Otherwise report the required project access and stop.";
+const LINK: &str = "Review the existing service link in Cradle → Projects → Environments. Add project cannot change a worktree-specific link.";
 const COMPOSE: &str = "If the project has no Compose file, draft compose.yaml at the Git root from its own scripts and README, and show the user. Otherwise fix the field it names. Then call stack_add again.";
 
 /// A refusal whose text is safe to show to an agent.
@@ -46,25 +47,29 @@ pub(super) fn unregistered(root: &Path, who: &str, text: &str) -> Value {
         return fail("UNREGISTERED", text);
     }
     let next = if agents_can_add(root) {
-        "For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns."
+        "For a read-only review, report the missing registration and stop. For an explicit Add project request, call stack_add with scope project and this worktree. For ordinary worktree setup omit scope. Inspect the returned worktree."
     } else {
         TURNED_OFF
     };
-    failure("UNREGISTERED", "Cradle doesn't have this checkout.", next)
+    failure(
+        "UNREGISTERED",
+        "Cradle hasn't registered this worktree.",
+        next,
+    )
 }
 pub(super) fn changed(root: &Path, p: &Project) -> Value {
-    let next = if agents_can_add(root)
-        && p.linkless()
-        && !p.live_reload()
-        && !p.compose.uses_existing()
-    {
-        "For a read-only review, report the change and stop. Otherwise call stack_add with this worktree to update it, then plan again."
+    let next = if !agents_can_add(root) {
+        TURNED_OFF
+    } else if !p.linkless() {
+        LINK
+    } else if p.live_reload() || p.compose.uses_existing() {
+        PROJECT
     } else {
-        DESKTOP
+        "For a read-only review, report the change and stop. For Add project use stack_add with scope project. For ordinary setup call stack_add with this worktree, then plan again."
     };
     failure(
         "APPROVAL_REQUIRED",
-        "This checkout's branch, Compose file or build files changed since it was added.",
+        "The branch, Compose file or build files changed since this worktree was registered.",
         next,
     )
 }
@@ -92,23 +97,23 @@ impl Hub {
     }
 
     pub(super) async fn add(&self, who: &str, a: &Value) -> Value {
-        // Enrollment fails rather than waits when another is in progress.
+        // Serialize this decision with changes to agent access and project scans.
         let _changes = self.changes.lock().await;
         if !agents_can_add(&self.root) {
             return failure(
                 "ACCESS_DENIED",
-                "Adding checkouts from agents is turned off.",
+                "The “Agents can manage projects” setting is off.",
                 TURNED_OFF,
             );
         }
         let path = Path::new(a["worktree"].as_str().unwrap_or(""));
-        match self.add_checkout(who, path).await {
+        match self.add_selection(who, path, a["scope"] == "project").await {
             Ok(view) => ok(view),
             Err(err) => {
                 if let Some(r) = err.downcast_ref::<Refusal>() {
                     return failure(r.code, &r.text, r.next);
                 }
-                eprintln!("Could not add a checkout: {err:#}");
+                eprintln!("Add project failed: {err:#}");
                 if !matches!(crate::authority::status(&self.root), "existing" | "owned") {
                     return failure(
                         "HTTPS_TRUST_REQUIRED",
@@ -118,14 +123,14 @@ impl Hub {
                 }
                 failure(
                     "INTERNAL",
-                    "Cradle couldn't add this checkout.",
-                    "Check that its files aren't changing and call stack_add once more. If it fails again, ask the user to add it in Cradle → Projects.",
+                    "Cradle couldn't register this worktree.",
+                    "Check that its files aren't changing and call stack_add once more. If it fails again, check the project configuration in Cradle → Projects.",
                 )
             }
         }
     }
 
-    async fn add_checkout(&self, who: &str, path: &Path) -> Result<Value> {
+    async fn add_selection(&self, who: &str, path: &Path, project: bool) -> Result<Value> {
         let not_git = |_| {
             Refusal::new(
                 "AMBIGUOUS_ROOT",
@@ -134,6 +139,9 @@ impl Hub {
             )
         };
         let root = checkout_root(path).map_err(not_git)?;
+        if project {
+            return self.add_project(who, &root).await;
+        }
         let repo = repository(&root)?;
         let siblings = registered(&self.root)?
             .into_iter()
@@ -142,11 +150,13 @@ impl Hub {
         let existing = siblings.iter().find(|p| p.root == root);
         let p = Project::discover(&root).map_err(|err| unsupported(&err))?;
         if p.compose.uses_existing() || existing.is_some_and(|old| old.compose.uses_existing()) {
-            let old = existing.filter(|old| old.verify().is_ok()).ok_or_else(|| Refusal::new(
-                "APPROVAL_REQUIRED",
-                "Using an existing provider from another project requires desktop review for this checkout.",
-                DESKTOP,
-            ))?;
+            let old = existing.filter(|old| old.verify().is_ok()).ok_or_else(|| {
+                Refusal::new(
+                    "APPROVAL_REQUIRED",
+                    "Use Add project to configure an existing provider from another project.",
+                    PROJECT,
+                )
+            })?;
             return Ok(Self::added(old, false));
         }
         if let Some(old) = existing.filter(|old| !old.linkless()) {
@@ -155,7 +165,7 @@ impl Hub {
                 Refusal::new(
                     "APPROVAL_REQUIRED",
                     "This checkout uses a service linked from another checkout, and one of them changed.",
-                    "Ask the user to review the link in Cradle → Projects → Environments.",
+                    LINK,
                 )
             );
             return Ok(Self::added(old, false));
@@ -167,8 +177,8 @@ impl Hub {
                     && old.verify().is_ok()),
                 Refusal::new(
                     "APPROVAL_REQUIRED",
-                    "Live reload and changes to its approved build or policy require a checkout review.",
-                    DESKTOP,
+                    "Use Add project to configure live reload or change its approved build or policy.",
+                    PROJECT,
                 )
             );
         }
@@ -177,8 +187,8 @@ impl Hub {
                 || siblings.iter().any(|approved| p.same_policy(approved)),
             Refusal::new(
                 "APPROVAL_REQUIRED",
-                "This Compose setup shares a service with other checkouts, and no checkout of this repository has the same setup approved.",
-                DESKTOP,
+                "This configuration shares a service with other worktrees. Use Add project to authorize it for this repository.",
+                PROJECT,
             )
         );
         // A checkout that someone approved already reads these files and names.
@@ -190,28 +200,117 @@ impl Hub {
                     .any(|approved| reads.within(&approved.compose.settings())),
             Refusal::new(
                 "APPROVAL_REQUIRED",
-                "This project gives its services settings from files that can hold secrets, and nobody has approved that for this repository.",
-                DESKTOP,
+                "This configuration reads settings that may contain secrets. Use Add project to authorize that access.",
+                PROJECT,
             )
         );
-        self.enroll(p.clone()).await?;
+        self.enroll(p).await?;
         let saved = resolve(&self.root, root.to_str().unwrap_or_default())?;
         if existing != Some(&saved) {
-            let client = match who {
-                "codex" => "Codex",
-                "claude" => "Claude",
-                _ => "Cradle",
-            };
-            let summary = match existing {
-                None => format!("{client} added this checkout."),
-                Some(_) => format!("{client} updated this checkout after it changed."),
-            };
-            let entry = self.entry(&mut *self.entries.lock().await, &saved);
-            let mut s = entry.state.lock().await;
-            s.event(&summary);
-            entry.record(&mut s);
+            self.record_add(who, &saved, existing.is_some(), "worktree")
+                .await;
         }
         Ok(Self::added(&saved, existing.is_none()))
+    }
+
+    async fn add_project(&self, who: &str, root: &Path) -> Result<Value> {
+        let (primary, _) = family::primary(root).map_err(|_| {
+            Refusal::new(
+                "AMBIGUOUS_ROOT",
+                "Add project could not identify the main worktree.",
+                "Check the selected Git worktree and reconnect its main folder.",
+            )
+        })?;
+        let saved = registered(&self.root)?;
+        let previous = |path: &Path| saved.iter().find(|p| p.root == path);
+        let discover = |path: &Path| -> Result<Project> {
+            let mut p = Project::discover_bound(&self.root, path).map_err(|e| unsupported(&e))?;
+            ensure!(
+                p.root == path,
+                Refusal::new(
+                    "AMBIGUOUS_ROOT",
+                    "The selected worktree changed.",
+                    "Inspect the original worktree again."
+                )
+            );
+            if let Some(old) = previous(path) {
+                ensure!(
+                    old.identity == p.identity,
+                    Refusal::new(
+                        "AMBIGUOUS_ROOT",
+                        "Another worktree occupied this folder.",
+                        "Check the original worktree in Cradle."
+                    )
+                );
+                ensure!(
+                    old.linkless(),
+                    Refusal::new(
+                        "APPROVAL_REQUIRED",
+                        "This worktree has a service link.",
+                        LINK
+                    )
+                );
+                p.compose
+                    .preserve_bindings(&old.compose)
+                    .map_err(|e| unsupported(&e))?;
+            }
+            Ok(p)
+        };
+        let main = discover(&primary)?;
+        let defaults = family::Defaults::new(&main)?;
+        // Validate a selected linked worktree before saving anything. Never
+        // hand the agent the main environment in place of its selection.
+        let selected = if root == primary {
+            None
+        } else {
+            let p = discover(root)?;
+            ensure!(
+                p.same_policy(&main) && defaults.matches(&p),
+                Refusal::new(
+                    "INVALID_POLICY",
+                    "The selected worktree has different settings from the main worktree.",
+                    "Compare Compose, build files and service access with the main worktree before retrying Add project.",
+                )
+            );
+            Some(p)
+        };
+        let configured = family::Defaults::load(&self.root, &main.repository()?)?;
+        let view = self.configure_family(main).await?;
+        let primary_saved = resolve(&self.root, primary.to_str().unwrap_or_default())?;
+        if configured.as_ref() != Some(&defaults) || previous(&primary) != Some(&primary_saved) {
+            self.record_add(who, &primary_saved, configured.is_some(), "project")
+                .await;
+        }
+        // The background scanner handles all other matching worktrees. The
+        // requested one must be inspectable as soon as stack_add returns.
+        let target = if let Some(p) = selected {
+            self.enroll_member(&defaults, &p).await?;
+            let member = resolve(&self.root, root.to_str().unwrap_or_default())?;
+            if previous(root) != Some(&member) {
+                self.record_add(who, &member, previous(root).is_some(), "worktree")
+                    .await;
+            }
+            member
+        } else {
+            primary_saved
+        };
+        let mut result = Self::added(&target, previous(root).is_none());
+        result["project_id"] = view["id"].clone();
+        result["worktree_count"] = view["worktree_count"].clone();
+        Ok(result)
+    }
+
+    async fn record_add(&self, who: &str, p: &Project, update: bool, kind: &str) {
+        let client = match who {
+            "codex" => "Codex",
+            "claude" => "Claude",
+            _ => "Cradle",
+        };
+        let action = if update { "updated" } else { "added" };
+        let entry = self.entry(&mut *self.entries.lock().await, p);
+        let mut s = entry.state.lock().await;
+        s.event(&format!("{client} {action} this {kind}."));
+        entry.record(&mut s);
     }
 
     fn added(p: &Project, added: bool) -> Value {

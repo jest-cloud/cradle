@@ -135,6 +135,31 @@ impl Preferences {
         }
         Ok(())
     }
+    // Apply only the worktree dropdowns that changed. Validate the whole
+    // selection before enrollment, then write all choices in a single save.
+    pub(super) fn edit_environment(&mut self, p: &Project, changes: &Value) -> Result<bool> {
+        let changes = changes.as_object().context("Choose service settings.")?;
+        for (service, mode) in changes {
+            self.change(
+                p,
+                &json!({"scope":"worktree","service":service,
+                "placement":mode,"revision":self.revision}),
+            )?;
+        }
+        self.effective(p, &[])?;
+        Ok(!changes.is_empty())
+    }
+
+    pub(super) fn save_environment(&mut self, state: &Path, p: &Project) -> Result<()> {
+        ensure!(
+            Self::read(state, p)?.revision == self.revision,
+            "Service settings changed. Reopen Configure environment."
+        );
+        self.path =
+            Defaults::policy_path(state, &p.root, true)?.map(|p| p.with_file_name("services.yaml"));
+        self.save()
+    }
+
     fn save(&self) -> Result<()> {
         let bytes = serde_yaml_ng::to_string(&self.choices)?;
         ensure!(bytes.len() <= 262144, "Service settings too large.");

@@ -127,7 +127,7 @@ def exercise(lab, args):
             path.write_text(original + "\n")
         assert b.call("inspect")["policy"] == "changed", name
         refusal = b.call("plan", denied="APPROVAL_REQUIRED")
-        assert "stack_add" not in refusal["next_action"]
+        assert "Add project" in refusal["next_action"] and "scope project" in refusal["next_action"]
         if path.exists():
             b.call("add", denied="APPROVAL_REQUIRED")
         path.write_text(original)

@@ -109,6 +109,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_start_ends_the_browser_wait_before_cleanup() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let hub = Hub::new(root.path().into()).await?;
+        let (e, _) = starting(&hub);
+        e.route.starting();
+        let error = anyhow::anyhow!("HTTP readiness failed. Private output");
+        assert!(e.begin_rollback(&error).await.is_none());
+        assert!(!e.route.waking.load(SeqCst));
+        let s = e.state.lock().await;
+        assert_eq!(s.state, "stopping");
+        let message = s.events.back().unwrap();
+        assert!(message.contains("HTTP readiness") && !message.contains("Private output"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_long_start_elsewhere_does_not_hide_a_project() -> Result<()> {
         let root = tempfile::tempdir()?;
         let hub = Hub::new(root.path().into()).await?;
@@ -203,7 +219,11 @@ mod tests {
             // after cancellation has been accepted.
             e.pending(&pending()).await?;
             assert!(e.bind(binding()).await.is_err());
-            assert!(e.begin_rollback().await.is_some());
+            assert!(
+                e.begin_rollback(&anyhow::anyhow!("cancelled"))
+                    .await
+                    .is_some()
+            );
             let saved = hub.journal.read::<(Project, State)>()?.pop().unwrap().1.1;
             assert!(saved.state == "stopping" && saved.pending.is_some());
             e.finish_cancellation(stopped).await;

@@ -100,6 +100,10 @@ with tempfile.TemporaryDirectory(prefix="cradle-", dir="/private/tmp") as temp:
     binding.write_text(json.dumps(record))
     marker = profile / ".repository"
     marker.write_text(legacy.name)
+    for path in [repo, after]:
+        assert bridge("--setup-source", path) == dict(
+            main=str(repo), folder=str(profile), file="compose.yaml", local=True
+        )
     saved = bridge("--discover", after)
     assert old["id"] == saved["id"] and old["host"] == saved["host"]
     assert old["approval"] != saved["approval"] and saved["root"] == str(after)

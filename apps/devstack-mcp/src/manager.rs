@@ -54,7 +54,7 @@ fn https_unavailable() -> Value {
     failure(
         "HTTPS_UNAVAILABLE",
         "The current URL failed verification.",
-        "Use Repair HTTPS in Cradle → Projects, then request the environment again.",
+        "Choose Repair project in the project menu on Worktrees, then try again.",
     )
 }
 fn fail(code: &str, text: &str) -> Value {
@@ -274,7 +274,7 @@ impl StartJournal for Entry {
         self.state.lock().await.state == "stopping"
     }
 
-    async fn begin_rollback(&self) -> Option<Pending> {
+    async fn begin_rollback(&self, error: &anyhow::Error) -> Option<Pending> {
         let mut s = self.state.lock().await;
         if s.state == "stopping" {
             return s.pending.clone();
@@ -282,6 +282,11 @@ impl StartJournal for Entry {
         // A failure already claimed rollback. Close the cancellation and
         // join windows before touching any resources.
         s.state = "stopping".into();
+        // Cleanup can queue behind another build. Stop refreshing the browser
+        // as soon as the launch fails, without exposing raw service output.
+        let message = start_failure(&format!("{error:#}"));
+        self.route.refuse(message);
+        s.event(message);
         None
     }
 
@@ -376,7 +381,7 @@ impl Entry {
                 _=renewal.tick()=>{
                     if self.route.closed.load(SeqCst) {return}
                     if *self.listener.lock().await && self.route.listen(&self.root).await.is_err() {
-                        self.state.lock().await.event("HTTPS renewal failed. Check the local authority and repair HTTPS.");
+                        self.state.lock().await.event("HTTPS renewal failed. Use Repair project in Worktrees.");
                     }
                 }
                 _=ticker.tick()=>{
@@ -420,10 +425,13 @@ impl Entry {
                     match s.state.as_str(){
                         "sleeping" if s.current.is_some()=>continue,
                         "sleeping"=>{}
+                        "stopping" if s.current.as_ref().and_then(|id| s.jobs.get(id)).is_some_and(|j| j.value["kind"] == "start") => {
+                            self.route.refuse_again("The start was cancelled."); continue
+                        }
                         // sleep() repeats this request once the stop is done.
                         "stopping"|"waking"|"starting"=>continue,
                         "ready"=>{self.route.waking.store(false, SeqCst);continue}
-                        "stopped"=>{self.route.refuse("It has not been started yet. Ask your agent to start it.");continue}
+                        "stopped"=>{self.route.refuse("Choose Start for this worktree in Cradle.");continue}
                         _=>{self.route.refuse_again("It did not start or stop cleanly. Check it in Cradle.");continue}
                     }
                     if let Ok(src)=self.route.p.sources(){
@@ -1029,7 +1037,7 @@ pub struct Hub {
     root: PathBuf,
     pool: Arc<Pool>,
     entries: Arc<Mutex<Map<Arc<Entry>>>>,
-    // Serializes approvals and the setting that lets agents add checkouts.
+    // Serializes approvals and the setting that lets agents manage projects.
     changes: Mutex<()>,
     members_changed: tokio::sync::Notify,
     pending_members: Mutex<Map<Vec<PathBuf>>>,
@@ -1227,7 +1235,9 @@ impl Hub {
                     }
                 } else {
                     state.pinned = true;
-                    state.event("Could not restore the listener. Repair HTTPS in Projects.");
+                    state.event(
+                        "Could not restore the listener. Choose Repair project in Worktrees.",
+                    );
                 }
             }
             e.save(&mut state)?;
@@ -1362,6 +1372,20 @@ impl Hub {
                 Err(e) => fail("CONFLICT", &e.to_string()),
             };
         }
+        if who == "desktop" && tool == "desktop_repair_project" {
+            let _changes = self.changes.lock().await;
+            return match self.repair_project(&a).await {
+                Ok(view) => ok(view),
+                Err(e) => fail("INVALID_POLICY", &format!("Could not repair project. {e}")),
+            };
+        }
+        if who == "desktop" && tool == "desktop_environment" {
+            let _changes = self.changes.lock().await;
+            return match self.environment(&a).await {
+                Ok(view) => ok(view),
+                Err(e) => fail("INVALID_POLICY", &e.to_string()),
+            };
+        }
         if who == "desktop" && matches!(tool, "desktop_enroll" | "desktop_project") {
             let Ok(p) = serde_json::from_value::<Project>(a) else {
                 return fail("INVALID_POLICY", "Review the selected checkout again.");
@@ -1433,6 +1457,7 @@ impl Hub {
             let Ok(projects) = registered(&self.root) else {
                 return fail("INVALID_POLICY", "Could not read the registered projects.");
             };
+            let sample = self.pool.admission.dashboard_sample().await;
             let directory = crate::offers::Directory::read(&self.root).ok();
             let mut suggestions = Map::new();
             let mut families = Map::new();
@@ -1537,6 +1562,10 @@ impl Hub {
                         && e.route.verify().await.is_ok()
                     {
                         item["url"] = json!(p.url());
+                    } else if s.state == "ready" && present && !e.route.closed.load(SeqCst) {
+                        // The app still answers at its address, for example
+                        // after an edit to its settings. Don't hide the link.
+                        item["wake_url"] = json!(p.url());
                     }
                 } else {
                     item["state"] = json!("stopped");
@@ -1560,7 +1589,7 @@ impl Hub {
                 let quote = self
                     .pool
                     .admission
-                    .quote(&p, item["state"] == "sleeping", false, &private)
+                    .dashboard_quote(&p, item["state"] == "sleeping", &private, &sample)
                     .await;
                 item["headroom_mib"] = json!(quote.left);
                 item["additional_mib"] = json!(quote.cost);

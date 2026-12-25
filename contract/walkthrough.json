@@ -3,7 +3,8 @@
     "call": {
       "name": "stack_add",
       "arguments": {
-        "worktree": "/work/ledger/invoices"
+        "worktree": "/work/ledger/invoices",
+        "scope": "project"
       }
     },
     "result": {
@@ -16,13 +17,15 @@
           "checks": [
             "ledger.smoke"
           ],
-          "added": true
+          "added": true,
+          "project_id": "env_ledger_7h2x",
+          "worktree_count": 2
         }
       },
       "content": [
         {
           "type": "text",
-          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"worktree\":\"/work/ledger/invoices\",\"checks\":[\"ledger.smoke\"],\"added\":true}}"
+          "text": "{\"ok\":true,\"data\":{\"environment_id\":\"env_ledger_7h2x\",\"worktree\":\"/work/ledger/invoices\",\"checks\":[\"ledger.smoke\"],\"added\":true,\"project_id\":\"env_ledger_7h2x\",\"worktree_count\":2}}"
         }
       ]
     }
