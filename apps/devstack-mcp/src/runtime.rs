@@ -93,6 +93,8 @@ impl Pool {
             });
         }
         let running = runtime.as_mut().unwrap();
+        running.revive().await;
+        running.make_room(p, self.root(), journal).await;
         // Do not let another launch borrow a new provider until its first
         // binding is durable. Failed launches relinquish their references
         // under the same lock, before a waiting consumer can reuse them.
@@ -116,6 +118,13 @@ impl Pool {
         }
         .await;
         if let Err(mut error) = result {
+            // Clean up here too. Otherwise a full disk would fail every start,
+            // and only a successful one would ever free any space.
+            if let Some(free) = running.make_room(p, self.root(), journal).await
+                && free < FULL_MIB
+            {
+                error = error.context("Cradle storage is full");
+            }
             let failed = error
                 .downcast_ref::<diagnostics::ServiceFailure>()
                 .map(|service| service.0.clone());
@@ -218,7 +227,27 @@ impl Runtime {
     async fn remove(&mut self, p: &Project) -> Result<()> {
         self.stop_compose(p).await
     }
+    /// A shared service that ended by itself comes back with the next start,
+    /// in its original container. Its files and networks are still there.
+    async fn revive(&self) {
+        for (key, (id, _)) in &self.compose.nodes {
+            revive(&self.vm, key, id).await;
+        }
+    }
 }
+async fn revive(vm: &Machine, key: &str, id: &str) {
+    let state = ["inspect", "-f", "{{.State.Status}}", id];
+    if key.starts_with(SHARED)
+        && vm.engine(&state).await.is_ok_and(|s| s == "exited")
+        && let Err(error) = vm.engine(&["start", id]).await
+    {
+        eprintln!("Could not restart a shared service: {error:#}");
+    }
+}
+/// Placements that more than one worktree can use.
+const SHARED: &str = "cradle-shared-";
+/// Services fail to write long before the last block is used.
+const FULL_MIB: u64 = 1024;
 
 /// A binding is valid only in the original private VM. Mutable names and ports
 /// are insufficient evidence to resume, sync or remove a service.
@@ -349,10 +378,7 @@ async fn identities(
                 .strip_suffix(" true")
                 .or_else(|| {
                     let id = line.strip_suffix(" false")?;
-                    (row.scope == "worktree"
-                        && row.service != p.compose.web
-                        && inactive.contains(id))
-                    .then_some(id)
+                    inactive.contains(id).then_some(id)
                 })
                 .ok_or_else(|| {
                     anyhow::anyhow!("It ended by itself")
@@ -426,13 +452,25 @@ impl Pool {
         self.inner.lock().await
     }
     pub async fn confirm(&self, p: &Project, binding: &Binding) -> Result<()> {
+        self.check(p, binding, false).await
+    }
+    /// Enough to stop these containers. One that already ended by itself, for
+    /// example when the disk was full, must not keep the others running.
+    pub async fn confirm_owned(&self, p: &Project, binding: &Binding) -> Result<()> {
+        self.check(p, binding, true).await
+    }
+    async fn check(&self, p: &Project, binding: &Binding, ended: bool) -> Result<()> {
         let guard = self.inner.lock().await;
         let rt = guard.as_ref().context("Engine unavailable")?;
         ensure!(rt.active.get(&p.env()) == Some(&binding.primary));
+        let ended: BTreeSet<_> = if ended {
+            binding.containers.values().cloned().collect()
+        } else {
+            binding.inactive.clone()
+        };
         ensure!(
             binding.pid == dmx_pid(self.root())?
-                && binding.containers
-                    == identities(&rt.vm, p, &binding.private, &binding.inactive).await?,
+                && binding.containers == identities(&rt.vm, p, &binding.private, &ended).await?,
             "Service identity changed"
         );
         Ok(())
@@ -548,7 +586,19 @@ impl Pool {
             self.resume(entries, &mut grace).await?
         } else {
             cradle_engine::usage::Meter::new(&storage)?;
-            Machine::reconnect(self.cache.is_file().then_some(&self.cache), storage).await?
+            let vm =
+                Machine::reconnect(self.cache.is_file().then_some(&self.cache), storage).await?;
+            // One shared service that ended by itself must not hold back every
+            // environment. The checks below still verify what comes back.
+            if let Some((_, first)) = entries.first()
+                && first.pid == dmx_pid(root)?
+                && first.engine == engine_id(&vm).await?
+            {
+                for (key, id) in entries.iter().flat_map(|(_, b)| &b.containers) {
+                    revive(&vm, key, id).await;
+                }
+            }
+            vm
         };
         let restarted = if cold { Some(dmx_pid(root)?) } else { None };
         let expected: BTreeSet<_> = entries

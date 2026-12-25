@@ -37,7 +37,11 @@ pub fn max_managed_cpus() -> u64 {
 
 /// The most that images, volumes and the build cache may use together. The file
 /// takes only the space that they need, and an older, smaller one grows.
-const DISK_GIB: u64 = 64;
+/// The most the engine's disk can hold. The file on the Mac is sparse, so it
+/// takes only what is stored. dmx grows a smaller disk in place when it boots.
+pub const DISK_GIB: u64 = 256;
+/// The size that every engine had before.
+pub const FIRST_DISK_GIB: u64 = 64;
 pub const MIN_MANAGED_MIB: u64 = 4096;
 
 /// Leave a quarter of the Mac's memory to macOS. The VM's limit is a ceiling
@@ -501,12 +505,31 @@ impl Machine {
             config.as_object().is_some_and(|values| values.len() == 5)
                 && config["shares"] == serde_json::json!([])
                 && config["idle_timeout"] == 1200
-                && matches!(config["disk_size"].as_str(), Some("64G" | "8G"))
+                && matches!(config["disk_size"].as_str(), Some("256G" | "64G" | "8G"))
                 && config["cpus"].as_u64().is_some_and(|n| n > 0)
                 && config["memory"].is_string(),
             "Unsafe or incompatible VM settings. Use a new Cradle manager for dmx."
         );
         Ok(config)
+    }
+    /// Whether the next managed boot gives this engine a larger disk.
+    pub fn disk_will_grow(storage: &Path) -> Result<bool> {
+        Ok(Self::config(storage)?["disk_size"] != format!("{DISK_GIB}G"))
+    }
+    /// The space left for images and volumes: in the VM's disk, or on the Mac
+    /// if that has less.
+    pub async fn free_mib(&self) -> Result<u64> {
+        let mut cmd = tokio::process::Command::from(self.command(&self.dmx));
+        let output = timeout(
+            Duration::from_secs(10),
+            cmd.kill_on_drop(true)
+                .args(["exec", "--", "df", "-Pk", "/var/lib/docker"])
+                .output(),
+        )
+        .await
+        .context("The VM did not answer")??;
+        let inside = free_kib(&checked(output, "dmx exec")?).context("Unreadable disk size")?;
+        Ok((inside / 1024).min(mac_free_mib(&self.storage())?))
     }
     pub fn configured_cpus(storage: &Path) -> Result<u64> {
         Self::config(storage)?["cpus"]
@@ -871,6 +894,21 @@ mod tests {
     }
 
     #[test]
+    fn reads_free_space_and_knows_when_a_disk_grows() -> Result<()> {
+        let table = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 65871404 60451344 2048236 97% /var/lib";
+        assert_eq!(free_kib(table), Some(2048236));
+        assert_eq!(free_kib("df: no such folder"), None);
+        let dir = tempfile::tempdir()?;
+        assert!(mac_free_mib(dir.path())? > 0);
+        for (size, grows) in [("64G", true), ("256G", false)] {
+            let config = serde_json::json!({"cpus":5,"memory":"8192M","shares":[],"disk_size":size,"idle_timeout":1200});
+            std::fs::write(dir.path().join("config.json"), config.to_string())?;
+            assert_eq!(Machine::disk_will_grow(dir.path())?, grows);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_foreign_disks_and_download_overrides_without_changes() -> Result<()> {
         use std::fs;
         let dir = tempfile::tempdir()?;
@@ -910,6 +948,23 @@ mod tests {
         assert!(!owns_forward(unsafe { libc::getppid() } as u32, port)?);
         Ok(())
     }
+}
+
+/// The "Available" column of `df -Pk`.
+fn free_kib(table: &str) -> Option<u64> {
+    let row = table.lines().find(|line| line.starts_with('/'))?;
+    row.split_whitespace().nth(3)?.parse().ok()
+}
+fn mac_free_mib(folder: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    // SAFETY: the path ends with NUL and statvfs only fills this zeroed struct.
+    let (code, info) = unsafe {
+        let mut info: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(path.as_ptr(), &mut info), info)
+    };
+    ensure!(code == 0, std::io::Error::last_os_error());
+    Ok(u64::from(info.f_bavail) * info.f_frsize / (1024 * 1024))
 }
 
 #[cfg(test)]

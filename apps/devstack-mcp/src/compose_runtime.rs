@@ -471,6 +471,9 @@ async fn prepare(
         Ok(source.to_owned())
     }
 }
+/// Less than this may not hold the images of one more large project.
+const LOW_MIB: u64 = 10 * 1024;
+
 // A consumer may only resume a matching kept container, never create its
 // volumes, replace its image or write the owner's mounted files.
 #[allow(clippy::too_many_arguments)]
@@ -1363,7 +1366,7 @@ impl Runtime {
             .iter()
             .any(|row| p.compose.builds_locally(&row.service))
         {
-            return Ok(());
+            return self.trim_cache(root).await;
         }
         let filter = format!("reference={BUILT}*");
         let names = self
@@ -1385,11 +1388,48 @@ impl Runtime {
         self.vm
             .engine(&["image", "prune", "--force", "--filter", filter])
             .await?;
-        // The build cache still holds the files of those images. What current
-        // images use stays, so an unchanged service doesn't build again.
+        self.trim_cache(root).await
+    }
+    /// The build cache still holds the files of removed images. What current
+    /// images use stays, so an unchanged service doesn't build again.
+    async fn trim_cache(&self, root: &std::path::Path) -> Result<()> {
+        // A manager that hasn't built anything yet hasn't linked the tool.
+        let state = root.to_owned();
+        let tool =
+            tokio::task::spawn_blocking(move || crate::installation::saved_builder(&state)).await?;
+        let Some(tool) = tool else {
+            return Ok(()); // It never built anything.
+        };
+        self.vm.add_builder(&tool)?;
         let cache = ["buildx", "prune", "--force", "--max-used-space", "2GB"];
-        self.vm.engine(&cache).await?;
+        self.vm.engine_timeout(&cache, 180).await?;
         Ok(())
+    }
+    /// Remove unused build files when little space is left. Returns how much
+    /// there was before.
+    pub(super) async fn make_room(
+        &self,
+        p: &Project,
+        root: &std::path::Path,
+        journal: &impl super::StartJournal,
+    ) -> Option<u64> {
+        let free = match self.vm.free_mib().await {
+            Ok(free) => free,
+            Err(error) => {
+                eprintln!("Could not read the engine's free space: {error:#}");
+                return None;
+            }
+        };
+        if free < LOW_MIB {
+            journal.say("", "Little disk space is left. Removing unused build files");
+            if let Err(error) = self.tidy_images(p, root).await {
+                eprintln!("Could not free disk space: {error:#}");
+            }
+            if let Ok(now) = self.vm.free_mib().await {
+                journal.say("", &format!("{:.1} GB is free", now as f64 / 1024.0));
+            }
+        }
+        Some(free)
     }
     pub(super) async fn stop_compose(&mut self, p: &Project) -> Result<()> {
         let env = p.env();

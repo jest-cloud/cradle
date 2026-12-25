@@ -99,6 +99,10 @@ The server advertises thirteen tools. Each client has separate controls for conn
 
 The manager stores approvals, grants, certificates, configuration backups and runtime state in `dist/state`. Keep that directory private. The clients use the absolute path to `dist/devstack-mcp`. To revoke the registration use `dist/devstack-mcp --unpair codex` or `dist/devstack-mcp --unpair claude`. The new manager records leases, review holds, pins, request receipts, jobs and resource bindings in an encrypted local SQLite journal. After an interruption, Cradle verifies engine identity, network and container IDs and published ports before reconnecting. Interrupted jobs fail and previously running work is held for review. Inspect the latest event in Projects. If resource identities cannot be verified, recovery pauses and leaves those resources alone. The manager cannot retroactively recover a stack created by an older version without a journal.
 
+The engine's disk can hold up to 256 GB. It's a sparse file, so it takes only the space that images and volumes use. A 64 GB disk from an earlier version grows in place the next time the engine starts and keeps its data. Older versions can't open it after that. When less than 10 GB is free, in the engine or on your Mac, a start first removes images and build cache that no worktree needs. It never removes volumes. A start that still runs out of space says so.
+
+A shared service that ended by itself, such as a database that ran out of memory, comes back with the next start, in its original container.
+
 If the private VM stops, Cradle can restart it from the original disk. The manager checks the saved configuration, engine and complete set of containers before starting any service. It verifies the network connections, volumes and published ports before reopening each environment. Check the URL and latest event in **Projects**. Leases, timed pins and reviews keep their original deadlines, including time spent offline. An interrupted check fails and can be retried.
 
 ### When recovery pauses

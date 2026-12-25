@@ -565,7 +565,7 @@ impl Entry {
         let result = async {
             let binding = self.state.lock().await.binding.clone();
             if let Some(binding) = binding {
-                self.pool.confirm(&self.route.p, &binding).await?;
+                self.pool.confirm_owned(&self.route.p, &binding).await?;
             }
             self.pool.stop(&self.route.p).await
         }
@@ -612,7 +612,7 @@ impl Entry {
                 let older = self.state.lock().await.binding.clone();
                 if let Some(binding) = older {
                     self.route.port.store(0, SeqCst);
-                    self.pool.confirm(p, &binding).await?;
+                    self.pool.confirm_owned(p, &binding).await?;
                     self.pool.stop(p).await?;
                     *self.worker.lock().await = None;
                     let mut s = self.state.lock().await;
@@ -2306,7 +2306,9 @@ mod lifecycle_tests {
 
 const OUTDATED: &str = "Files that an image was built from changed, and the app still runs the older build. Call stack_plan and stack_start to rebuild it.";
 fn start_failure(reason: &str) -> &'static str {
-    if reason.contains("Pending recovery") {
+    if reason.contains("Cradle storage is full") {
+        "Cradle ran out of disk space and removed the build files it no longer needs. Try again. If it happens again, free space on your Mac or remove worktrees you no longer use."
+    } else if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
     } else if reason.contains("Existing provider") {
         "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
