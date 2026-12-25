@@ -378,7 +378,7 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 </dialog>
 <dialog id="updateReady" aria-labelledby="updateTitle" aria-describedby="updateDetail">
  <h2 id="updateTitle"></h2>
- <p id="updateDetail">The update has been downloaded and verified. Cradle will reopen after installation. Your environments will keep running.</p>
+ <p id="updateDetail">The update has been downloaded and verified. Installing it stops your running environments and reopens Cradle. Your data and links stay. Open a link or choose Start to run an environment again.</p>
  <form method="dialog" class="tools">
   <button value="later" autofocus>Later</button>
   <button value="install" class="primary">Install and Reopen</button>
@@ -1326,8 +1326,7 @@ function environmentGroup(l,m,scope){
  const heading=m.development?'':'<div class="group flex spread"><div><h2>'+title+'</h2><p class="mono">'+detail+'</p></div>'+
   (l.id&&l.updated?projectButton(prefix+'choose','Add project','tool'):'')+'</div>';
  const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
- const waiting=l.projects.some(p=>p.held||p.job||p.requests||!['stopped','sleeping','failed'].includes(p.state));
- const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
+ const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Activating the update stops the running environments here. Your data and links stay.</p>'+projectButton(prefix+'activate','Activate update','primary')+'</section>';
  const card=p=>'<div data-worktree-detail>'+projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+'</div>';
  const leftovers=visible.filter(p=>p.missing);
  const kept=(scope.selected?[]:l.retained||[]).filter(r=>/^job_[a-f0-9]{40}$/.test(r.ticket)).map(r=>{
@@ -1671,7 +1670,7 @@ function projects(m){
   target?.querySelector('.tools button')?.focus({preventScroll:true});
   focusTree='';
  }
- $('projectNote').textContent=m.note||(activating?'Cradle will finish updating when active environments are idle.':'');
+ $('projectNote').textContent=m.note||(activating?'Cradle could not finish updating. Choose Activate update in Environments.':'');
  projectActions();
  if(m.preparing)setupPolls=12;
  scheduleProjects(m,managers,scope);
@@ -2480,7 +2479,11 @@ function selfTest(m){
   }
  }catch(e){window.ipc.postMessage('test-end '+String(e).slice(0,160))}
 }
-if(isStatic)showReport();else send('project-list');
+if(isStatic)showReport();else{
+ send('project-list');
+ // The first launch of a new version replaces its manager before it answers.
+ setTimeout(()=>{if(!el.textContent.trim())el.innerHTML='<section class="panel status"><div class="wait"></div><h2>Getting Cradle ready</h2><p>After an update, Cradle first stops the environments that were running.</p></section>'},1500);
+}
 </script>
 </body>
 </html>

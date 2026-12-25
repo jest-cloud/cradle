@@ -684,32 +684,44 @@ async fn main() -> Result<()> {
             let key = grant(&state, "desktop")?;
             let list = request(&state, &key, "desktop_list", json!({})).await?;
             ensure!(list["ok"] == true, "Cannot verify running manager");
+            let mut stopped = 0;
             if pending_update(&list["data"]) {
                 let rows = list["data"]["projects"]
                     .as_array()
                     .context("Cannot read active projects")?;
-                ensure!(
-                    rows.iter().all(|p| matches!(
-                        p["state"].as_str(),
-                        Some("stopped" | "sleeping" | "failed")
-                    ) && p["held"] != true
-                        && p["job"].is_null()
-                        && p["requests"].as_u64().unwrap_or(0) == 0),
-                    "Sleep the active environments before activating the update."
-                );
+                // The app says that an update stops what is running. Data and
+                // links stay, and opening a link starts it again.
+                let running = |p: &&Value| {
+                    !matches!(p["state"].as_str(), Some("stopped" | "sleeping" | "failed"))
+                };
+                stopped = rows.iter().filter(running).count();
+                let busy = stopped > 0
+                    || rows.iter().any(|p| {
+                        p["held"] == true
+                            || !p["job"].is_null()
+                            || p["requests"].as_u64().unwrap_or(0) > 0
+                    });
                 let sleeping: Vec<_> = rows
                     .iter()
-                    .filter(|p| p["state"] == "sleeping")
+                    .filter(|p| p["state"] == "sleeping" || running(p))
                     .map(|p| &p["id"])
                     .collect();
                 project::atomic(
                     &state.join("sleeping-upgrade.json"),
                     &serde_json::to_vec(&sleeping)?,
                 )?;
-                let result = request(&state, &key, "desktop_quit", json!({})).await?;
+                let how = if busy {
+                    json!({"stop_environments":true})
+                } else {
+                    json!({})
+                };
+                let result = request(&state, &key, "desktop_quit", how).await?;
                 ensure!(
                     result["ok"] == true,
-                    "The running manager still has active work."
+                    "{}",
+                    result["error"]["message"]
+                        .as_str()
+                        .unwrap_or("The running manager still has active work.")
                 );
                 for _ in 0..60 {
                     if !state.join("cradle.sock").exists() {
@@ -727,7 +739,7 @@ async fn main() -> Result<()> {
                     "Manager did not restart."
                 );
             }
-            println!("{}", json!({"active":true}));
+            println!("{}", json!({"active":true,"stopped":stopped}));
             Ok(())
         }
         "--agents" => {

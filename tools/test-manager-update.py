@@ -34,7 +34,7 @@ def run(old, root):
         original = call(previous, "--approve", checkout, view["approval"])
         before = call(current, "--list")
         assert before["update_required"] and before["manager_version"] == 1
-        assert call(current, "--activate")["active"]
+        assert call(current, "--activate") == {"active": True, "stopped": 0}
         after = call(current, "--list")
         assert not after.get("update_required") and after["by_id"]
         (row,) = after["projects"]

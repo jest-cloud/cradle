@@ -121,10 +121,18 @@ async fn controller(
     let mut projects = crate::projects::Projects::default();
     let mut last = Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
-    // Serialize activation with dashboard commands. If an install lands
-    // during a build, leave it running and retry only after work is idle.
-    let mut pending_activation =
-        update::app().is_some() && !test && crate::projects::activate().await.is_err();
+    // A new version brings its own manager. Finish that before any command
+    // reaches the old one. If it fails, retry once nothing is running.
+    let mut pending_activation = false;
+    if update::app().is_some() && !test {
+        match crate::projects::activate().await {
+            Ok(stopped) => projects.stopped = stopped > 0,
+            Err(error) => {
+                eprintln!("Could not replace the manager: {error:#}");
+                pending_activation = true;
+            }
+        }
+    }
     let mut retry = Instant::now();
     if update::enabled() && !test {
         tokio::spawn(async {

@@ -79,12 +79,13 @@ pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
 pub async fn summary() -> Result<Value> {
     Ok(call(&["--summary"]).await?["data"].take())
 }
-/// Move an idle manager to this build. It refuses while environments run, and
-/// the Environments page then offers the same step.
-pub async fn activate() -> Result<()> {
-    call(&["--activate"]).await?;
-    Ok(())
+/// Replace the manager of an earlier build. Stops its environments and says how
+/// many. If that fails, the Environments page offers the same step.
+pub async fn activate() -> Result<u64> {
+    let reply = call(&["--activate"]).await?;
+    Ok(reply["stopped"].as_u64().unwrap_or(0))
 }
+const UPDATED: &str = "Cradle was updated and your environments were stopped. Open a link or choose Start to run one again.";
 pub async fn quit_all() -> Result<()> {
     call(&["--quit-all"]).await?;
     Ok(())
@@ -384,6 +385,8 @@ pub struct Projects {
     update: Option<update::Prepared>,
     placement: Option<controls::Review>,
     candidate: Option<Candidate>,
+    /// An update stopped environments, and nobody has been told yet.
+    pub stopped: bool,
 }
 impl Projects {
     pub async fn handle(&mut self, action: &str) -> Result<Value> {
@@ -749,7 +752,12 @@ impl Projects {
                     note = "Checking configured projects for worktree changes…";
                 }
             }
-            "list" => self.candidate = None,
+            "list" => {
+                self.candidate = None;
+                if std::mem::take(&mut self.stopped) {
+                    note = UPDATED;
+                }
+            }
             cmd if cmd.starts_with("unit") => {
                 let (verb, id) = cmd.split_once('-').context("Missing checkout")?;
                 ensure!(valid_project_id(id), "Invalid checkout");
@@ -758,7 +766,7 @@ impl Projects {
             }
             "activate" => {
                 call_at(&target(scope).await?, &["--activate"]).await?;
-                note = "Updated manager active. Sleeping environments retain their URLs.";
+                note = "The updated manager is running. Open a link or choose Start to run an environment again.";
             }
             _ => {
                 let (verb, id) = action.split_once('-').context("Unknown project action")?;
