@@ -486,10 +486,19 @@ impl Projects {
                 worktrees::desktop(verb, id).await?;
             }
             command if command.starts_with("limits-") && scope.is_none() => {
+                let (values, restart) = match command[7..].strip_suffix("-restart") {
+                    Some(values) => (values, true),
+                    None => (&command[7..], false),
+                };
                 let mut args = vec!["--limits"];
-                args.extend(limit_values(&command[7..])?);
+                args.extend(limit_values(values)?);
+                note = if restart {
+                    args.push("--restart");
+                    "The engine has its new size. Your environments are starting again."
+                } else {
+                    "Resource limits saved. Running environments are unchanged."
+                };
                 call(&args).await?;
-                note = "Resource limits saved. Running environments are unchanged.";
             }
             "trust" | "untrust" => {
                 let message = if action == "trust" {
@@ -868,7 +877,7 @@ impl Projects {
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
-            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
+            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"max_engine_mib":trust["max_engine_mib"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });

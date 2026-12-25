@@ -164,7 +164,9 @@ async fn send_request(
     let mut reader = BufReader::new(socket);
     let seconds = if method == "desktop_repair_project" {
         600
-    } else if method == "desktop_quit" && args["stop_environments"] == true {
+    } else if method == "desktop_quit" && args["stop_environments"] == true
+        || method == "desktop_limits" && args["restart"] == true
+    {
         1800
     } else {
         75
@@ -612,6 +614,8 @@ async fn main() -> Result<()> {
             Ok(())
         }
         "--limits" => {
+            let restart = args.last().is_some_and(|last| last == "--restart");
+            let args = &args[..args.len() - usize::from(restart)];
             ensure!(
                 matches!(args.len(), 3..=5),
                 "Expected environment count, workload MiB and optional engine MiB and CPU count."
@@ -621,6 +625,7 @@ async fn main() -> Result<()> {
                 workload_mib: arg(2)?.parse()?,
                 engine_mib: args.get(3).map(|s| s.parse()).transpose()?,
                 engine_cpus: args.get(4).map(|s| s.parse()).transpose()?,
+                restart,
             };
             println!("{}", update_limits(&state, settings).await?);
             Ok(())
@@ -642,6 +647,7 @@ async fn main() -> Result<()> {
                     "readiness":installation::readiness(&state),
                     "engine_active":cradle_engine::machine::Machine::active(&state.join("engine")).unwrap_or(true),
                     "max_cpus":cradle_engine::machine::max_managed_cpus(),
+                    "max_engine_mib":cradle_engine::machine::max_managed_mib(),
                     "default_cpus":cradle_engine::machine::default_managed_cpus(),
                     "limits":admission::Limits::read(&state).ok()
                 })
@@ -1013,6 +1019,7 @@ mod worktree_tests {
             workload_mib: 4096,
             engine_mib: Some(6144),
             engine_cpus: None,
+            restart: false,
         };
         let mut pending = std::pin::pin!(update_limits(root, change));
         assert!(
@@ -1038,6 +1045,7 @@ mod worktree_tests {
             workload_mib: 4096,
             engine_mib: Some(6144),
             engine_cpus: None,
+            restart: false,
         };
         let manager = async {
             let (mut stream, _) = listener.accept().await?;
@@ -1067,6 +1075,7 @@ mod worktree_tests {
             workload_mib: 6144,
             engine_mib,
             engine_cpus: None,
+            restart: false,
         };
         let full = update_limits(root, change(Some(8192))).await?;
         assert_eq!(full["engine_mib"], 8192);

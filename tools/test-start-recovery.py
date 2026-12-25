@@ -30,7 +30,7 @@ def watch_pressure(seconds, host, client, bridge, check_live):
         before = host()["pressure"]
         plan = client.call("plan", private_services=["letters.pdf"])
         after = host()["pressure"]
-        assert plan["additional_mib"] == 384
+        assert 0 < plan["additional_mib"] <= 384
         if before == after:
             blockers = plan["blockers"]
             if after == 4:
@@ -44,30 +44,18 @@ def watch_pressure(seconds, host, client, bridge, check_live):
         else:
             print("Pressure changed during planning", before, after)
 
-        # The plan has not reserved any memory. Lower only this manager's
-        # budget and make it decide again while the first environment is held.
-        bridge("--limits", "4", "512")
+        # A budget below the estimate adds a note. Only real pressure refuses.
+        bridge("--limits", "4", "256")
         try:
-            left = check_live()["headroom_mib"]
-            assert 0 < left <= 512 - 384, left
             before = host()["pressure"]
-            denial = client.call(
-                "start", plan_id=plan["plan_id"], request_id=fresh(), denied="CAPACITY"
-            )
+            tight = client.call("plan", private_services=["letters.pdf"])
             after = host()["pressure"]
-            expected = (
-                f"Needs 384 MiB with {left} MiB available. Short by {384 - left} MiB."
-            )
-            assert expected in denial["message"], denial
-            assert check_live()["headroom_mib"] == left
+            assert any("Memory may be tight" in w for w in tight["warnings"]), tight
             if before == after:
-                assert ("critical memory pressure" in denial["message"]) == (after == 4)
-                print("Pressure", after, "start denied.", expected)
-            else:
-                print("Pressure changed during refusal", before, after)
+                assert bool(tight["blockers"]) == (after == 4), tight
+            check_live()
         finally:
             bridge("--limits", "4", "5120")
-        assert check_live()["headroom_mib"] == left + (5120 - 512)
         if time.monotonic() >= deadline:
             assert levels, "No stable pressure observations"
             assert host()["pressure"] != 4, "Critical pressure persists. Skip launch."
@@ -126,7 +114,7 @@ def reclaim_idle(
 ):
     path = Path(idle.worktree)
     shared = idle.call("plan")
-    assert not shared["blockers"] and shared["additional_mib"] == 256
+    assert not shared["blockers"] and 0 < shared["additional_mib"] <= 256
     check_host()
     job = idle.call("start", plan_id=shared["plan_id"], request_id=fresh())
     url = idle.poll(job)["urls"][0]
@@ -163,28 +151,18 @@ def reclaim_idle(
         f"{min(free):.2f} GiB free and pressure levels {sorted(set(levels))}."
     )
     assert time.time() >= idle_at
-    plan = client.call("plan", private_services=["letters.pdf"])
-    assert not plan["blockers"] and plan["additional_mib"] == 384
 
-    def shortfall(left):
-        return f"Needs 384 MiB with {left} MiB available. Short by {384 - left} MiB."
-
-    def refuse(left):
-        denial = client.call(
+    # Two environments are active and neither may stop yet.
+    bridge("--limits", "2", "5120")
+    try:
+        full = "The limit of 2 active environments was reached."
+        plan = client.call("plan", private_services=["letters.pdf"])
+        assert full in plan["blockers"][0]["message"], plan
+        client.call(
             "start", plan_id=plan["plan_id"], request_id=fresh(), denied="CAPACITY"
         )
-        assert denial["message"] == shortfall(left), denial
-        print("Start refused.", denial["message"], flush=True)
-
-    # Two 256 MiB apps and one 128 MiB renderer leave at most 64 MiB
-    # after peak accounting. Reclaiming just one app cannot admit a 384 MiB start.
-    bridge("--limits", "4", "704")
-    try:
-        left = check_live(joined=True)["headroom_mib"]
-        assert 0 < left <= 64, left
-        refuse(left)
+        check_live(joined=True)
         assert inventory() == ids and rows()[path]["state"] == "ready"
-        restored = left + shared["additional_mib"]
 
         # Keep the entire unpin/plan/start exchange between monitor ticks.
         # Fail an ambiguous run instead of counting automatic sleep as a pass.
@@ -193,16 +171,12 @@ def reclaim_idle(
         next_tick = started + 5 - (started - lower) % 5
         assert 2.5 < next_tick - started < 4.5, "Missed the gap between ticks"
         bridge("--unpin", path)
-        projection = client.call("plan", private_services=["letters.pdf"])
-        (blocker,) = projection["blockers"]
-        assert blocker["code"] == "CAPACITY" and blocker["message"] == shortfall(
-            restored
-        )
+        plan = client.call("plan", private_services=["letters.pdf"])
+        assert not plan["blockers"], plan
         summary = bridge("--summary")["projects"]
         row = next(r for r in summary if r["id"] == job["environment_id"])
         assert row["state"] == "ready" and not row["held"] and not row["requests"]
-        assert row["headroom_mib"] == left
-        refuse(restored)
+        other = client.call("start", plan_id=plan["plan_id"], request_id=fresh())
         finished = time.monotonic()
         assert finished < next_tick, "Automatic sleep could have intervened"
         print(
@@ -211,14 +185,12 @@ def reclaim_idle(
         )
         row = rows()[path]
         assert row["state"] == "sleeping" and not row["held"]
-        assert check_live()["headroom_mib"] == restored
         print(
-            "Reclaimed only the idle web service. Protected services and holds intact."
+            "Reclaimed only the idle environment. Protected services and holds intact."
         )
     finally:
         bridge("--limits", "4", "5120")
-    assert check_live()["headroom_mib"] == restored + (5120 - 704)
-    return plan
+    return other
 
 
 def run(
@@ -434,7 +406,7 @@ def run(
 
                 idle = root / "invoices"
                 compose["fixture"](idle)
-                plan = reclaim_idle(
+                other = reclaim_idle(
                     b,
                     enroll(idle),
                     bridge,
@@ -448,7 +420,7 @@ def run(
                 check_host()
             else:
                 plan = watch_pressure(pressure_seconds, host, b, bridge, check_live)
-            other = b.call("start", plan_id=plan["plan_id"], request_id=fresh())
+                other = b.call("start", plan_id=plan["plan_id"], request_id=fresh())
             peer = b.poll(other)["urls"][0]
             if reclaim:
                 check_host()
@@ -461,7 +433,7 @@ def run(
             assert len(awake()) == 4
             check_live(joined=True)
             print(
-                "Same plan admitted after restoring headroom. Both HTTPS environments ready."
+                "Both HTTPS environments ready."
             )
             b.call("release", lease_id=other["lease_id"], request_id=fresh())
             bridge("--sleep", joining)
@@ -475,10 +447,10 @@ def run(
             assert not socket.exists()
             return
         if capacity:
-            # Simulate a constrained owner-selected budget. Do not induce
-            # critical macOS pressure or change system settings.
+            # Use the smallest budget. Do not induce critical macOS pressure or
+            # change system settings.
             limits = state / "limits.json"
-            limits.write_text(json.dumps({"environments": 4, "workload_mib": 832}))
+            limits.write_text(json.dumps({"environments": 4, "workload_mib": 256}))
             plan = b.call("plan", private_services=["letters.pdf"])
             assert not plan["blockers"]
             pressure = docker(
@@ -502,18 +474,11 @@ def run(
             )
             try:
                 time.sleep(2)
-                blocked = b.call(
-                    "start",
-                    plan_id=plan["plan_id"],
-                    request_id=fresh(),
-                    denied="CAPACITY",
-                )
-                assert "Short by " in blocked["message"], blocked
+                tight = b.call("plan", private_services=["letters.pdf"])
+                assert not tight["blockers"], tight
+                assert any("Memory may be tight" in w for w in tight["warnings"]), tight
                 assert compose["probe"](url) == response and rows()[live]["held"]
-                print(
-                    "Refused new reservation while preserving pin, review and lease.",
-                    blocked["message"],
-                )
+                print("Other work in the engine leaves a note, not a refusal.")
             finally:
                 docker("stop", pressure)
                 docker("rm", pressure)
@@ -595,7 +560,7 @@ def run(
             )
             for field in ("url", "holders", "pinned", "review_until"):
                 assert after[live][field] == before[live][field]
-            assert b.call("plan")["additional_mib"] == 1024
+            assert 0 < b.call("plan")["additional_mib"] <= 1024
             print(
                 f"Cancelled in {elapsed:.1f}s. {checks} HTTPS peer probes passed. "
                 "Original containers, pin, lease and review intact.",
@@ -681,7 +646,7 @@ def run(
             assert not socket.exists()
             return
         plan = b.call("plan")
-        assert plan["additional_mib"] == 1024
+        assert 0 < plan["additional_mib"] <= 1024
         params = {"plan_id": plan["plan_id"], "request_id": fresh()}
         job = b.call("start", **params)
         second = b.call("start", plan_id=params["plan_id"], request_id=fresh())
@@ -790,7 +755,7 @@ def run(
         launch()
         assert rows()[live]["state"] == "sleeping"
         plan = a.call("plan")
-        assert plan["additional_mib"] == 256
+        assert 0 < plan["additional_mib"] <= 256
         resumed = a.call("start", plan_id=plan["plan_id"], request_id=fresh())
         assert a.poll(resumed)["urls"] == [url]
         assert compose["probe"](url) == response and provider in inventory()

@@ -37,18 +37,20 @@ For offline use, run each environment once while connected so that images and de
 
 ## Resource limits
 
-Choose **Edit host limits** from **Containers** or open **Projects → Settings → Resource limits** in the Cradle build that owns the environments. Each manager saves its own settings. If an environment is short on memory, **Review limits** opens this panel. Expand the environment’s activity details to see which services need memory and whether the plan includes temporary build space.
+Choose **Edit host limits** from **Containers** or open **Projects → Settings → Resource limits** in the Cradle build that owns the environments. Each manager saves its own settings. If memory may be tight for an environment, its **Review limits** button opens this panel. Expand the environment’s activity details to see which services need memory and whether the plan includes temporary build space.
 
 | Setting | Default | Allowed values |
 |---|---:|---|
 | Engine CPUs | 5 | 1 through the number of logical CPUs available on the Mac |
-| Engine memory | 7,168 MiB | 4,096–16,384 MiB |
+| Engine memory | 7,168 MiB | 4,096 MiB up to three quarters of the Mac’s memory, or 16,384 MiB if that is more |
 | Workload budget | 5,120 MiB | 256 MiB up to engine memory minus 2,048 MiB |
 | Active environments | 4 | 1–16 |
 
-Changes to the budget and environment count affect new starts. Existing environments keep running. To change engine CPUs or memory, let active work finish, sleep all environments and wait for the engine to stop. A retained shared provider can keep it running for five minutes. Refresh Settings, choose the new ceiling and review the budget before selecting **Save limits**. The next start uses the new size with the existing disk.
+Changes to the budget and environment count affect new starts. Existing environments keep running. The engine takes its CPUs and memory when it starts, so changing either restarts a running engine. Cradle lists the environments that will stop and asks first. After you choose **Restart engine**, it stops them, applies the new size to the existing disk and starts them again with the same links, pins and leases.
 
-If the budget was at its maximum, it follows the new ceiling. For example, an 8,192 MiB engine permits 6,144 MiB of workloads. A custom budget stays as entered. Reduce it if it exceeds the new maximum. Cradle still blocks new work under critical macOS memory pressure.
+The budget never refuses a start. If one looks likely to go over it, Cradle first puts idle environments to sleep, then starts and leaves a note. If memory does run out, Linux can stop a service in any running environment.
+
+If the budget was at its maximum, it follows the new ceiling. For example, an 8,192 MiB engine permits 6,144 MiB of workloads. A custom budget stays as entered. Reduce it if it exceeds the new maximum. **Start** is always available. Critical macOS memory pressure and the number of active environments can still stop a start, and Cradle then says why.
 
 ## Cancel a startup
 
@@ -74,7 +76,7 @@ Private log entries show only fixed categories such as a timeout or permission f
 
 Under **Change service sharing**, select a shared service. Review the dependent callers, extra memory and the private services that will restart. A running checkout must be free of pins, reviews, active leases, jobs and requests. **Apply and restart environment** affects the selected checkout. Other environments keep their provider. On an inactive checkout, **Save placement** applies at the next start.
 
-The manager checks the configuration, source snapshot and current service identities again. A stale review requires a new plan. If capacity drops after the environment sleeps, it stays asleep until its placement fits.
+The manager checks the configuration, source snapshot and current service identities again. A stale review requires a new plan. If macOS reports critical memory pressure after the environment sleeps, it stays asleep until you start it again.
 
 ## Pin or quit
 

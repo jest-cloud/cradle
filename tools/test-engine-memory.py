@@ -1,4 +1,4 @@
-"""Test VM resizing and the memory that a build reserves, with disposable projects.
+"""Test VM resizing and starts that look short of memory, with disposable projects.
 
 Requires the normal Apple silicon runtime prerequisites, existing local HTTPS
 trust and the validation venv. No host Docker context or environment is used.
@@ -22,7 +22,7 @@ stop_vm = runpy.run_path(str(BASE / "tools/test-cold-recovery.py"))["stop_vm"]
 
 
 def fixture(path):
-    # Its estimate fills most of the budget, and it needs an image build.
+    # Its estimate is far above what it uses, and it needs an image build.
     path.mkdir()
     (path / "Dockerfile").write_text(
         "FROM python:3.13-alpine\n"
@@ -129,7 +129,7 @@ def exercise(lab):
     small = lab.bridge("--limits", "4", "4096", "6144", "3")
     refuse(6145, 8192, b"MiB of workloads")
     refuse(512, 4095, b"engine memory limit")
-    refuse(512, 16385, b"engine memory limit")
+    refuse(512, status()["max_engine_mib"] + 1, b"engine memory limit")
     first, second = lab.root / "first", lab.root / "second"
     for path in (first, second):
         fixture(path)
@@ -151,40 +151,47 @@ def exercise(lab):
     assert status()["limits"] == small
     disk = lab.state / "engine/data.img"
     original = disk.stat().st_ino
-    lab.bridge("--sleep", probe)
-    wait(lambda: not status()["engine_active"])
-    big = lab.bridge("--limits", "4", "6144", "8192", "4")
-    assert big == {"environments": 4, "workload_mib": 6144, "engine_mib": 8192, "engine_cpus": 4}
-    assert start(probe, b"probe/") == url
-    guest_memory(lab, 8192, 4)
-    assert disk.stat().st_ino == original
-    print("Resize kept the original disk and app URL.")
+    lab.bridge("--pin", probe)
+
+    def resize(*size):
+        """Restart the engine under a running environment, as a person agreed to."""
+        saved = lab.bridge("--limits", "4", *map(str, size), "--restart")
+        assert [saved["workload_mib"], saved["engine_mib"], saved["engine_cpus"]] == list(size)
+        assert start(probe, b"probe/") == url and lab.listed()[str(probe)]["pinned"]
+        guest_memory(lab, size[1], size[2])
+        assert disk.stat().st_ino == original
+
+    largest = status()["max_engine_mib"]
+    result = sp.run(
+        [lab.exe, "--limits", "4", "4096", str(largest + 1), "4", "--restart"],
+        check=False, capture_output=True, timeout=20,
+    )
+    assert result.returncode != 0 and lab.listed()[str(probe)]["url"] == url
+    resize(4096, largest, 4)
+    resize(6144, 8192, 4)
+    print("Two restarts kept the original disk, app URL and pin.")
 
     assert lab.listed()[str(first)]["additional_mib"] == cold["additional_mib"]
     first_url = start(first)
+    lab.bridge("--unpin", probe)
     lab.bridge("--sleep", probe)
-    assert status()["engine_active"]
-    # The first build is over, so only the running service counts. Leave
-    # exactly 54 MiB less than the second start and its build need.
-    needed = 1400 + cold["additional_mib"]
-    assert lab.bridge("--limits", "4", str(needed - 54))["workload_mib"] == needed - 54
+    # Once it has run, a copy costs what the service uses and not its estimate.
+    again = lab.listed()[str(second)]
+    print("Second copy", again["additional_mib"], "MiB", again["placements"])
+    assert 512 < again["additional_mib"] < 1400
+    # A budget far below that is no reason to refuse the start.
+    assert lab.bridge("--limits", "4", "256")["workload_mib"] == 256
     assert status()["limits"]["engine_cpus"] == 4
     assert status()["limits"]["engine_mib"] == 8192
     short = lab.listed()[str(second)]
-    assert short["headroom_mib"] == cold["additional_mib"] - 54
-    message = "Needs 1912 MiB with 1858 MiB available. Short by 54 MiB."
-    assert short["additional_mib"] == 1912, short["placements"]
-    assert message in short["blocker"], short["blocker"]
-    client = lab.client(second)
-    (blocker,) = client.call("plan")["blockers"]
-    assert blocker["code"] == "CAPACITY" and message in blocker["message"], blocker
-    lab.bridge("--limits", "4", str(needed))
-    plan = client.call("plan")
-    assert not plan["blockers"] and plan["additional_mib"] == 1912
+    assert short["blocker"] is None and "Memory may be tight" in short["memory_note"], short
+    plan = lab.client(second).call("plan")
+    assert not plan["blockers"], plan
+    assert any("Memory may be tight" in w for w in plan["warnings"]), plan
     assert start(second) != first_url
     row = lab.listed()[str(first)]
-    assert row["url"] == first_url and row["headroom_mib"] == needed - 2 * 1400
-    print("A 512 MiB build allowance blocked a start, fitted exactly, then was returned.")
+    assert row["url"] == first_url and row["state"] == "ready"
+    print("Two environments run together, past a budget that estimates called too small.")
     for path in (second, first):
         lab.bridge("--sleep", path)
     wait(lambda: not status()["engine_active"])

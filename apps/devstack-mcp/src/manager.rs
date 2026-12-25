@@ -14,7 +14,10 @@ use std::{
     sync::{Arc, atomic::Ordering::SeqCst},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokio::{sync::Mutex, time::Duration};
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 mod adding;
 mod cancellation;
 mod checks;
@@ -30,6 +33,7 @@ mod renewal;
 pub(crate) mod retention;
 mod retirement;
 mod shutdown;
+use shutdown::PAUSED;
 
 type Map<T> = BTreeMap<String, T>;
 // Reading a large repository runs Git and stats thousands of files. Leave
@@ -425,9 +429,9 @@ impl Entry {
                     }
                 }
                 _=self.route.wake.notified()=>{
-                    let Ok(gate)=self.shutdown.try_read() else {self.route.refuse("Cradle is quitting.");continue};
+                    let Ok(gate)=self.shutdown.try_read() else {self.route.refuse(PAUSED);continue};
                     if *gate {return}
-                    let mut s=self.state.lock().await;
+                    let s=self.state.lock().await;
                     if self.route.closed.load(SeqCst) {return}
                     match s.state.as_str(){
                         "sleeping" if s.current.is_some()=>continue,
@@ -441,21 +445,46 @@ impl Entry {
                         "stopped"=>{self.route.refuse("Choose Start for this worktree in Cradle.");continue}
                         _=>{self.route.refuse_again("It did not start or stop cleanly. Check it in Cradle.");continue}
                     }
-                    if let Ok(src)=self.route.p.sources(){
-                        let Ok(private)=Preferences::read(&self.root,&self.route.p).and_then(|prefs|prefs.effective(&self.route.p,&s.private)) else{
-                            self.route.refuse("Check project service settings.");continue
-                        };
-                        let quote=self.quote(true,true,&private).await;
-                        if let Some(reason)=quote.blocked {s.event(&reason);self.route.refuse(&reason);continue}
-                        s.private=private;s.state="waking".into();s.snapshot=src.key();s.job("browser","start");
-                        if self.save(&mut s).is_err(){self.pool.release(&self.route.p).await;s.finish(false,"Journal unavailable");s.state="sleeping".into();self.route.refuse("Cradle could not save its state.");continue}
-                        drop(s);self.clone().begin(src.key());
-                    }else{
-                        self.route.refuse("Its checkout changed or cannot be read. Check it in Cradle.");
-                    }
+                    self.wake(s,"browser").await;
                 }
             }
         }
+    }
+    /// Start a sleeping environment again with the settings it had.
+    async fn wake(self: &Arc<Self>, mut s: MutexGuard<'_, State>, who: &str) {
+        let Ok(src) = self.route.p.sources() else {
+            self.route
+                .refuse("Its checkout changed or cannot be read. Check it in Cradle.");
+            return;
+        };
+        let Ok(private) = Preferences::read(&self.root, &self.route.p)
+            .and_then(|prefs| prefs.effective(&self.route.p, &s.private))
+        else {
+            self.route.refuse("Check project service settings.");
+            return;
+        };
+        let quote = self.quote(true, true, &private).await;
+        if let Some(reason) = quote.blocked {
+            s.event(&reason);
+            self.route.refuse(&reason);
+            return;
+        }
+        if let Some(note) = quote.short {
+            s.event(&note);
+        }
+        s.private = private;
+        s.state = "waking".into();
+        s.snapshot = src.key();
+        s.job(who, "start");
+        if self.save(&mut s).is_err() {
+            self.pool.release(&self.route.p).await;
+            s.finish(false, "Journal unavailable");
+            s.state = "sleeping".into();
+            self.route.refuse("Cradle could not save its state.");
+            return;
+        }
+        drop(s);
+        self.clone().begin(src.key());
     }
     async fn sync(&self) -> Result<()> {
         let p = &self.route.p;
@@ -829,6 +858,8 @@ impl Entry {
                 },
             );
             let quote = self.quote(s.state == "sleeping", false, &private).await;
+            let mut warnings = warnings.to_vec();
+            warnings.extend(quote.short.as_deref());
             return ok(
                 json!({"environment_id":env,"plan_id":key,"expires_at":iso(end),"placements":quote.placements,"additional_mib":quote.cost,"blockers":quote.blockers(),"warnings":warnings}),
             );
@@ -910,6 +941,9 @@ impl Entry {
                 let quote = self.quote(s.state == "sleeping", true, &private).await;
                 if let Some(message) = quote.blocked {
                     return fail("CAPACITY", &message);
+                }
+                if let Some(note) = quote.short {
+                    s.event(&note);
                 }
             }
             s.private = private;
@@ -1325,10 +1359,19 @@ impl Hub {
             }
             return self.shutdown_all().await;
         }
-        let Ok(gate) = self.shutdown.try_read() else {
-            return fail("IN_USE", "Cradle is quitting.");
-        };
-        if *gate {
+        if who == "desktop" && tool == "desktop_limits" && a["restart"] == true {
+            return self.resize(a).await;
+        }
+        let gate = self.shutdown.try_read();
+        // Keep the lists current while the engine restarts.
+        let reads = matches!(
+            tool,
+            "desktop_list" | "desktop_summary" | "desktop_boot_log"
+        );
+        if gate.is_err() && !(who == "desktop" && reads) {
+            return fail("IN_USE", PAUSED);
+        }
+        if gate.is_ok_and(|quitting| *quitting) {
             return fail("IN_USE", "Cradle is quitting.");
         }
         if let Some(pause) = self.recovery_pause
@@ -1609,6 +1652,7 @@ impl Hub {
                 if item["blocker"].is_null() {
                     item["blocker"] = json!(quote.blocked);
                 }
+                item["memory_note"] = json!(quote.short);
                 item["placements"] = json!(quote.placements);
                 let c = &p.compose;
                 item["private_options"] = json!(

@@ -1,11 +1,11 @@
-function configureLimits(deliver=send){
+function configureLimits(m=projectsData,deliver=send){
  const save=$('saveLimits');
  if(!save)return;
  const cpus=$('cpuLimit'),engine=$('engineLimit'),budget=$('memoryLimit'),count=$('countLimit'),hint=$('budgetHint');
  // Keep a full-size budget in sync with the VM, but preserve a custom budget.
  function update(resizing){
   if(!engine.validity.valid){
-   hint.textContent='Enter a whole number from 4,096 to 16,384 MiB for engine memory.';
+   hint.textContent='Enter a whole number from 4,096 to '+Number(engine.max).toLocaleString('en-US')+' MiB for engine memory.';
    return;
   }
   const follow=resizing&&budget.valueAsNumber===Number(budget.max);
@@ -18,8 +18,24 @@ function configureLimits(deliver=send){
  update(false);
  save.onclick=()=>{
   if(![cpus,engine,budget,count].every(input=>!input||input.reportValidity()))return;
-  deliver('project-limits-'+count.valueAsNumber+'-'+budget.valueAsNumber+'-'+engine.valueAsNumber+(cpus&&!cpus.disabled?'-'+cpus.valueAsNumber:''));
+  const command='project-limits-'+count.valueAsNumber+'-'+budget.valueAsNumber+'-'+engine.valueAsNumber+(cpus?'-'+cpus.valueAsNumber:'');
+  const resized=[engine,cpus].some(input=>input&&input.valueAsNumber!==Number(input.defaultValue));
+  if(m?.engine_active&&resized)return reviewRestart(m,command,deliver);
+  deliver(command);
  };
+}
+// The VM takes its size at boot. Name what stops before restarting it.
+function reviewRestart(m,command,deliver){
+ const running=(m.projects||[]).filter(p=>['ready','starting','waking'].includes(p.state));
+ $('restartDetail').textContent=running.length?'The running engine has to restart to change its size. Cradle will stop '+(running.length===1?'this environment':'these '+running.length+' environments')+' and start '+(running.length===1?'it':'them')+' again:':'The running engine has to restart to change its size. No environments are running.';
+ $('restartList').innerHTML=running.map(p=>'<li>'+escapeText(p.root.split('/').pop()+(p.branch?' · '+p.branch:''))+'</li>').join('');
+ $('keepEngine').onclick=()=>$('restartReview').close();
+ $('restartEngine').onclick=()=>{
+  $('restartReview').close();
+  deliver(command+'-restart');
+  if($('projectNote'))$('projectNote').textContent='Restarting the engine…';
+ };
+ $('restartReview').showModal();
 }
 
 function reviewCancelStart(path,command,deliver=send){

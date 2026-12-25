@@ -1,6 +1,6 @@
 //! Only hashes of compatible placements and hourly maximum working sets
 //! survive restart. Purge old hours even if the Mac slept through them.
-use super::{Claims, MAX_WORKLOAD_MIB};
+use super::Claims;
 use crate::{preview::now, project::atomic};
 use std::{collections::BTreeMap, path::Path};
 
@@ -20,7 +20,9 @@ impl Peaks {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default()
     }
-    pub(super) fn record(&mut self, engine: &Path, samples: Claims) {
+    /// A service that is still starting can raise its peak. What it uses then
+    /// says nothing about where it settles.
+    pub(super) fn record(&mut self, engine: &Path, settled: Claims, starting: Claims) {
         let hour = now().div_euclid(3600);
         let mut changed = false;
         self.0.retain(|_, buckets| {
@@ -29,11 +31,15 @@ impl Peaks {
             changed |= buckets.len() != len;
             !buckets.is_empty()
         });
-        for (hash, mib) in samples {
+        let samples = settled.into_iter().map(|s| (s, true));
+        for ((hash, mib), settled) in samples.chain(starting.into_iter().map(|s| (s, false))) {
             let Hour(peak, last) = self.0.entry(hash).or_default().entry(hour).or_default();
             // Small steps don't matter to an estimate. Don't write each one.
-            if *peak < mib || last.abs_diff(mib) > 32 {
-                (*peak, *last) = ((*peak).max(mib), mib);
+            if *peak < mib || settled && (*last == 0 || last.abs_diff(mib) > 32) {
+                *peak = (*peak).max(mib);
+                if settled {
+                    *last = mib;
+                }
                 changed = true;
             }
         }
@@ -57,17 +63,22 @@ impl Peaks {
             eprintln!("Unable to save recent memory peaks. Keeping measurements in this manager.");
         }
     }
-    /// What a service settles at. Compiling its code or loading its files can
-    /// take far more for a moment, which `burst` covers.
+    /// What a service settles at, or its configured estimate until Cradle has
+    /// measured it. Compiling its code or loading its files can take far more
+    /// for a moment, which `burst` covers.
     pub(super) fn estimate(&self, hash: &str, cold: u64) -> u64 {
-        let last = self.recent(hash).last().map_or(0, |h| h.1);
-        padded(last).max(cold)
+        self.last(hash).unwrap_or(cold)
     }
-    /// How much further its recent peak went. Services rarely peak together,
-    /// so allow for the largest burst among them instead of adding them up.
+    pub(super) fn measured(&self, hash: &str) -> bool {
+        self.last(hash).is_some()
+    }
+    /// How much further its recent peak went.
     pub(super) fn burst(&self, hash: &str, cold: u64) -> u64 {
         let peak = self.recent(hash).map(|h| h.0).max().unwrap_or_default();
-        padded(peak).saturating_sub(self.estimate(hash, cold))
+        peak.saturating_sub(self.estimate(hash, cold))
+    }
+    fn last(&self, hash: &str) -> Option<u64> {
+        self.recent(hash).map(|h| h.1).filter(|v| *v > 0).last()
     }
     fn recent(&self, hash: &str) -> impl Iterator<Item = &Hour> {
         let hour = now().div_euclid(3600);
@@ -76,10 +87,4 @@ impl Peaks {
             .into_iter()
             .flat_map(move |b| b.range(hour - HOURS + 1..=hour).map(|(_, v)| v))
     }
-}
-
-/// Leave room for changes that periodic samples can miss.
-fn padded(mib: u64) -> u64 {
-    mib.saturating_add(mib.div_ceil(4))
-        .min(MAX_WORKLOAD_MIB + 1)
 }

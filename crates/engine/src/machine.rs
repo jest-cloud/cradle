@@ -39,7 +39,22 @@ pub fn max_managed_cpus() -> u64 {
 /// takes only the space that they need, and an older, smaller one grows.
 const DISK_GIB: u64 = 64;
 pub const MIN_MANAGED_MIB: u64 = 4096;
-pub const MAX_MANAGED_MIB: u64 = 16384;
+
+/// Leave a quarter of the Mac's memory to macOS. The VM's limit is a ceiling
+/// that it grows towards, so every Mac may choose at least 16 GiB.
+pub fn max_managed_mib() -> u64 {
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let mac = u64::try_from(pages).unwrap_or(0) * u64::try_from(size).unwrap_or(0);
+    largest_engine(mac)
+}
+fn largest_engine(mac: u64) -> u64 {
+    ((mac >> 30) * 3 / 4 * 1024).max(16384)
+}
 const DOCKER: &str = "/opt/homebrew/bin/docker";
 const PREFIX: &str = "cradle-pilot";
 
@@ -506,7 +521,7 @@ impl Machine {
             .and_then(|n| n.parse().ok())
             .context("Missing VM memory ceiling")?;
         ensure!(
-            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&mib),
+            (MIN_MANAGED_MIB..=max_managed_mib()).contains(&mib),
             "Invalid dmx memory ceiling"
         );
         Ok(mib)
@@ -541,8 +556,9 @@ impl Machine {
             "Invalid engine CPU count"
         );
         ensure!(
-            (MIN_MANAGED_MIB..=MAX_MANAGED_MIB).contains(&memory_mib),
-            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{MAX_MANAGED_MIB} MiB."
+            (MIN_MANAGED_MIB..=max_managed_mib()).contains(&memory_mib),
+            "Choose an engine memory limit of {MIN_MANAGED_MIB}–{} MiB.",
+            max_managed_mib()
         );
         ensure!(!Self::active(&storage)?, "Managed VM already active");
         Self::launch(
@@ -806,7 +822,7 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains("CPU count"), "{error}");
         }
-        for mib in [4095, 16385, u64::MAX] {
+        for mib in [4095, max_managed_mib() + 1, u64::MAX] {
             let error = Machine::managed_with_memory(None, storage.clone(), mib)
                 .await
                 .unwrap_err();
@@ -823,6 +839,19 @@ mod tests {
         assert!(!Machine::active(&storage)?);
         assert_eq!(std::fs::read_dir(storage)?.count(), 0);
         Ok(())
+    }
+
+    #[test]
+    fn the_largest_engine_leaves_a_quarter_of_the_mac() {
+        for (gib, mib) in [
+            (8, 16384),
+            (16, 16384),
+            (32, 24576),
+            (36, 27648),
+            (64, 49152),
+        ] {
+            assert_eq!(largest_engine(gib << 30), mib);
+        }
     }
 
     #[test]

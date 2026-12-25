@@ -274,18 +274,12 @@ fn commands(p: &Value) -> Vec<(&'static str, &'static str)> {
             }
         }
         Some("stopped" | "sleeping" | "failed") => {
-            if p["blocker"].is_string() {
-                items.push(("", "Start blocked · See Projects"));
+            let label = if p["state"] == "sleeping" {
+                "Wake"
             } else {
-                items.push((
-                    "start",
-                    if p["state"] == "sleeping" {
-                        "Wake"
-                    } else {
-                        "Start"
-                    },
-                ));
-            }
+                "Start"
+            };
+            items.push(("start", label));
         }
         _ => items.push(("", "In progress…")),
     }
@@ -730,8 +724,9 @@ mod tests {
             p["state"] = json!(state);
             assert_eq!(verbs(&p), ["start"]);
         }
-        p["blocker"] = json!("Insufficient memory");
-        assert!(verbs(&p).is_empty());
+        // Starting says what is wrong. A missing command wouldn't.
+        p["blocker"] = json!("macOS reports critical memory pressure.");
+        assert_eq!(verbs(&p), ["start"]);
     }
 
     #[test]
