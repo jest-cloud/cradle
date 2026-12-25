@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tao::{
     dpi::LogicalSize,
-    event::{Event, WindowEvent},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Window, WindowBuilder},
 };
@@ -301,8 +301,8 @@ fn make_view(
         .build(window)
 }
 
-/// `show` opens the window at once, as after an update. Otherwise Cradle starts
-/// in the menu bar.
+/// `show` opens the window at once, as after an update. Otherwise the window
+/// waits until someone opens Cradle or switches to it.
 pub fn launch(test: bool, show: bool) -> Result<()> {
     if update::misplaced() && !test {
         std::process::Command::new("/usr/bin/osascript")
@@ -322,12 +322,15 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
         .as_ref()
         .map_or_else(|| "Cradle".to_owned(), |name| format!("Cradle · {name}"));
     let mut events = EventLoopBuilder::<Ui>::with_user_event().build();
-    // Only the primary app owns a status item. Linked builds stay in the
-    // background until a developer explicitly uses tools/worktree show.
+    // Only the primary app owns a status item, and it is in Command-Tab and the
+    // Dock for as long as it runs. Linked builds stay in the background until a
+    // developer explicitly uses tools/worktree show.
     #[cfg(target_os = "macos")]
     if !test {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
-        events.set_activation_policy(ActivationPolicy::Accessory);
+        if label.is_some() {
+            events.set_activation_policy(ActivationPolicy::Accessory);
+        }
         events.set_activate_ignoring_other_apps(false);
     }
     let window = WindowBuilder::new()
@@ -382,8 +385,7 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
     }
     events.run(move |event, app, flow| {
         *flow = ControlFlow::Wait;
-        // Once someone has opened the window, Command-Tab and the Dock lead back
-        // to it, as in any other app. Until then only the menu bar icon shows.
+        // A linked build joins Command-Tab and the Dock here, on its first show.
         let front = || {
             #[cfg(target_os = "macos")]
             {
@@ -396,6 +398,14 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
             window.set_focus();
         };
         match event {
+            // Start as if the window had just been closed. Command-Tab then opens
+            // it, which it can't do for a window that was never shown.
+            #[cfg(target_os = "macos")]
+            Event::NewEvents(StartCause::Init) if menu.is_some() => {
+                use tao::platform::macos::EventLoopWindowTargetExtMacOS;
+                app.hide_application();
+                window.set_visible(true);
+            }
             Event::UserEvent(Ui::Menu(action)) => match action.as_str() {
                 "show" | "update" | "find" => {
                     if webview.is_none() {

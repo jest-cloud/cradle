@@ -819,7 +819,12 @@ function editedText(at){
  if(days===1)return 'Yesterday';
  return then.toLocaleDateString([],{month:'short',day:'numeric',...(then.getFullYear()===now.getFullYear()?{}:{year:'numeric'})});
 }
-const latestFirst=rows=>[...rows].sort((a,b)=>(b.edited??-1)-(a.edited??-1));
+// The same states and order as the environments in the menu bar.
+const isActive=p=>['ready','starting','waking','stopping'].includes(p.state);
+const runningFirst=(rows,enrolled)=>{
+ const active=({root})=>(enrolled.get(root)||[]).some(({p})=>isActive(p));
+ return [...rows].sort((a,b)=>active(b)-active(a)||(b.edited??-1)-(a.edited??-1));
+};
 function filterWorktrees(){
  const words=treeSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
  let shown=0;
@@ -832,7 +837,7 @@ function filterWorktrees(){
   repo.hidden=!any;
  });
  if($('noTree'))$('noTree').hidden=shown>0;
- if($('treeCount'))$('treeCount').textContent=words.length?shown+' found':'Latest edits first';
+ if($('treeCount'))$('treeCount').textContent=words.length?shown+' found':'Running first, then latest edits';
 }
 function bindWorktreeSearch(){
  const input=$('treeSearch');
@@ -952,9 +957,9 @@ function worktreesPanel(m,data,scope){
   return '<section class="repo"><div class="flex spread"><h2>'+escapeText(group.label)+'</h2><div class="tools"><p>'+
    group.rows.length+' worktree'+(group.rows.length===1?'':'s')+' · '+count+' environment'+(count===1?'':'s')+
    (shared?' · '+shared+' shared service'+(shared===1?'':'s'):'')+'</p>'+projectMenu(group,owners)+'</div></div>'+
-   '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="edited" aria-sort="descending">Last edited</th><th class="state">Environment</th>'+
+   '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="edited">Last edited</th><th class="state">Environment</th>'+
    '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="manage">Actions</th></tr></thead>'+
-   '<tbody>'+latestFirst(group.rows).map(item=>row(item,owners)).join('')+'</tbody></table></div>'+builds+'</section>';
+   '<tbody>'+runningFirst(group.rows,enrolled).map(item=>row(item,owners)).join('')+'</tbody></table></div>'+builds+'</section>';
  }).join('')+'<p id="noTree" hidden>No matching worktrees</p><p class="legend">Last edited is the newest uncommitted change, commit or branch switch. Each row counts private services, including inactive ones. See shared services in Containers. Start uses the project defaults and shows a link when the app is ready.</p>';
 }
 function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
@@ -1318,7 +1323,7 @@ function linkOptions(p,l){
 function environmentGroup(l,m,scope){
  // Filter the cards only. Holds, updates, data sharing and links must still
  // consider every environment on the manager.
- const visible=l.projects.filter(scope.matches);
+ const visible=l.projects.filter(scope.matches).sort((a,b)=>isActive(b)-isActive(a));
  if(scope.selected&&!visible.length)return '';
  const key=l.id||'local',prefix=scopePrefix(l.id);
  const title=scope.selected?escapeText(scope.selected.label):labName(l);
@@ -2227,8 +2232,8 @@ function testProjectFilter(){
  projects({...m,repositories:[dated],labs:[],projects:[booting]});
  showPage('worktrees');
  const trees=()=>[...el.querySelectorAll('.checkouts tbody tr')].filter(r=>!r.hidden).map(r=>r.querySelector('b').textContent).join();
- check(trees()==='feat/menu,fix/refund,main,spare','latest edits first and unknown dates last');
- check([...el.querySelectorAll('td.edited')].map(c=>c.textContent.split(' ')[0]).slice(0,2).join()==='Today,Yesterday'&&el.querySelectorAll('td.edited')[3].textContent==='—','readable dates');
+ check(trees()==='fix/refund,feat/menu,main,spare','running first, then latest edits and unknown dates last');
+ check([...el.querySelectorAll('td.edited')].map(c=>c.textContent.split(' ')[0]).slice(0,2).join()==='Yesterday,Today'&&el.querySelectorAll('td.edited')[3].textContent==='—','readable dates');
  const find=text=>{$('treeSearch').value=text;$('treeSearch').dispatchEvent(new Event('input'))};
  find('PAY refund');
  check(trees()==='fix/refund'&&$('treeCount').textContent==='1 found','search folder and branch together');
@@ -2252,6 +2257,7 @@ function testProjectFilter(){
  $('closeBoot').click();
  projects({...m,repositories:[dated],labs:[],projects:[{...booting,state:'sleeping'}]});
  check(!el.querySelector('[data-boot]'),'no log without a start');
+ check(trees()==='feat/menu,fix/refund,main,spare','latest edits first when nothing runs');
  projects({...m,repositories:[],labs:[],projects:[],resources:{services:[]}});
  check(!selectedRepo&&!$('projectFilter')&&!el.querySelector('[data-dependencies]'),'empty project selector');
  projects({...m,repositories:[first,other],labs:[],projects:[demo,{...shop,project_main:second,state:'ready',held:false,requests:0}]});
