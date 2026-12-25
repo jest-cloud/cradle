@@ -695,9 +695,11 @@ async fn main() -> Result<()> {
                     !matches!(p["state"].as_str(), Some("stopped" | "sleeping" | "failed"))
                 };
                 stopped = rows.iter().filter(running).count();
+                // One that failed can still have running containers.
                 let busy = stopped > 0
                     || rows.iter().any(|p| {
-                        p["held"] == true
+                        p["state"] == "failed"
+                            || p["held"] == true
                             || !p["job"].is_null()
                             || p["requests"].as_u64().unwrap_or(0) > 0
                     });
@@ -715,7 +717,21 @@ async fn main() -> Result<()> {
                 } else {
                     json!({})
                 };
-                let result = request(&state, &key, "desktop_quit", how).await?;
+                let mut result = request(&state, &key, "desktop_quit", how).await?;
+                if result["ok"] != true && busy && stopped == 0 {
+                    // The old manager can't verify a failed one, so it can't stop
+                    // it. Without it the engine shuts down, and the new manager
+                    // checks and restores what was there.
+                    result = request(&state, &key, "desktop_quit", json!({})).await?;
+                    for _ in 0..300 {
+                        if result["ok"] != true
+                            || !cradle_engine::machine::Machine::active(&state.join("engine"))?
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
                 ensure!(
                     result["ok"] == true,
                     "{}",

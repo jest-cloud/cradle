@@ -112,11 +112,20 @@ def exercise(lab, previous, current):
     if previous:
         before = image.stat()
         assert before.st_size == 64 * GIB
-        # A stopped engine closes the old manager. Its data must carry over.
+        # The state that a full disk left: the database died, so the old
+        # manager could neither stop nor verify the environment.
+        docker("kill", docker("ps", "-q", "--filter", "name=cradle-shared-"))
+        sp.run([lab.exe, "--sleep", site], check=False, capture_output=True)
+        assert wait(settled, 60)["state"] == "failed"
         shutil.copy2(current, lab.root / "next")
         os.replace(lab.root / "next", lab.exe)
-        assert lab.bridge("--activate")["stopped"] == 1
+        assert lab.bridge("--activate")["stopped"] == 0
         lab.daemon.wait(30)
+        now = wait(settled, 120)
+        assert now["state"] == "ready" and now["url"] == url, now["latest_event"]
+        visits(url)
+        print("The new version restored what the old one could not stop.")
+        lab.bridge("--quit-all")
         now = start()
         assert now["state"] == "ready" and now["url"] == url, now["latest_event"]
         after = image.stat()
