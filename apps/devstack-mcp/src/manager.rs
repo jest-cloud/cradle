@@ -2148,7 +2148,11 @@ mod lifecycle_tests {
         monitor.abort();
         let _ = monitor.await;
         for _ in 0..2 {
-            assert!(ask(&e.route, "GET /", TYPED).await.contains("retry-after: 3"));
+            assert!(
+                ask(&e.route, "GET /", TYPED)
+                    .await
+                    .contains("retry-after: 3")
+            );
         }
         let pending = || tokio::time::timeout(Duration::from_millis(1), e.route.wake.notified());
         assert!(pending().await.is_ok());
