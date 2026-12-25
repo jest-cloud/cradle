@@ -199,6 +199,7 @@ def exercise(lab):
     for path in (first, second):
         page = path / "Dockerfile"
         page.write_text(page.read_text().replace("built<", f"{path.name} again<"))
+        lab.approve(path)
     began = time.monotonic()
     starts = [
         sp.Popen([lab.exe, "--start", path], stdout=sp.PIPE, stderr=sp.PIPE)
