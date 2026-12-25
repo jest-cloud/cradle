@@ -58,6 +58,12 @@ Cradle finishes the current engine operation, checks the recorded container and 
 
 If ownership is uncertain, Cradle pins the checkout and pauses new starts on that manager. It preserves the VM and provisioning record for verification on restart. The [disposable cancellation test](../tools/test-start-recovery.py) covers both outcomes with `--cancellation`.
 
+## Follow a start
+
+While an environment starts, its address shows a start page. Choose **Show logs** there, or **Logs** on the worktree in Cradle, to follow image builds, downloads, each service’s output and Cradle’s own steps. Lines that look like errors stand out. A failed start keeps its log and reason until the next start.
+
+The log can contain secrets that your app prints. It stays in memory and is cleared once the app is ready. Agents don’t get it from their tools, and the address gives it only to its own start page. It omits services shared by the whole Mac and clients of another project’s provider.
+
 ## Find a failure
 
 Choose **Diagnose** on the checkout. The report lists services in dependency order, their callers’ dependencies and the first observed failure. A running process can still fail readiness. Choose **Retry … readiness** to repeat the approved health command for one private Compose service while the checkout is idle. This leaves its peers running.

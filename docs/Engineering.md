@@ -92,8 +92,9 @@ Only a deliberate page load wakes a sleeping environment or resets its idle cloc
 
 | Request to a sleeping environment | Response |
 |---|---|
-| Typed address, link, reload by hand, or a GET or HEAD without `Sec-Fetch-Mode` (curl, older browsers) | Wakes it. 503 with a page that refreshes every three seconds. |
-| A page reloading itself, by script or a Refresh header | Never wakes it. Shows the starting page during a start. Otherwise a 503 page gives the reason for a refused wake and a **Wake it** link, and stops refreshing. |
+| Typed address, link, reload by hand, or a GET or HEAD without `Sec-Fetch-Mode` (curl, older browsers) | Wakes it. 503 with a page that follows the start and opens the app once it is ready. |
+| A page reloading itself, by script or a Refresh header | Never wakes it. Shows the starting page during a start. Otherwise a 503 page gives the reason for a refused wake or a **Wake it** link, and stops asking. |
+| The start page’s own request for its log, with `X-Cradle-Boot` and `Sec-Fetch-Site: same-origin` | Never wakes it or counts as use. Returns the state and the log. |
 | WebSocket upgrade, fetch, asset, frame, prefetch, POST and other mutations | Plain 503. Never wakes it. |
 
 Blocking sockets alone is not enough. Some development servers' clients retry a socket every second while the tab is visible. Others retry a few times, then call `location.reload()`, which arrives as a page navigation. Chromium and WebKit both send that reload as `Sec-Fetch-Site: same-origin` with the page's own address as the Referer and no `Sec-Fetch-User`. An app with a Referrer-Policy that hides the path removes this signal, so its self reload still wakes the environment. Firefox has not been measured.

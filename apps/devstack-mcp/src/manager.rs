@@ -274,7 +274,13 @@ impl StartJournal for Entry {
         self.state.lock().await.state == "stopping"
     }
 
+    fn say(&self, service: &str, text: &str) {
+        self.route.boot.say(service, text);
+    }
+
     async fn begin_rollback(&self, error: &anyhow::Error) -> Option<Pending> {
+        // The rollback removes the containers and what they printed.
+        self.route.boot.close().await;
         let mut s = self.state.lock().await;
         if s.state == "stopping" {
             return s.pending.clone();
@@ -329,6 +335,7 @@ impl Entry {
     fn new(project: Project, hub: &Hub, state: State) -> Arc<Self> {
         let route = Route::new(project);
         route.activity.store(state.activity, SeqCst);
+        let _ = route.boot.engine.set(hub.root.join("engine"));
         route.missing.store(!route.p.present(), SeqCst);
         route.closed.store(state.retiring.is_some(), SeqCst);
         Arc::new(Self {
@@ -424,7 +431,7 @@ impl Entry {
                     if self.route.closed.load(SeqCst) {return}
                     match s.state.as_str(){
                         "sleeping" if s.current.is_some()=>continue,
-                        "sleeping"=>{}
+                        "sleeping"=>self.route.boot.clear(),
                         "stopping" if s.current.as_ref().and_then(|id| s.jobs.get(id)).is_some_and(|j| j.value["kind"] == "start") => {
                             self.route.refuse_again("The start was cancelled."); continue
                         }
@@ -561,17 +568,18 @@ impl Entry {
         tokio::spawn(async move {
             let p = &self.route.p;
             let start = async {
+                let private = {
+                    let mut s = self.state.lock().await;
+                    s.event("Starting the approved Compose services.");
+                    s.private.clone()
+                };
+                self.route.boot.begin(p, &private);
                 let mut listener = self.listener.lock().await;
                 if !*listener {
                     self.route.listen(&self.root).await?;
                     *listener = true;
                 }
                 drop(listener);
-                self.state
-                    .lock()
-                    .await
-                    .event("Starting the approved Compose services.");
-                let private = self.state.lock().await.private.clone();
                 let older = self.state.lock().await.binding.clone();
                 if let Some(binding) = older {
                     self.route.port.store(0, SeqCst);
@@ -584,6 +592,7 @@ impl Entry {
                 }
                 let worker = self.pool.start(p, &key, &private, self.as_ref()).await?;
                 self.attach(worker).await;
+                self.say("", "Waiting for the app to answer");
                 // The first start of an ordinary project often installs its
                 // packages. Wait for as long as it keeps running.
                 let limit = Duration::from_secs(900);
@@ -622,6 +631,7 @@ impl Entry {
                     .map(|said| said.0.clone())
                     .unwrap_or_default();
                 self.route.port.store(0, SeqCst);
+                self.route.boot.close().await;
                 let cancellation = err.downcast_ref::<crate::runtime::Cancelled>();
                 let stopped = !matches!(cancellation, Some(crate::runtime::Cancelled::Unverified))
                     && self.pool.stop(p).await.is_ok();
@@ -641,6 +651,7 @@ impl Entry {
                 }
                 let msg = msg.as_str();
                 eprintln!("Start failed: {msg}");
+                self.say("", msg);
                 if stopped {
                     self.pool.release(p).await;
                 }
@@ -665,6 +676,7 @@ impl Entry {
                 s.first_failure = None;
                 s.output.clear();
                 self.route.waking.store(false, SeqCst);
+                self.route.boot.clear();
                 s.snapshot = key;
                 s.sync_error = false;
                 s.outdated = None;
@@ -1494,6 +1506,7 @@ impl Hub {
                 item["missing"] = json!(!present);
                 item["timed_pins"] = json!(true);
                 item["diagnostics"] = json!(true);
+                item["boot_log"] = json!(true);
                 item["can_retire"] = json!(self.recovery_pause.is_none());
                 let mut private = Vec::new();
                 let entry = self.entries.lock().await.get(&p.env()).cloned();
@@ -1627,6 +1640,7 @@ impl Hub {
                 tool,
                 "desktop_unpin"
                     | "desktop_cancel_start"
+                    | "desktop_boot_log"
                     | "desktop_diagnose"
                     | "desktop_containers"
                     | "desktop_retry"
@@ -1680,6 +1694,9 @@ impl Hub {
                 Ok(()) => ok(json!({})),
                 Err(error) => fail("CONFLICT", &error.to_string()),
             };
+        }
+        if who == "desktop" && tool == "desktop_boot_log" {
+            return ok(e.route.boot_log().await);
         }
         if tool == "desktop_cancel_start" {
             return e.cancel_start(who, &a).await;
@@ -2131,7 +2148,7 @@ mod lifecycle_tests {
         monitor.abort();
         let _ = monitor.await;
         for _ in 0..2 {
-            assert!(ask(&e.route, "GET /", TYPED).await.contains("refresh: 3"));
+            assert!(ask(&e.route, "GET /", TYPED).await.contains("retry-after: 3"));
         }
         let pending = || tokio::time::timeout(Duration::from_millis(1), e.route.wake.notified());
         assert!(pending().await.is_ok());
@@ -2221,11 +2238,11 @@ mod lifecycle_tests {
 
         // Four other environments use every slot, so this wake is refused.
         let get = "GET /orders?page=2";
-        assert!(ask(&e.route, get, TYPED).await.contains("refresh: 3"));
+        assert!(ask(&e.route, get, TYPED).await.contains("retry-after: 3"));
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let page = ask(&e.route, get, SELF_RELOAD).await;
-            assert!(page.starts_with("HTTP/1.1 503") && !page.contains("refresh:"));
+            assert!(page.starts_with("HTTP/1.1 503") && !page.contains("retry-after:"));
             let s = e.state.lock().await;
             let reason = s.events.back().unwrap().split_once(' ').unwrap().1;
             assert!(page.contains(reason), "{page}");

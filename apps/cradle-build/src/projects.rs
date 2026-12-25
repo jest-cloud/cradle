@@ -90,6 +90,18 @@ pub async fn quit_all() -> Result<()> {
     Ok(())
 }
 
+/// The same from an app that is already ending, so nothing can wait for it.
+pub fn quit_later() {
+    if let Ok(bridge) = bridge() {
+        let _ = std::process::Command::new(bridge)
+            .arg("--quit-all")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+}
+
 pub async fn shutdown() -> Result<()> {
     call(&["--quit"]).await?;
     Ok(())
@@ -233,6 +245,22 @@ fn checkout<'a>(list: &'a Value, id: &str, verb: &str) -> Result<&'a Value> {
     Ok(p)
 }
 
+/// Follow a start without taking a turn from the dashboard's own commands.
+/// The view names an environment and, for a linked build, its manager.
+pub async fn boot_log(target_env: &str) -> Value {
+    let read = async {
+        let (scope, id) = split_scope(target_env)?;
+        ensure!(valid_project_id(id), "Invalid checkout");
+        let reply = call_at(&target(scope).await?, &["--boot-log", id]).await?;
+        ensure!(reply["ok"] == true, "The start log is unavailable.");
+        anyhow::Ok(reply["data"].clone())
+    };
+    let log = read
+        .await
+        .unwrap_or_else(|e| json!({"state":"unavailable","reason":e.to_string(),"lines":[]}));
+    json!({"kind":"boot-log","target":target_env,"log":log})
+}
+
 // Menu operations leave the current dashboard tab and any pending approval alone.
 pub async fn menu_action(action: &str) -> Result<Value> {
     let bridge = bridge()?;
@@ -298,6 +326,7 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
             // Approval always uses the candidate retained by native code.
             ensure!(
                 matches!(cmd, "choose" | "activate")
+                    || valid_project_id(cmd)
                     || registration::action(cmd).is_some()
                     || link_selection(cmd).is_some()
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
@@ -848,6 +877,7 @@ impl Projects {
         }
         worktrees::repositories(&mut reply).await;
         registration::annotate(&mut reply);
+        worktrees::dates(&mut reply).await;
         Ok(reply)
     }
 }

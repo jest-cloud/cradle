@@ -29,6 +29,8 @@ enum Ui {
 
 mod menu;
 
+const POLL: &str = "if (document.getElementById('projectNote')) pollProjects()";
+
 async fn close(sandbox: &mut Option<Session>) -> Result<()> {
     if let Some(s) = sandbox.take() {
         s.owner.lock().await.shutdown().await?;
@@ -158,6 +160,13 @@ async fn controller(
                     tokio::spawn(async move {
                         let snapshot = crate::projects::Projects::default().handle("list").await.ok();
                         let _ = proxy.send_event(Ui::Reply(json!({"kind":"project-poll","snapshot":snapshot})));
+                    });
+                    continue;
+                }
+                if let Some(target) = action.strip_prefix("boot-log-") {
+                    let (proxy, target) = (proxy.clone(), target.to_owned());
+                    tokio::spawn(async move {
+                        let _ = proxy.send_event(Ui::Reply(crate::projects::boot_log(&target).await));
                     });
                     continue;
                 }
@@ -352,15 +361,35 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
             let _ = timeout.send_event(Ui::Failure("UI test timeout".into()));
         });
     }
+    // The system draws this menu bar while a Cradle window is in front. Without
+    // it, no text can be copied and Command-W does nothing.
+    let bar = menu::bar(menu.is_some())?;
+    if !test {
+        bar.init_for_nsapp();
+    }
+    let mut leaving = false;
     let reopen = events.create_proxy();
     if show {
         let _ = reopen.send_event(Ui::Menu("show".into()));
     }
-    events.run(move |event, _, flow| {
+    events.run(move |event, app, flow| {
         *flow = ControlFlow::Wait;
+        // Once someone has opened the window, Command-Tab and the Dock lead back
+        // to it, as in any other app. Until then only the menu bar icon shows.
+        let front = || {
+            #[cfg(target_os = "macos")]
+            {
+                use tao::platform::macos::{ActivationPolicy, EventLoopWindowTargetExtMacOS};
+                app.set_activation_policy_at_runtime(ActivationPolicy::Regular);
+                app.show_application();
+            }
+            window.set_minimized(false);
+            window.set_visible(true);
+            window.set_focus();
+        };
         match event {
             Event::UserEvent(Ui::Menu(action)) => match action.as_str() {
-                "show" | "update" => {
+                "show" | "update" | "find" => {
                     if webview.is_none() {
                         match make_view(&window, tx.clone(), test) {
                             Ok(view) => webview = Some(view),
@@ -370,16 +399,14 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                             }
                         }
                     }
-                    window.set_minimized(false);
-                    window.set_visible(true);
-                    window.set_focus();
+                    front();
                     // Refresh a stale project list without dismissing a pending
                     // approval, switching tabs or interrupting an in-flight test.
                     if let Some(view) = &webview {
-                        let _ = view.evaluate_script(if action == "update" {
-                            "projectView='settings';send('project-update')"
-                        } else {
-                            "if (document.getElementById('projectNote')) pollProjects()"
+                        let _ = view.evaluate_script(match action.as_str() {
+                            "update" => "projectView='settings';send('project-update')",
+                            "find" => "findWorktree()",
+                            _ => POLL,
                         });
                     }
                 }
@@ -396,9 +423,7 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                 }
             },
             Event::UserEvent(Ui::QuitFailed(message)) => {
-                window.set_minimized(false);
-                window.set_visible(true);
-                window.set_focus();
+                front();
                 if let Some(menu) = &menu {
                     menu.error(&message);
                 }
@@ -438,14 +463,37 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                // Hide the app and not just its window. Command-Tab and the
+                // Dock then bring the window back without another step.
+                #[cfg(target_os = "macos")]
+                {
+                    use tao::platform::macos::EventLoopWindowTargetExtMacOS;
+                    app.hide_application();
+                }
+                #[cfg(not(target_os = "macos"))]
                 window.set_visible(false);
                 let _ = tx.try_send("hide".to_owned());
             }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(true),
+                ..
+            } => {
+                if let Some(view) = &webview {
+                    let _ = view.evaluate_script(POLL);
+                }
+            }
             Event::UserEvent(Ui::Failure(e)) => {
                 eprintln!("{e}");
+                leaving = true;
                 *flow = ControlFlow::ExitWithCode(1);
             }
-            Event::UserEvent(Ui::Exit) => *flow = ControlFlow::Exit,
+            Event::UserEvent(Ui::Exit) => {
+                leaving = true;
+                *flow = ControlFlow::Exit;
+            }
+            // Quit in the Dock, and logging out, end the app directly. Keep the
+            // promise of Quit Cradle: no environment stays behind unseen.
+            Event::LoopDestroyed if !leaving && menu.is_some() => crate::projects::quit_later(),
             _ => (),
         }
     })

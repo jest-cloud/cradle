@@ -365,6 +365,7 @@ async fn prepare(
     values: &Settings,
     root: &std::path::Path,
     builder: &tokio::sync::OnceCell<()>,
+    say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<String> {
     let recipe = &p.compose;
     let source = recipe.image(&row.service);
@@ -396,6 +397,7 @@ async fn prepare(
         {
             return Ok(expected);
         }
+        say("Building its image");
         // A warm start needs no builder installation, download or prune.
         builder
             .get_or_try_init(|| async {
@@ -424,7 +426,7 @@ async fn prepare(
         ];
         build.extend(options.iter().map(String::as_str));
         build.push(folder);
-        let done = vm.engine_timeout(&build, 900).await.map_err(|error| {
+        let done = vm.engine_lines(&build, 900, say).await.map_err(|error| {
             let said = LastOutput::read(&error.to_string());
             error.context(said)
         });
@@ -458,7 +460,8 @@ async fn prepare(
             .await
             .is_err()
         {
-            vm.engine_timeout(&["pull", source], 600)
+            say(&format!("Downloading {source}"));
+            vm.engine_lines(&["pull", source], 600, say)
                 .await
                 .map_err(|error| {
                     let said = LastOutput::read(&error.to_string());
@@ -805,14 +808,16 @@ impl Runtime {
                     (p, row.clone())
                 };
                 let _turn = turns.acquire().await?;
+                let say = |text: &str| provision.say(&row.service, text);
                 ensure!(!provision.cancelled().await, "Start cancelled");
-                let mut result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
+                let mut result =
+                    prepare(&self.vm, owner, &source, &values, root, &builder, &say).await;
                 if let Err(error) = &result
                     && metadata_timeout(&error.root_cause().to_string())
                 {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     ensure!(!provision.cancelled().await, "Start cancelled");
-                    result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
+                    result = prepare(&self.vm, owner, &source, &values, root, &builder, &say).await;
                 }
                 result.map(Some)
             });
@@ -843,6 +848,7 @@ impl Runtime {
                 // the consumer. All other checks gate the completed environment.
                 for dep in r.health_dependencies(&row.service) {
                     if let Some((id, health)) = pending.remove(dep) {
+                        provision.say(dep, "Waiting for its health check");
                         check_health(
                             &self.vm,
                             || provision.cancelled(),
@@ -854,6 +860,7 @@ impl Runtime {
                         .await?;
                     }
                 }
+                provision.say(&row.service, "Starting");
                 if r.runs_once(&row.service) {
                     self.run_once(
                         p,
@@ -1096,6 +1103,7 @@ impl Runtime {
             }
         }
         for (name, (id, health)) in pending {
+            provision.say(&name, "Waiting for its health check");
             check_health(
                 &self.vm,
                 || provision.cancelled(),

@@ -156,9 +156,15 @@ pub struct Route {
     pub missing: AtomicBool,
     /// A wake was asked for and has been neither finished nor refused.
     pub waking: AtomicBool,
+    /// What the latest start has said, for the start page and the app.
+    pub boot: crate::boot::Boot,
     refused: Mutex<Option<String>>,
     probe: String,
 }
+/// The start page asks here for progress. Only its own requests carry the
+/// header, so an app can still use the path.
+const BOOT_PATH: &str = "/.cradle/boot";
+const BOOT_HEADER: &str = "x-cradle-boot";
 impl Route {
     pub fn new(p: Project) -> Arc<Self> {
         Arc::new(Self {
@@ -170,6 +176,7 @@ impl Route {
             closed: AtomicBool::new(false),
             missing: AtomicBool::new(false),
             waking: AtomicBool::new(false),
+            boot: Default::default(),
             refused: Mutex::new(None),
             probe: id("probe"),
         })
@@ -188,36 +195,68 @@ impl Route {
         let earlier = self.refused.lock().unwrap().clone();
         self.refuse(earlier.as_deref().unwrap_or(reason));
     }
+    /// Where the latest start stands and what it has said.
+    pub async fn boot_log(&self) -> serde_json::Value {
+        let reason = self.refused.lock().unwrap().clone();
+        let state = if self.waking.load(SeqCst) {
+            "starting"
+        } else if self.port.load(SeqCst) > 0 {
+            "ready"
+        } else if reason.is_some() {
+            "failed"
+        } else {
+            "asleep"
+        };
+        serde_json::json!({"state":state,"reason":reason,"lines":self.boot.lines().await})
+    }
+    /// The page someone sees while an environment starts, or after it failed.
+    /// Its script follows the start, so the log stays open and in place.
+    fn start_page(&self, failed: Option<&str>) -> Result<Response<Body>> {
+        let nonce = id("nonce");
+        let html = include_str!("preview-start.html").replace("NONCE", &nonce);
+        let html = match failed {
+            None => html,
+            Some(reason) => html
+                .replace("<body>", "<body class=\"failed\">")
+                .replace(
+                    "<title>Cradle is starting your environment",
+                    "<title>Couldn’t start environment",
+                )
+                .replace("Starting your environment", "Couldn’t start environment")
+                .replace("This page opens your app when it’s ready.", &escape(reason)),
+        };
+        let mut page = Response::builder()
+            .status(503)
+            .header("content-type", "text/html; charset=utf-8")
+            .header(
+                "content-security-policy",
+                format!(
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; \
+                     connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                ),
+            )
+            .header("cache-control", "no-store");
+        if failed.is_none() {
+            page = page.header("retry-after", "3");
+        }
+        Ok(page.body(text(html))?)
+    }
     fn asleep_page(&self) -> Result<Response<Body>> {
-        // Without a Refresh header, so a forgotten tab stops asking. The link
+        // Without following anything, so a forgotten tab stops asking. The link
         // sends no Referer, so it never looks like the page reloading itself.
         let reason = self.refused.lock().unwrap().clone().unwrap_or_default();
-        let reason = reason
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let html = if reason.is_empty() {
-            "<!doctype html><meta charset=utf-8><title>Environment asleep</title>\
+        if !reason.is_empty() {
+            return self.start_page(Some(&reason));
+        }
+        let html = "<!doctype html><meta charset=utf-8><title>Environment asleep</title>\
             <p>This environment is asleep.</p>\
-            <p><a href=\"\" rel=\"noreferrer\">Wake it</a></p>"
-                .to_owned()
-        } else {
-            format!(
-                "<!doctype html><meta charset=utf-8><title>Couldn’t start environment</title>\
-                <h1>Couldn’t start environment</h1><p>{reason}</p>\
-                <p>To retry, choose Start on the worktree in Cradle.</p>"
-            )
-        };
+            <p><a href=\"\" rel=\"noreferrer\">Wake it</a></p>";
         Ok(Response::builder()
             .status(503)
             .header("content-type", "text/html; charset=utf-8")
             .header("content-security-policy", "default-src 'none'")
             .header("cache-control", "no-store")
-            .body(
-                Full::new(Bytes::from(html))
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )?)
+            .body(text(html))?)
     }
     pub async fn verify(&self) -> Result<()> {
         ensure!(self.port.load(SeqCst) > 0, "Upstream is offline");
@@ -365,15 +404,21 @@ async fn accept(listener: TcpListener, routes: Routes) {
     }
 }
 pub(crate) type Body = UnsyncBoxBody<Bytes, hyper::Error>;
+fn text(body: impl Into<Bytes>) -> Body {
+    Full::new(body.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
 pub(crate) fn fail(status: u16, reason: &'static str) -> Response<Body> {
     Response::builder()
         .status(status)
         .header("cache-control", "no-store")
-        .body(
-            Full::new(Bytes::from_static(reason.as_bytes()))
-                .map_err(|never| match never {})
-                .boxed_unsync(),
-        )
+        .body(text(reason))
         .unwrap()
 }
 /// Who is asking a sleeping environment for a page.
@@ -508,12 +553,26 @@ pub(crate) async fn proxy(
     {
         return Ok(fail(403, "Cross-origin request blocked"));
     }
+    // Before the request counts as use, because this page only watches. The log
+    // can hold secrets. A browser sends these headers for a page of this origin
+    // alone, and a client such as curl doesn't get it by accident.
+    if request.method() == "GET"
+        && request.uri().path() == BOOT_PATH
+        && h.contains_key(BOOT_HEADER)
+        && h.get("sec-fetch-site").is_some_and(|v| v == "same-origin")
+        && !route.closed.load(SeqCst)
+    {
+        return Ok(Response::builder()
+            .header("content-type", "application/json")
+            .header("cache-control", "no-store")
+            .body(text(route.boot_log().await.to_string()))?);
+    }
     let probe = request
         .headers_mut()
         .remove("x-cradle-probe")
         .is_some_and(|x| x == route.probe.as_str());
     route.requests.fetch_add(1, SeqCst);
-    let mut active = Some(InFlight(route.clone()));
+    let active = Some(InFlight(route.clone()));
     if route.closed.load(SeqCst) {
         return Ok(fail(410, "This environment was retired."));
     }
@@ -539,18 +598,25 @@ pub(crate) async fn proxy(
         } else if !route.waking.load(SeqCst) {
             return route.asleep_page();
         }
-        return Ok(Response::builder()
-            .status(503)
-            .header("content-type", "text/html; charset=utf-8")
-            .header(
-                "content-security-policy",
-                "default-src 'none'; style-src 'unsafe-inline'",
-            )
-            .header("refresh", "3")
-            .header("retry-after", "3")
-            .header("cache-control", "no-store")
-            .body(fail(503, include_str!("preview-start.html")).into_body())?);
+        return route.start_page(None);
     }
+    // The containers run, but the app inside may still install its packages.
+    let waiting = !probe && intent != Intent::Background && route.waking.load(SeqCst);
+    let page = route.clone();
+    match forward(request, route, port, ws, &authority, active).await {
+        Err(_) if waiting => page.start_page(None),
+        reply => reply,
+    }
+}
+async fn forward(
+    mut request: Request<Incoming>,
+    route: Arc<Route>,
+    port: u16,
+    ws: bool,
+    authority: &str,
+    mut active: Option<InFlight>,
+) -> Result<Response<Body>> {
+    let p = &route.p;
     let headers = request.headers_mut();
     let spoofed = headers
         .keys()
@@ -917,14 +983,14 @@ mod wake_tests {
             route.activity.store(1000, SeqCst);
             let reply = ask(&route, line, headers).await;
             assert!(reply.starts_with("HTTP/1.1 503"), "{name}: {reply}");
-            assert!(reply.contains("refresh: 3"), "{name}: {reply}");
+            assert!(reply.contains("retry-after: 3"), "{name}: {reply}");
             assert!(woke(&route).await, "{name}");
             assert!(route.activity.load(SeqCst) > 1000, "{name}");
         }
     }
 
     #[tokio::test]
-    async fn the_start_page_refreshes_without_asking_to_wake_again() {
+    async fn the_start_page_reloads_without_asking_to_wake_again() {
         let route = Route::new(project("demo.localhost"));
         let get = "GET /orders?page=2";
         let first = ask(&route, get, TYPED).await;
@@ -936,8 +1002,13 @@ mod wake_tests {
             assert!(headers.starts_with("HTTP/1.1 503"));
             assert!(headers.contains("content-type: text/html; charset=utf-8"));
             assert!(headers.contains("cache-control: no-store"));
-            assert!(headers.contains("refresh: 3"));
             assert!(headers.contains("retry-after: 3"));
+            // Only this page's own script runs, and it can only ask this origin.
+            let nonce = headers.split_once("'nonce-").unwrap().1;
+            let nonce = nonce.split_once('\'').unwrap().0;
+            assert!(headers.contains("connect-src 'self'") && !headers.contains("refresh:"));
+            assert_eq!(body.matches("<script").count(), 1);
+            assert!(body.contains(&format!("<script nonce=\"{nonce}\">")));
             assert!(body.contains("Cradle is starting your environment"));
             assert!(body.contains("<h1>Starting your environment</h1>"));
         }
@@ -949,9 +1020,92 @@ mod wake_tests {
         route.starting();
         route.refuse("Could not start <app>.");
         let reply = ask(&route, "GET /orders?page=2", SELF_RELOAD).await;
-        assert!(!reply.contains("refresh:") && !woke(&route).await);
+        assert!(!reply.contains("retry-after:") && !woke(&route).await);
         assert!(reply.contains("Could not start &lt;app&gt;."));
-        assert!(reply.contains("choose Start") && !reply.contains("Wake it"));
+        assert!(reply.contains("<body class=\"failed\">") && !reply.contains("Wake it"));
+        assert!(reply.contains("<h1>Couldn’t start environment</h1>"));
+    }
+
+    const FOLLOW: &[&str] = &[
+        "Sec-Fetch-Site: same-origin",
+        "Sec-Fetch-Mode: cors",
+        "Sec-Fetch-Dest: empty",
+        "X-Cradle-Boot: 1",
+    ];
+
+    #[tokio::test]
+    async fn the_start_page_follows_the_log_without_using_the_environment() {
+        let route = Route::new(project("demo.localhost"));
+        route.activity.store(1000, SeqCst);
+        route.starting();
+        route.boot.say("web", "npm error <missing>");
+        let get = format!("GET {BOOT_PATH}");
+        let read = async || {
+            let reply = ask(&route, &get, FOLLOW).await;
+            assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+            assert!(reply.contains("cache-control: no-store"));
+            let body = reply.split_once("\r\n\r\n").unwrap().1;
+            serde_json::from_str::<serde_json::Value>(body).unwrap()
+        };
+        let now = read().await;
+        assert_eq!(now["state"], "starting");
+        assert_eq!(
+            now["lines"],
+            serde_json::json!([["web", "npm error <missing>"]])
+        );
+        route.refuse("App exited.");
+        let now = read().await;
+        assert_eq!(
+            (&now["state"], &now["reason"]),
+            (&"failed".into(), &"App exited.".into())
+        );
+        assert_eq!(now["lines"].as_array().unwrap().len(), 1);
+        assert!(!woke(&route).await);
+        assert_eq!(route.activity.load(SeqCst), 1000);
+        assert_eq!(route.requests.load(SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn only_the_start_page_can_read_the_log() {
+        let route = Route::new(project("demo.localhost"));
+        route.starting();
+        route.boot.say("web", "password=hunter2");
+        let get = format!("GET {BOOT_PATH}");
+        let other_site = [&["Sec-Fetch-Site: same-site"], &FOLLOW[1..]].concat();
+        let other_origin = [FOLLOW, &["Origin: https://evil.localhost"]].concat();
+        let cases: &[&[&str]] = &[&[], &FOLLOW[3..], &FOLLOW[..3], &other_site, &other_origin];
+        for headers in cases {
+            let reply = ask(&route, &get, headers).await;
+            assert!(!reply.contains("hunter2"), "{headers:?}: {reply}");
+        }
+        assert!(!ask(&route, "GET /", TYPED).await.contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn an_app_that_does_not_answer_yet_keeps_the_start_page() {
+        let route = Route::new(project("demo.localhost"));
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        route.starting();
+        route
+            .port
+            .store(closed.local_addr().unwrap().port(), SeqCst);
+        drop(closed);
+        let reply = ask(&route, "GET /orders?page=2", SELF_RELOAD).await;
+        assert!(reply.contains("<h1>Starting your environment</h1>"));
+        let probe = format!("X-Cradle-Probe: {}", route.probe);
+        assert!(
+            ask(&route, "GET /", &[&probe])
+                .await
+                .starts_with("HTTP/1.1 502")
+        );
+        // Once it was ready, an outage is the app's own.
+        route.waking.store(false, SeqCst);
+        assert!(
+            ask(&route, "GET /", TYPED)
+                .await
+                .starts_with("HTTP/1.1 502")
+        );
+        assert_eq!(route.requests.load(SeqCst), 0);
     }
 
     #[tokio::test]

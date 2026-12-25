@@ -402,6 +402,27 @@ pub(crate) async fn repositories(dashboard: &mut Value) {
     }
 }
 
+/// Add the date of the last work to each checkout.
+pub(crate) async fn dates(dashboard: &mut Value) {
+    let rows = || dashboard["repositories"].as_array().into_iter().flatten();
+    let roots = rows()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|row| Some(PathBuf::from(row["root"].as_str()?)))
+        .collect();
+    let times = crate::edited::times(roots, Duration::from_secs(30)).await;
+    let groups = dashboard["repositories"].as_array_mut();
+    for row in groups
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array_mut)
+        .flatten()
+    {
+        let at = row["root"].as_str().and_then(|r| times.get(Path::new(r)));
+        row["edited"] = json!(at);
+    }
+}
+
 async fn builds() -> Result<Vec<Build>> {
     Ok(discover().await?.builds)
 }

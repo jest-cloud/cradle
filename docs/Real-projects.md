@@ -12,7 +12,7 @@ You can also [ask a connected agent to add the project](#let-agents-manage-proje
 
 On first launch, choose **Set up dmx** in Settings and follow the [runtime setup instructions](Desktop-controls.md).
 
-Click the Cradle icon in the menu bar. Each host shows its active environment count. Choose **Cradle** for the primary manager or a running worktree by name, then select a checkout to start, sleep or wake its environment. **Open in Browser** and **Copy URL** use the verified HTTPS address. Choose **Show Cradle** for setup and detailed diagnostics. Closing the window leaves project environments available. Sleep active environments before stopping the manager.
+Click the Cradle icon in the menu bar. Choose **Environments** for the primary manager or a running Cradle build by name, then select a checkout to start, sleep or wake its environment. Active environments come first. The others follow by the date of their last edit. **Find a Worktree…** opens the searchable list. **Open in Browser** and **Copy URL** use the verified HTTPS address. Choose **Show Cradle** for setup and detailed diagnostics. Once open, Cradle also appears in Command-Tab and the Dock. Both bring its window back after you close it. Closing the window leaves project environments available. Sleep active environments before stopping the manager.
 
 If **Manager update ready** appears, the previous manager is still serving existing environments. The installed app retries automatically once all environments are idle and asleep. You can also end review holds and sleep each checkout when its work is complete, then select **Activate update**. Cradle restores sleeping links and uses the revised recipe on the next wake. No data import is needed.
 
@@ -34,7 +34,7 @@ Only run projects you trust. Even a private container can reach servers on your 
 
 ### Filter by project
 
-Choose a repository from **All projects** to filter Worktrees, Services and Containers. The selection stays in place when you refresh. Settings contains machine-level controls. On **Worktrees**, choose **Start** to run a branch with the project defaults or its saved overrides. Cradle handles first-time setup and shows **Open** and the app URL once the HTTPS check passes. Choose **Sleep** when you finish. Reopening a bookmarked URL wakes a sleeping environment. The browser refreshes while the services start.
+Choose a repository from **All projects** to filter Worktrees, Services and Containers. The selection stays in place when you refresh. Settings contains machine-level controls. **Worktrees** lists the latest edits first. The date is the newest uncommitted change, commit or branch switch. Search by folder, branch or state. Choose **Start** to run a branch with the project defaults or its saved overrides. Cradle handles first-time setup and shows **Open** and the app URL once the HTTPS check passes. Choose **Sleep** when you finish. Reopening a bookmarked URL wakes a sleeping environment. The browser refreshes while the services start.
 
 The **•••** menu on a worktree row includes **Configure environment**. Review a branch that needs different services or select a private copy for an eligible service. Save your choices to apply them on the next start. Choose **Use project default** to clear an override. **Manage** opens details for a registered environment.
 

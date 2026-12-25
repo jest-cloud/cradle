@@ -117,6 +117,7 @@ def exercise(lab):
             "desktop_apply",
             "desktop_pin",
             "desktop_cancel_start",
+            "desktop_boot_log",
             "desktop_quit",
         ):
             with socket.socket(socket.AF_UNIX) as sock:

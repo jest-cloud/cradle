@@ -3,6 +3,7 @@ use cradle_engine::machine;
 use cradle_engine::process;
 use cradle_gateway::{gateway, tls};
 mod desktop;
+mod edited;
 mod pilot;
 mod projects;
 mod qualification;

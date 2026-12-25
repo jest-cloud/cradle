@@ -1,12 +1,14 @@
 //! HTTP on the manager's private engine socket, independent of Docker contexts.
 use anyhow::{Result, ensure};
 use bytes::Bytes;
+use futures_util::{StreamExt, stream};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     time::Duration,
@@ -94,6 +96,87 @@ pub async fn local_image(engine: &Path, tag: &str) -> Result<String> {
     Ok(record.id)
 }
 
+/// One line that a service printed, in nanoseconds of this Mac's clock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    pub at: i128,
+    pub service: String,
+    pub text: String,
+}
+
+/// What these containers printed since a moment, by placement. The VM's clock
+/// can lag behind the Mac's after sleep, so ask in its time and answer in ours.
+pub async fn output(
+    engine: &Path,
+    services: &BTreeMap<String, String>,
+    since: i128,
+) -> Result<Vec<Output>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Info {
+        system_time: String,
+    }
+    let socket = &Socket::new(engine)?;
+    let info: Info = socket.get("/v1.41/info").await?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+    let ahead = nanos(&info.system_time).map_or(0, |vm| vm - now);
+    // Reading the clock takes a moment. An extra second loses no first line.
+    let from = (since + ahead) / 1_000_000_000 - 1;
+    let all = crate::usage::Meter::new(engine)?.all_containers().await?;
+    let mut reads = stream::iter(all.into_iter().filter_map(|c| {
+        let service = services.get(c.labels.get("cradle.placement")?)?.clone();
+        (full_id(&c.id) && c.state != "created").then_some((c.id, service))
+    }))
+    .map(|(id, service)| async move {
+        let uri = format!(
+            "/v1.41/containers/{id}/logs?stdout=true&stderr=true&timestamps=true&tail=200&since={from}"
+        );
+        let data = socket
+            .request(Request::get(uri).body(Full::default())?)
+            .await?;
+        anyhow::Ok((service, data))
+    })
+    .buffer_unordered(4);
+    let mut lines = Vec::new();
+    while let Some(read) = reads.next().await {
+        // A container can end and disappear while its neighbors carry on.
+        let Ok((service, data)) = read else { continue };
+        for line in String::from_utf8_lossy(&unframe(&data)).lines() {
+            if let Some((stamp, text)) = line.split_once(' ')
+                && let Some(at) = nanos(stamp)
+            {
+                lines.push(Output {
+                    at: at - ahead,
+                    service: service.clone(),
+                    text: text.trim_end_matches('\r').to_owned(),
+                });
+            }
+        }
+    }
+    Ok(lines)
+}
+
+fn nanos(stamp: &str) -> Option<i128> {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let time = OffsetDateTime::parse(stamp, &Rfc3339).ok()?;
+    Some(time.unix_timestamp_nanos())
+}
+
+/// Without a terminal, Docker puts eight bytes before each piece of output:
+/// the stream, three zeros and the length. With one, it sends plain text.
+fn unframe(data: &[u8]) -> Vec<u8> {
+    let mut text = Vec::with_capacity(data.len());
+    let mut rest = data;
+    while let [0..=2, 0, 0, 0, a, b, c, d, tail @ ..] = rest {
+        let size = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+        let (piece, next) = tail.split_at(size.min(tail.len()));
+        text.extend_from_slice(piece);
+        rest = next;
+    }
+    text.extend_from_slice(rest);
+    text
+}
+
 /// A Docker exec is allocated separately from starting it. Persist this handle
 /// before start. Recovery must only inspect it, never retry the start request.
 #[derive(Clone, Serialize, Deserialize)]
@@ -175,6 +258,19 @@ impl Exec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_is_read_with_and_without_a_terminal() {
+        let mut framed = vec![1, 0, 0, 0, 0, 0, 0, 4];
+        framed.extend(b"one\n");
+        framed.extend([2, 0, 0, 0, 0, 0, 0, 200]);
+        framed.extend(b"cut off");
+        assert_eq!(unframe(&framed), b"one\ncut off");
+        assert_eq!(unframe(b"2026-12-24T"), b"2026-12-24T");
+        assert_eq!(nanos("1970-01-01T00:00:01.000000002Z"), Some(1_000_000_002));
+        assert_eq!(nanos("1970-01-01T01:00:01+01:00"), Some(1_000_000_000));
+        assert_eq!(nanos("soon"), None);
+    }
 
     #[test]
     fn only_a_matching_started_exec_with_an_exit_code_confirms_exit() {

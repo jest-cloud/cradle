@@ -83,6 +83,21 @@ pub struct Machine {
     pid: Option<u32>,
     started: bool,
 }
+async fn follow(
+    stream: impl tokio::io::AsyncRead + Unpin,
+    line: &(dyn Fn(&str) + Send + Sync),
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncBufReadExt;
+    let mut reader = tokio::io::BufReader::new(stream);
+    let mut all = Vec::new();
+    loop {
+        let start = all.len();
+        if reader.read_until(b'\n', &mut all).await? == 0 {
+            return Ok(all);
+        }
+        line(String::from_utf8_lossy(&all[start..]).trim_end());
+    }
+}
 fn checked(out: std::process::Output, name: &str) -> Result<String> {
     if !out.status.success() {
         // The reason comes last, for example after a long build.
@@ -251,6 +266,37 @@ impl Machine {
         .await
         .context("private engine timed out")??;
         checked(out, "Docker CLI")
+    }
+    /// The same, passing on each line as soon as the command prints it.
+    pub async fn engine_lines(
+        &self,
+        args: &[&str],
+        seconds: u64,
+        line: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<String> {
+        use std::process::Stdio;
+        let mut child = tokio::process::Command::from(self.command(&self.docker))
+            .kill_on_drop(true)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = follow(child.stdout.take().unwrap(), line);
+        let stderr = follow(child.stderr.take().unwrap(), line);
+        let (stdout, stderr, status) = timeout(Duration::from_secs(seconds), async {
+            tokio::try_join!(stdout, stderr, child.wait())
+        })
+        .await
+        .context("private engine timed out")??;
+        checked(
+            std::process::Output {
+                status,
+                stdout,
+                stderr,
+            },
+            "Docker CLI",
+        )
     }
     /// Detect the previous engine before the new helper can take over its
     /// socket, change the journal or present an empty replacement engine.

@@ -53,7 +53,13 @@ impl Pool {
         private: &[String],
         journal: &impl StartJournal,
     ) -> Result<Worker> {
-        let _turn = self.launch_turn.lock().await;
+        let _turn = match self.launch_turn.try_lock() {
+            Ok(turn) => turn,
+            Err(_) => {
+                journal.say("", "Waiting for another start to finish");
+                self.launch_turn.lock().await
+            }
+        };
         let mut runtime = self.inner.lock().await;
         // This request may have reserved capacity before a different
         // cancellation paused starts. Never lend an unverified provider.
@@ -66,6 +72,7 @@ impl Pool {
                 self.cache.is_file(),
                 "Choose dmx in Cradle Settings before starting an environment."
             );
+            journal.say("", "Starting the engine");
             let limits = crate::admission::Limits::read(root)?;
             Machine::check_storage(&storage)?;
             restart::check_disk(root, false)?;

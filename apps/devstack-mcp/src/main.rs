@@ -2,6 +2,7 @@
 //! service. Only the stdio branch processes model-controlled input.
 mod admission;
 mod authority;
+mod boot;
 mod compose;
 mod configuration;
 mod file_lock;
@@ -51,7 +52,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 28;
+const DESKTOP_REVISION: u64 = 29;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -216,6 +217,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                         | "desktop_list"
                         | "desktop_sleep"
                         | "desktop_cancel_start"
+                        | "desktop_boot_log"
                         | "desktop_end_review"
                         | "desktop_quit"
                 ))
@@ -873,6 +875,12 @@ async fn main() -> Result<()> {
                 "{}",
                 request(&state, &key, "desktop_cancel_start", args).await?
             );
+            Ok(())
+        }
+        "--boot-log" => {
+            let key = grant(&state, "desktop")?;
+            let args = json!({"environment_id":arg(1)?});
+            println!("{}", request(&state, &key, "desktop_boot_log", args).await?);
             Ok(())
         }
         "--start" => {
