@@ -959,7 +959,7 @@
     },
     {
       "name": "stack_add",
-      "description": "Add the local checkout you are working in, or update it after its branch, Compose file or build files changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
+      "description": "Add project with scope project only on explicit user request. Configures the main worktree and matching worktrees, including validated existing providers. Omit scope for ordinary worktree setup or updates. Inspect the returned worktree. Skip during read-only reviews. Safe to repeat. Starts nothing.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -969,7 +969,15 @@
             "minLength": 1,
             "maxLength": 4096,
             "pattern": "^/",
-            "description": "Absolute path of the checkout you are working in. A folder inside it works too."
+            "description": "Absolute path of the selected worktree or a folder inside it."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "worktree",
+              "project"
+            ],
+            "description": "Defaults to worktree. Use project only for an explicit Add project request."
           }
         },
         "required": [
@@ -1010,7 +1018,20 @@
               },
               "added": {
                 "type": "boolean",
-                "description": "False when Cradle already had this checkout."
+                "description": "False when Cradle already had this worktree."
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                "description": "Main environment ID for Add project."
+              },
+              "worktree_count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "description": "Git worktrees found, including any that do not match. Matching addresses are prepared in the background."
               }
             },
             "required": [

@@ -63,6 +63,7 @@ bad = [
     ("inspect", {"worktree": "../escape"}),
     ("add", {"worktree": p, "app": "web"}),
     ("add", {"worktree": p, "confirmed": True}),
+    ("add", {"worktree": p, "scope": "machine"}),
     ("retire", {"worktree": p, "into": "--force", "request_id": "x"}),
     ("retire", {"worktree": p, "request_id": "x", "confirmed": True}),
     ("retire", {"worktree": p, "remove_data": True, "request_id": "x"}),

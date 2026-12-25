@@ -14,6 +14,9 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
 const GUEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.tar"));
+/// Memory that a VM with a large limit takes at boot, mostly for file cache.
+const CACHED_MIB: u64 = 8192;
+const GROW: &str = include_str!("machine/grow.sh");
 pub const RELEASE: &str =
     "https://github.com/cothis/dmx/releases/download/v0.5.0/dmx-0.5.0-darwin-arm64.tar.gz";
 pub const DIGEST: &str = "4c0a6d590161e1fe626a43534b6415babb649c0018026c13980ebbb4e2058d88";
@@ -351,7 +354,30 @@ impl Machine {
         })
         .await
         .context("Docker did not start in the private dmx VM")?;
+        // Without this the stack is slow, not broken.
+        if let Err(error) = self.keep_cache().await {
+            eprintln!("The VM may reread files from disk: {error:#}");
+        }
         Ok(())
+    }
+
+    /// Let Linux use most of the VM's memory limit for file cache.
+    async fn keep_cache(&self) -> Result<()> {
+        let most = Self::configured_memory(&self.storage())? * 3 / 4;
+        let first = most.min(CACHED_MIB);
+        // It stays in the VM and ends with it.
+        let detach = r#"setsid sh -c "$1" grow "$2" "$3" </dev/null >/dev/null 2>&1 &"#;
+        let mut cmd = tokio::process::Command::from(self.command(&self.dmx));
+        let output = timeout(
+            Duration::from_secs(10),
+            cmd.kill_on_drop(true)
+                .args(["exec", "--", "sh", "-c", detach, "sh", GROW])
+                .args([first.to_string(), most.to_string()])
+                .output(),
+        )
+        .await
+        .context("The VM did not answer")??;
+        checked(output, "dmx exec").map(drop)
     }
 
     async fn prepare(&mut self, lab: bool, resources: Option<(u64, u64)>) -> Result<()> {

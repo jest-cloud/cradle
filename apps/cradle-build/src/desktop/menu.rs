@@ -162,13 +162,44 @@ async fn perform(hosts: &mut [Host], action: &str) -> Result<()> {
 
 pub(super) async fn run(mut requests: mpsc::Receiver<Request>, proxy: EventLoopProxy<Ui>) {
     let mut hosts = Vec::new();
-    let mut poll = tokio::time::interval(Duration::from_secs(15));
-    poll.tick().await; // The initial dashboard request supplies the first list.
+    // Reuse the small manager summaries for the dashboard, including wakes
+    // initiated by a browser. Only transitions need a new dashboard inventory.
+    let states = |hosts: &[Host]| {
+        hosts
+            .iter()
+            .map(|host| {
+                let rows = host
+                    .rows
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!([
+                            p["id"],
+                            p["state"],
+                            p["missing"],
+                            p["held"],
+                            p["attention"]
+                        ])
+                    })
+                    .collect::<Vec<_>>();
+                (host.id.clone(), host.unavailable, rows)
+            })
+            .collect::<Vec<_>>()
+    };
     loop {
+        let changing = hosts.iter().any(|host: &Host| {
+            host.rows.iter().any(|p| {
+                matches!(
+                    p["state"].as_str(),
+                    Some("starting" | "stopping" | "waking" | "retiring")
+                )
+            })
+        });
+        let delay = Duration::from_millis(if changing { 2500 } else { 15000 });
         let request = tokio::select! {
             r = requests.recv() => match r { Some(r) => r, None => break },
-            _ = poll.tick() => Request::Poll,
+            _ = tokio::time::sleep(delay) => Request::Poll,
         };
+        let before = (!matches!(request, Request::Dashboard(_))).then(|| states(&hosts));
         let result = match request {
             Request::Dashboard(value) => refresh(&mut hosts, Some(&value), false).await,
             Request::Poll => refresh(&mut hosts, None, false).await,
@@ -180,6 +211,9 @@ pub(super) async fn run(mut requests: mpsc::Receiver<Request>, proxy: EventLoopP
             Ok(true) => Ok(hosts.clone()),
             Err(e) => Err(e.to_string()),
         };
+        if reply.is_ok() && before.is_some_and(|previous| previous != states(&hosts)) {
+            let _ = proxy.send_event(Ui::Reply(serde_json::json!({"kind":"project-changed"})));
+        }
         if proxy.send_event(Ui::MenuResult(reply)).is_err() {
             break;
         }

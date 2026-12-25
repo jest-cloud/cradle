@@ -18,7 +18,7 @@ pub trait StartJournal {
     async fn cancelled(&self) -> bool {
         false
     }
-    async fn begin_rollback(&self) -> Option<Pending> {
+    async fn begin_rollback(&self, _error: &anyhow::Error) -> Option<Pending> {
         None
     }
 }

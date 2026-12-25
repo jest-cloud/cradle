@@ -6,7 +6,7 @@ Cradle prepares local HTTPS addresses for matching worktrees in the background. 
 
 Use Git or your coding agent to manage worktrees. Cradle checks configured projects for new members approximately every 15 seconds. A worktree with a different Compose recipe, build inputs or dependency access may need its own configuration. Cradle leaves it out instead of extending access silently. A disconnected disk or missing folder is insufficient evidence of deletion.
 
-A connected agent can also [add a single worktree](#let-agents-manage-projects). Existing single-worktree registrations remain separate until you choose **Add project** and save project settings. A local HTTPS trust setup may be needed once per Mac.
+You can also [ask a connected agent to add the project](#let-agents-manage-projects). **Add project** works even if you previously registered just one worktree. A local HTTPS trust setup may be needed once per Mac.
 
 ## Desktop setup and updates
 
@@ -14,7 +14,7 @@ On first launch, choose **Set up dmx** in Settings and follow the [runtime setup
 
 Click the Cradle icon in the menu bar. Each host shows its active environment count. Choose **Cradle** for the primary manager or a running worktree by name, then select a checkout to start, sleep or wake its environment. **Open in Browser** and **Copy URL** use the verified HTTPS address. Choose **Show Cradle** for setup and detailed diagnostics. Closing the window leaves project environments available. Sleep active environments before stopping the manager.
 
-If **Manager update ready** appears, the previous manager is still serving existing environments. Keep using them until you are ready to switch. End review holds and sleep each checkout when its work is complete, then select **Activate update**. Cradle restores sleeping links and uses the revised recipe on the next wake. No data import is needed.
+If **Manager update ready** appears, the previous manager is still serving existing environments. The installed app retries automatically once all environments are idle and asleep. You can also end review holds and sleep each checkout when its work is complete, then select **Activate update**. Cradle restores sleeping links and uses the revised recipe on the next wake. No data import is needed.
 
 Cradle recognizes an existing trusted mkcert authority. On a Mac without one, **Set up HTTPS** offers a separate local authority and requests macOS approval for TLS trust in the login keychain. The signing key can issue certificates trusted by this user. Keep the state directory private. **Remove Cradle trust** targets the recorded Cradle fingerprint and requires all environments to be asleep. If you already removed the certificate in Keychain Access, you can still remove the local signing files from the repair screen. Cradle checks the issuing authority, hostname and matching key before deleting cached environment identities. Cradle leaves an externally installed mkcert authority under its owner’s control. The install and removal prompts still need a clean-Mac test.
 
@@ -34,7 +34,14 @@ Only run projects you trust. Even a private container can reach servers on your 
 
 ### Filter by project
 
-Choose a repository from **All projects** to filter Worktrees, Services and Containers. The selection stays in place when you refresh. Settings contains machine-level controls. On Worktrees, open the URL, start or sleep an eligible worktree, or choose **Manage** for its details. The Environments list remains available for older registrations and recovery. A worktree without a runnable configuration has no Start action. If **Check settings** appears, compare its Compose configuration and service access with the main worktree. After restoring matching settings, choose **Refresh** to request another scan.
+Choose a repository from **All projects** to filter Worktrees, Services and Containers. The selection stays in place when you refresh. Settings contains machine-level controls. On **Worktrees**, choose **Start** to run a branch with the project defaults or its saved overrides. Cradle handles first-time setup and shows **Open** and the app URL once the HTTPS check passes. Choose **Sleep** when you finish. Reopening a bookmarked URL wakes a sleeping environment. The browser refreshes while the services start.
+
+The **•••** menu on a worktree row includes **Configure environment**. Review a branch that needs different services or select a private copy for an eligible service. Save your choices to apply them on the next start. Choose **Use project default** to clear an override. **Manage** opens details for a registered environment.
+
+The **•••** menu beside the project name contains two infrequent actions.
+
+- **Repair project** immediately restores project settings from a matching registration, prepares missing environments and refreshes local addresses. It preserves active work and data. It skips incompatible worktrees and keeps service links intact.
+- **Configure project** opens the main worktree’s settings. Use **Show in Finder** to edit the active Compose file or [local profile](Local-profiles.md). Select **Reload** to review the result and **Save project** to apply it to matching worktrees. Use this for a change in services or permissions.
 
 ### Service settings
 
@@ -80,7 +87,7 @@ In **Projects → Worktrees**, expand **Cradle builds** under the host repositor
 
 ### Browser addresses
 
-The gateway binds TCP 443 on the Mac's loopback interface. It selects the certificate and checkout by TLS server name, checks the HTTP host and routes the request to that checkout’s private web service. Browsers omit the default HTTPS port. A URL such as `https://ledger-main-7h2x.localhost` includes the project, branch slug and a short checkout identifier. The manager refuses conflicting hostnames. When 443 is busy at setup, Cradle tries one shared loopback listener on 18443, then a system-assigned port. All origins include that port. Existing connections stay open during certificate refresh. Cradle checks for renewal every six hours and on startup. **Repair HTTPS** reloads the certificate and rechecks an active environment. A missing or untrusted local mkcert authority still requires user setup.
+The gateway binds TCP 443 on the Mac's loopback interface. It selects the certificate and checkout by TLS server name, checks the HTTP host and routes the request to that checkout’s private web service. Browsers omit the default HTTPS port. A URL such as `https://ledger-main-7h2x.localhost` includes the project, branch slug and a short checkout identifier. The manager refuses conflicting hostnames. When 443 is busy at setup, Cradle tries one shared loopback listener on 18443, then a system-assigned port. All origins include that port. Existing connections stay open during certificate refresh. Cradle checks for renewal every six hours and on startup. **Repair project** reloads the certificate and rechecks an active environment. A missing or untrusted local mkcert authority still requires user setup.
 
 ## Use Codex or Claude Desktop
 
@@ -107,24 +114,23 @@ Do not delete the journal, replace the engine, or run a container or volume prun
 
 A connected agent can preview and save service settings, including shared services, with `stack_configure`. For an explicit [project removal](Worktree-cleanup.md), it must preview the main worktree with `stack_remove` and submit the matching ID and revision. Only connect clients you trust to make these changes.
 
-A connected agent adds the checkout it works in with `stack_add`, then plans and starts the environment. If the branch, Compose file or Dockerfile changes, the agent can update the checkout while its environment sleeps. The checkout’s activity shows which client did it.
+Ask a connected agent to **Add project** from the main folder or a matching worktree.
 
-Adding a checkout lets its code run in the private engine with network access. To manage projects and shared services yourself, choose **Projects → Settings → Agents can manage projects → Turn off**. Agents can still run configured projects.
+> Add this project to Cradle, start only my current worktree and give me its verified HTTPS link.
 
-The following operations need desktop configuration when adding a worktree with `stack_add`.
+The agent calls `stack_add` with `scope: project`. Cradle uses the main worktree’s configuration and prepares addresses for matching worktrees. You can ask to add the project without starting anything. An ordinary request to run a single worktree keeps the narrower permissions of `stack_add` without project scope.
 
-- The first time a repository [shares a service](Data-isolation.md) or reads [settings and secrets](Compose.md#settings-and-secrets). Other worktrees with the same setup can follow without you.
-- Linking a service from another checkout, or changing a linked checkout.
-- Allowing [Compose live reload](#live-reload-for-a-private-compose-service) in a checkout or changing its approved build or policy.
-- Setting up HTTPS trust.
-- A new Compose definition that [borrows an existing provider](Data-isolation.md#use-an-existing-provider-from-another-repository) from another repository.
-- A Compose setup that shares a stateless service machine-wide, until a checkout of the same repository has that exact setup approved.
+Project registration authorizes the configured [settings and secrets](Compose.md#settings-and-secrets), live reload files and shared services for matching worktrees. Project code can run with network access. For an [existing provider](Data-isolation.md#use-an-existing-provider-from-another-repository), Cradle checks the source and pins its identity. Verify that each caller uses its own data and restricted credentials. A project cannot replace a worktree-specific service link.
+
+To manage projects and shared services yourself, choose **Projects → Settings → Agents can manage projects → Turn off**. Agents can still run configured projects. The desktop controls this setting, service replacement links and HTTPS trust.
 
 ### Manual controls
 
 Review estimated memory and placements before starting. Under **Settings**, review shared services and [set resource limits](Desktop-controls.md#resource-limits) for the local manager. A blocked environment’s **Review limits** button opens these settings. The defaults allow four active environments and 5,120 MiB of projected engine workloads. Plans reserve nothing. The manager checks capacity again under lock at start and deduplicates shared reservations. **Pin** protects a checkout until you unpin it. **Review 30 min** creates a timed hold. Run the named checks in the project card and open the event list for results. Close the window to leave the manager running.
 
-Expand the activity details for per-service estimates and the reasons for them. Cradle reserves 512 MiB for a local image build. Recent memory peaks still carry a 25% margin. If a new start needs capacity, Cradle first checks for work already eligible to sleep. It preserves active leases, pins, reviews, jobs and requests. A sleeping Compose checkout can leave its last shared provider running for five minutes. This provider still counts toward the memory limit and can serve the next compatible checkout.
+The engine memory limit is a ceiling. The VM takes up to 8 GiB of it at boot, or three quarters of a smaller limit, so Linux can cache the files that compilers and databases reread. It takes more only while files are still being reread. Unused pages go back to the Mac, and most of the cache follows once the disk is quiet.
+
+Expand the activity details for per-service estimates and the reasons for them. Cradle reserves 512 MiB for a local image build. Estimates follow each service’s recent use plus a 25% margin, with room for the largest recent peak among them. If a new start needs capacity, Cradle first checks for work already eligible to sleep. It preserves active leases, pins, reviews, jobs and requests. A sleeping Compose checkout can leave its last shared provider running for five minutes. This provider still counts toward the memory limit and can serve the next compatible checkout.
 
 ### Set limits and share stateless tools
 
@@ -167,7 +173,7 @@ target = "/app"
 files = ["src/label.cjs"]
 ```
 
-Set the Dockerfile's final `WORKDIR` to `/app`. For a Node server that imports `./src/label.cjs`, use a watch command such as `CMD ["node", "--watch", "server.cjs"]`. Sleep any running environment and approve the checkout in **Projects**. Confirm the service, file list and guest directory. Each checkout needs this approval, including linked Git worktrees. Only approve code you trust to run with the service's network access and credentials.
+Set the Dockerfile's final `WORKDIR` to `/app`. For a Node server that imports `./src/label.cjs`, use a watch command such as `CMD ["node", "--watch", "server.cjs"]`. Sleep the environment before changing its configuration. Check the service, file list and guest directory before using **Add project** in Cradle or through a connected agent. Matching worktrees inherit the settings. Only approve code you trust to run with the service's network access and credentials.
 
 Cradle keeps the listed files out of the Docker build. Build steps such as `COPY` and `RUN` must work without them. Cradle copies them to the private container before startup and copies edits while it is awake. In this example `web/src/label.cjs` becomes `/app/src/label.cjs`. There are no host mounts. The app handles reloading and any browser updates. A server that reads a file only at startup needs a watcher. Edits made during sleep arrive on wake.
 
@@ -199,7 +205,9 @@ Run `python3 tools/test-compose.py --crash` after building to exercise three syn
 Add `--compare /path/to/new.csv` to the Compose test to compare private and shared renderers on warm images.
 
 
-Run `python3 tools/test-agent-add.py` after building to check how agents add checkouts. It uses private managers and throwaway Git repositories, starts no VM and needs the Mac's existing trusted mkcert authority.
+Run `tools/serial python3 tools/test-agent-add.py` after building to check Add project, repair and worktree preferences. It uses private managers and throwaway Git repositories, starts no VM and needs the Mac's existing trusted mkcert authority.
+
+Run `tools/serial python3 tools/test-worktree-start.py` with the cached runtime to verify first start in a disposable VM. It fetches content unique to the selected branch over trusted HTTPS, sleeps the environment and checks that Start restores the same URL.
 
 Run `python3 tools/test-any-stack.py` after building to start stacks that have nothing in common, in Python, PHP, Go and Ruby with different databases. It checks builds, live edits, settings, sharing and recovery. Add `--only` with one name for a shorter run.
 

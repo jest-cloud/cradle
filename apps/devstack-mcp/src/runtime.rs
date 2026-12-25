@@ -105,9 +105,6 @@ impl Pool {
             }
             self.admission.bind(p, private, &binding.containers).await;
             running.promote(self.root(), &self.admission).await?;
-            if let Err(error) = running.tidy_images(p, self.root()).await {
-                eprintln!("Could not remove old images: {error:#}");
-            }
             anyhow::Ok(worker)
         }
         .await;
@@ -121,7 +118,7 @@ impl Pool {
             {
                 error = error.context(said);
             }
-            if let Some(pending) = journal.begin_rollback().await {
+            if let Some(pending) = journal.begin_rollback(&error).await {
                 return match running.cancel_start(self.root(), p, &pending).await {
                     Ok(()) => Err(error.context(Cancelled::Clean)),
                     Err(problem) => {

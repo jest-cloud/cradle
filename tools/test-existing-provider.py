@@ -275,11 +275,14 @@ assert run("GET " + key).splitlines()[-1].decode() == sys.argv[2]
         print("Prefetch left the first address asleep", flush=True)
         agent = Client({"command": str(exe), "args": ["--client", "codex"]}, str(shop), "test")
         try:
-            agent.call("add", denied="APPROVAL_REQUIRED")
-            view = bridge("--discover", shop)
+            agent.call("inspect", denied="UNREGISTERED")
+            added = agent.call("add", scope="project")
+            assert added["added"] and added["worktree"] == str(shop)
+            assert added["project_id"] == added["environment_id"] == agent.call("inspect")["environment_id"]
+            assert row(shop)["state"] == "sleeping" and not engine.exists()
+            view = row(shop)
             db = next(s for s in view["compose"] if s["service"] == "db")
             assert db["separate"] == "name" and db["existing_key"] == key(owner, "store")
-            bridge("--approve", shop, view["approval"])
             agent.call("plan", private_services=["shop.db"], denied="INVALID_POLICY")
             for alias, service in [("db", "store"), ("cache", "cache"), ("jobs", "jobs")]:
                 assert key(shop, alias) == key(owner, service)
@@ -312,9 +315,13 @@ target.createUser({{user:"reader",pwd:{json.dumps(password)},roles:["readWrite"]
             for name in ("db", "cache", "jobs"):
                 placement = next(p for p in plan["placements"] if p["service"] == "shop." + name)
                 assert placement["action"] == "reuse" and placement["additional_mib"] == 0
+            job = agent.call("start", plan_id=plan["plan_id"], request_id=fresh())
+            status = agent.poll(job)
+            assert status["state"] == "ready" and status["urls"] == [row(shop)["url"]]
+            assert agent.call("release", request_id=fresh(), lease_id=job["lease_id"])["released"]
+            check_output(added, status)
         finally:
             agent.close()
-        start(shop)
         reader = key(shop, "reader")
         same_servers()
         secondary = scoped(shop, first=True)
@@ -432,7 +439,8 @@ assert command(sender, "PUBLISH events foreign") == b":1"
         query(store, "if(!db.getSiblingDB('fixed').records.findOne({_id:1})) quit(1)")
         print("Three independent providers survived project removal, offline source, cold restart and re-add", flush=True)
         bridge("--sleep", shop)
-        bridge("--retire", row(shop)["id"], "--confirmed-in-desktop")
+        borrower = row(shop)
+        bridge("--remove-project", borrower["id"], borrower["family"]["revision"], "--confirmed-in-desktop")
         for _ in range(60):
             if not any(p["root"] == str(shop) for p in bridge("--list")["projects"]):
                 break

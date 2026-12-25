@@ -119,10 +119,11 @@ async fn controller(
     let mut projects = crate::projects::Projects::default();
     let mut last = Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
-    if update::app().is_some() && !test {
-        // Commands wait for this, so none of them meets a manager that is restarting.
-        let _ = crate::projects::activate().await;
-    }
+    // Serialize activation with dashboard commands. If an install lands
+    // during a build, leave it running and retry only after work is idle.
+    let mut pending_activation =
+        update::app().is_some() && !test && crate::projects::activate().await.is_err();
+    let mut retry = Instant::now();
     if update::enabled() && !test {
         tokio::spawn(async {
             // Offline Macs retry the next day. Only an explicit update check downloads a release.
@@ -148,6 +149,16 @@ async fn controller(
                         Ok(())=>break,
                         Err(error)=>{let _=proxy.send_event(Ui::QuitFailed(format!("Could not quit Cradle. {error}")));}
                     }
+                    continue;
+                }
+                if action == "project-poll" {
+                    // Read independently so an inventory scan cannot block a click
+                    // or consume an outstanding configuration review.
+                    let proxy = proxy.clone();
+                    tokio::spawn(async move {
+                        let snapshot = crate::projects::Projects::default().handle("list").await.ok();
+                        let _ = proxy.send_event(Ui::Reply(json!({"kind":"project-poll","snapshot":snapshot})));
+                    });
                     continue;
                 }
                 if let Some(cmd) = action.strip_prefix("project-"){
@@ -202,6 +213,15 @@ async fn controller(
                 if proxy.send_event(Ui::Reply(reply)).is_err(){break}
             }
             _=ticker.tick()=>{
+                if pending_activation && retry.elapsed() >= Duration::from_secs(30) {
+                    retry = Instant::now();
+                    if let Ok(summary) = crate::projects::summary().await
+                        && summary["projects"].as_array().is_some_and(|rows| rows.iter().all(|p|
+                            matches!(p["state"].as_str(),Some("sleeping"|"stopped"|"failed"))
+                            && p["held"] != true && p["requests"].as_u64().unwrap_or(0) == 0)) {
+                        pending_activation = crate::projects::activate().await.is_err();
+                    }
+                }
                 if let Some(s)=&live{
                     let elapsed=last.elapsed().as_secs();
                     last+=Duration::from_secs(elapsed);
@@ -255,6 +275,7 @@ fn make_view(
                 || (req.body().starts_with("project-")
                     && req.body().contains("unit")
                     && req.body().len() <= 2304)
+                || (req.body().starts_with("project-approve~") && req.body().len() <= 4096)
                 || (req.body().starts_with("project-config-preview-") && req.body().len() <= 65560)
             {
                 let _ = bridge.try_send(req.body().clone());
@@ -358,7 +379,7 @@ pub fn launch(test: bool, show: bool) -> Result<()> {
                         let _ = view.evaluate_script(if action == "update" {
                             "projectView='settings';send('project-update')"
                         } else {
-                            "if (document.getElementById('projectNote')) send('project-list')"
+                            "if (document.getElementById('projectNote')) pollProjects()"
                         });
                     }
                 }

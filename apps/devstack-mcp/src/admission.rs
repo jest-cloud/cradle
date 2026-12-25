@@ -237,7 +237,15 @@ impl Book {
             .values()
             .map(|c| self.peaks.estimate(&c.fingerprint, c.baseline))
             .sum::<u64>();
-        workload + measured.values().sum::<u64>() + if self.building() { BUILD_MIB } else { 0 }
+        let burst = used
+            .values()
+            .map(|c| self.peaks.burst(&c.fingerprint, c.baseline))
+            .max()
+            .unwrap_or_default();
+        workload
+            + burst
+            + measured.values().sum::<u64>()
+            + if self.building() { BUILD_MIB } else { 0 }
     }
 }
 impl Admission {
@@ -397,10 +405,19 @@ impl Admission {
         }
         Some(samples)
     }
+    // A dashboard refresh may omit slow measurements. It must never queue
+    // retries for each row behind a lock also needed by actual launches.
+    pub async fn dashboard_sample(&self) -> Option<Claims> {
+        tokio::time::timeout(std::time::Duration::from_secs(3), self.measure())
+            .await
+            .ok()
+            .flatten()
+    }
     pub async fn remaining(&self) -> Option<u64> {
-        let mut book = self.book.lock().await;
+        let sample = self.dashboard_sample().await?;
+        let mut book = self.book.try_lock().ok()?;
         let used = book.used();
-        let occupied = book.occupied(&self.engine, &used, self.measured().await?);
+        let occupied = book.occupied(&self.engine, &used, sample);
         Some(
             Limits::effective(self.engine.parent()?)
                 .ok()?
@@ -415,7 +432,8 @@ impl Admission {
         reserve: bool,
         private: &[String],
     ) -> Quote {
-        self.evaluate(p, sleeping, reserve, private, &[]).await
+        self.evaluate(p, sleeping, reserve, private, &[], None)
+            .await
     }
     pub async fn project(
         &self,
@@ -424,7 +442,17 @@ impl Admission {
         private: &[String],
         idle: &[String],
     ) -> Quote {
-        self.evaluate(p, sleeping, false, private, idle).await
+        self.evaluate(p, sleeping, false, private, idle, None).await
+    }
+    pub async fn dashboard_quote(
+        &self,
+        p: &Project,
+        sleeping: bool,
+        private: &[String],
+        sample: &Option<Claims>,
+    ) -> Quote {
+        self.evaluate(p, sleeping, false, private, &[], Some(sample))
+            .await
     }
     async fn evaluate(
         &self,
@@ -433,14 +461,16 @@ impl Admission {
         reserve: bool,
         private: &[String],
         idle: &[String],
+        dashboard: Option<&Option<Claims>>,
     ) -> Quote {
         let mut book = self.book.lock().await;
         let mut used = book.used();
         let replacing = !reserve && idle.contains(&p.env());
-        let measured = self
-            .measured()
-            .await
-            .map(|m| book.occupied(&self.engine, &used, m));
+        let measured = match dashboard {
+            Some(sample) if !reserve => sample.clone(),
+            _ => self.measured().await,
+        }
+        .map(|m| book.occupied(&self.engine, &used, m));
         // Estimate the same transition that a real stop and start performs.
         // Retained providers stay charged during grace, including the one
         // being replaced. The old private instances and slot are released.
@@ -464,6 +494,7 @@ impl Admission {
         let mut cost = 0;
         let mut reservation = Reservation::default();
         let mut placements = Vec::new();
+        let mut burst = (0, 0);
         for (key, service, scope, claim, build) in quote_rows(p, private) {
             let exists = used.contains_key(&key);
             let borrowed = service
@@ -480,7 +511,11 @@ impl Admission {
             }
             .to_owned();
             if !exists && estimate > claim.baseline {
-                reason.push_str(". Includes recent peak plus 25% margin");
+                reason.push_str(". Based on recent use plus 25% margin");
+            }
+            if !exists {
+                let extra = book.peaks.burst(&claim.fingerprint, claim.baseline);
+                burst = burst.max((extra, placements.len()));
             }
             if build && !exists && !reservation.building {
                 reservation.building = true;
@@ -495,6 +530,13 @@ impl Admission {
                 "service":service,"scope":scope,"action":if exists{"reuse"}else if sleeping || borrowed{"wake"}else{"start"},
                 "reason":reason, "additional_mib":amount
             }));
+        }
+        if let (extra @ 1.., index) = burst {
+            cost += extra;
+            let row = &mut placements[index];
+            row["additional_mib"] = json!(row["additional_mib"].as_u64().unwrap_or(0) + extra);
+            let reason = row["reason"].as_str().unwrap_or_default();
+            row["reason"] = json!(format!("{reason}. Includes room for its recent peak"));
         }
         #[cfg(test)]
         let critical = self.critical.load(std::sync::atomic::Ordering::SeqCst);
@@ -748,6 +790,20 @@ mod measurement_tests {
         assert_eq!(peaks.estimate("large", 256), 6000);
     }
 
+    #[test]
+    fn a_brief_peak_is_a_burst_and_not_the_settled_use() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = root.path().join("engine");
+        let mut peaks = Peaks::default();
+        for mib in [80, 2400, 160] {
+            peaks.record(&storage, Claims::from([("compiles".into(), mib)]));
+        }
+        let peaks = Peaks::read(&storage);
+        assert_eq!(peaks.estimate("compiles", 100), 200);
+        assert_eq!(peaks.burst("compiles", 100), 2800);
+        assert_eq!(peaks.burst("unknown", 100), 0);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn rolling_peaks_survive_restart_expire_and_ignore_unrelated_containers() {
         follow_tokio_clock();
@@ -773,7 +829,7 @@ mod measurement_tests {
             learned.placements[0]["reason"]
                 .as_str()
                 .unwrap()
-                .contains("recent peak")
+                .contains("recent use")
         );
         let mut changed = p.clone();
         changed.compose = crate::compose::Recipe::sample("other");

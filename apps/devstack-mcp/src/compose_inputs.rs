@@ -431,6 +431,16 @@ fn context_files(
     Ok((snapshot, live))
 }
 
+pub struct StagedImage {
+    folder: tempfile::TempDir,
+    pub digest: String,
+}
+impl StagedImage {
+    pub fn path(&self) -> &Path {
+        self.folder.path()
+    }
+}
+
 /// Marks the digest of an image's own files among a checkout's sources.
 pub const BUILD: &str = "\u{1}build:";
 
@@ -550,7 +560,7 @@ impl Recipe {
             }
         }
         self.capture_mounts_using(root, &mut sources, local)?;
-        self.identify_shared()?;
+        self.identify_with_retired_checks(local.map(|profile| &profile.retired_checks))?;
         Ok(sources)
     }
 
@@ -615,7 +625,7 @@ impl Recipe {
         }
         Profile::checked(root, self)
     }
-    pub fn stage_build(&self, root: &Path, name: &str) -> Result<Option<tempfile::TempDir>> {
+    pub fn stage_build(&self, root: &Path, name: &str) -> Result<Option<StagedImage>> {
         let s = &self.services[name];
         let Some(build) = &s.build else {
             return Ok(None);
@@ -638,7 +648,12 @@ impl Recipe {
                 )?),
             "Source changed during build staging"
         );
-        Ok(Some(stage))
+        // Include everything the builder can read, even dependency files
+        // that will also be present in a source mount at runtime.
+        Ok(Some(StagedImage {
+            folder: stage,
+            digest: hash(serde_json::to_vec(&(build, captured))?),
+        }))
     }
 }
 
@@ -784,6 +799,9 @@ mod tests {
         )?;
         r.capture(&root)?;
         let stage = r.stage_build(&root, "web")?.unwrap();
+        let digest = stage.digest.clone();
+        fs::write(root.join("local"), "still ignored")?;
+        assert_eq!(r.stage_build(&root, "web")?.unwrap().digest, digest);
         assert_eq!(fs::read_dir(stage.path())?.count(), 2);
         assert_eq!(fs::read(stage.path().join("app.js"))?, b"reviewed");
         assert!(copy_context(&root, "../", None, None, "Dockerfile").is_err());
@@ -794,6 +812,7 @@ mod tests {
         assert_ne!(r.capture(&root)?, before);
         assert_eq!(r, reviewed);
         let stage = r.stage_build(&root, "web")?.unwrap();
+        assert_ne!(stage.digest, digest);
         assert_eq!(fs::read(stage.path().join("app.js"))?, b"changed");
         fs::write(root.join(".dockerignore"), "*.md")?;
         git(&["add", ".dockerignore"]);

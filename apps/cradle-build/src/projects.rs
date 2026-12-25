@@ -1,8 +1,9 @@
-//! Only a native folder selection can initiate approval. All actions from the
-//! webview address enrolled checkouts by opaque ID.
+//! Native folder selection or a freshly resolved Git row can initiate review.
+//! The webview never supplies a path for approval.
 mod containers;
 mod controls;
 mod inventory;
+mod registration;
 use crate::{update, worktrees};
 use anyhow::{Context, Result, ensure};
 pub(crate) use inventory::dashboard;
@@ -44,7 +45,7 @@ pub async fn call_at(bridge: &Path, args: &[&str]) -> Result<Value> {
     // Only approval changes and explicit upgrades can require a restart.
     if !matches!(
         args.first().copied(),
-        Some("--approve" | "--save-project" | "--activate")
+        Some("--approve" | "--save-project" | "--save-environment" | "--activate")
     ) && self::bridge().as_deref().ok() != Some(bridge)
     {
         command.env("CRADLE_RUNNING_ONLY", "1");
@@ -136,12 +137,14 @@ async fn copy_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-// Never accept a URL from the view or a cached menu. Only the manager's
-// fresh list includes URLs for environments that passed its HTTPS probe.
+// Never accept a URL from the view or a cached menu. The manager's fresh list
+// has the address of every environment that it serves: `url` once it passed the
+// HTTPS probe, and `wake_url` while it sleeps or waits for that probe.
 pub fn verified_url(p: &Value) -> Result<&str> {
     let sleeping = p["state"] == "sleeping" && p["missing"] != true;
-    let url = p[if sleeping { "wake_url" } else { "url" }]
+    let url = (if sleeping { &Value::Null } else { &p["url"] })
         .as_str()
+        .or_else(|| p["wake_url"].as_str().filter(|_| p["missing"] != true))
         .context("Wait for Cradle to verify the app URL.")?;
     let host = p["host"].as_str().context("Missing app host")?;
     let port = p["port"].as_u64().context("Missing port")?;
@@ -295,6 +298,7 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
             // Approval always uses the candidate retained by native code.
             ensure!(
                 matches!(cmd, "choose" | "activate")
+                    || registration::action(cmd).is_some()
                     || link_selection(cmd).is_some()
                     || cmd.split_once('-').is_some_and(|(verb, project)| {
                         valid_project_id(project)
@@ -357,7 +361,9 @@ impl Projects {
         if action.starts_with("config-") {
             return self.configuration(action).await;
         }
+        let feedback;
         let mut note = "";
+        let mut preparing = false;
         let (scope, action) = split_scope(action)?;
         if !action.starts_with("applyprivate-") {
             self.placement = None;
@@ -468,7 +474,7 @@ impl Projects {
                 if output.status.success() {
                     call(&[&format!("--{action}"), "--confirmed-in-desktop"]).await?;
                     note = if action == "trust" {
-                        "Local HTTPS verified. Repair existing HTTPS certificates if required."
+                        "Local HTTPS verified."
                     } else {
                         "Cradle signing authority removed."
                     };
@@ -575,43 +581,78 @@ impl Projects {
                 });
                 return Ok(review);
             }
-            "choose" => {
+            cmd if cmd == "choose" || registration::action(cmd).is_some() => {
                 self.candidate = None;
                 let manager = target(scope).await?;
-                if let Some(path) = select().await? {
+                let (verb, ticket) = registration::action(cmd).unwrap_or(("choose", ""));
+                let selected = if verb == "choose" {
+                    select()
+                        .await?
+                        .map(|path| (path, String::new(), Value::Null))
+                } else {
+                    Some(registration::select_row(&manager, verb, ticket).await?)
+                };
+                if let Some((path, branch, source)) = selected {
                     ensure!(
                         target(scope).await? == manager,
                         "The selected manager changed."
                     );
-                    let project = match call_at(&manager, &["--discover-project", &path]).await {
-                        Ok(project) => project,
-                        Err(error) => {
-                            // The folder picker adds a trailing slash. Match only
-                            // the exact root in the existing Git worktree list.
-                            let root = Path::new(&path).canonicalize().ok();
-                            let reason = error.to_string();
-                            return Ok(json!({
-                                "kind":"checkout-error", "scope":scope, "root":root,
-                                "error":reason.strip_prefix("Error: ").unwrap_or(&reason)
-                            }));
+                    if verb == "launch" {
+                        let main = source["main"].as_str().context("Refresh Worktrees.")?;
+                        call_at(&manager, &["--start-worktree", &path, &branch, main]).await?;
+                    } else if verb == "repairproject" {
+                        feedback = registration::repair(&manager, &path).await?;
+                        note = &feedback;
+                    } else {
+                        let single = matches!(verb, "editenv" | "revealenv");
+                        let discover = if single {
+                            "--discover-environment"
+                        } else {
+                            "--discover-project"
+                        };
+                        let config = (verb != "choose").then(|| {
+                            json!({
+                                "ticket":ticket,"scope":scope,"source":source,"single":single
+                            })
+                        });
+                        let mut project = match call_at(&manager, &[discover, &path]).await {
+                            Ok(project) => project,
+                            Err(error) => {
+                                let root = Path::new(&path).canonicalize().ok();
+                                let reason = error.to_string();
+                                return Ok(json!({
+                                    "kind":"checkout-error", "scope":scope, "root":root,"config":config,
+                                    "error":reason.strip_prefix("Error: ").unwrap_or(&reason)
+                                }));
+                            }
+                        };
+                        if verb != "choose" {
+                            ensure!(
+                                project["root"] == path && project["branch"] == branch,
+                                "The worktree changed. Refresh Worktrees."
+                            );
                         }
-                    };
-                    // Keep the picker result and manager together until approval.
-                    let mut review = json!({"kind":"candidate","project":project});
-                    if scope.is_some() {
-                        review["manager"] = json!(manager.ancestors().nth(2));
+                        if single {
+                            project["setup"] = json!(ticket);
+                            project["main"] = source["main"].clone();
+                        }
+                        project["config"] = json!(config);
+                        let mut review = json!({"kind":"candidate","project":project});
+                        if scope.is_some() {
+                            review["manager"] = json!(manager.ancestors().nth(2));
+                        }
+                        self.candidate = Some(Candidate {
+                            scope: scope.map(str::to_owned),
+                            path,
+                            link: vec![],
+                            manager,
+                            project,
+                        });
+                        return Ok(review);
                     }
-                    self.candidate = Some(Candidate {
-                        scope: scope.map(str::to_owned),
-                        path,
-                        link: vec![],
-                        manager,
-                        project,
-                    });
-                    return Ok(review);
                 }
             }
-            "approve" => {
+            cmd if cmd == "approve" || cmd.starts_with("approve~") => {
                 let Candidate {
                     scope,
                     path,
@@ -631,14 +672,31 @@ impl Projects {
                     "The selected manager changed."
                 );
                 let whole = project["worktree_count"].is_number();
+                let single = project["setup"].is_string();
                 let mut args = vec![
-                    if whole { "--save-project" } else { "--approve" },
+                    if whole {
+                        "--save-project"
+                    } else if single {
+                        "--save-environment"
+                    } else {
+                        "--approve"
+                    },
                     &path,
                     token,
                 ];
+                let changes;
+                if single {
+                    changes = registration::placements(&project, cmd)?;
+                    args.push(&changes);
+                } else {
+                    ensure!(cmd == "approve", "Reopen project settings.");
+                }
                 args.extend(link.iter().map(String::as_str));
                 let saved = call_at(&manager, &args).await?;
-                note = if saved["worktree_count"].as_u64().unwrap_or(1) > 1 {
+                preparing = saved["worktree_count"].as_u64().unwrap_or(1) > 1;
+                note = if single {
+                    "Environment saved. Changes apply at the next start."
+                } else if preparing {
                     "Project saved. Cradle is setting up addresses for worktrees with matching settings."
                 } else if whole {
                     "Project saved. Open a worktree URL or choose Start."
@@ -781,7 +839,7 @@ impl Projects {
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
             "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
-            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh",
+            "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
         });
@@ -789,6 +847,7 @@ impl Projects {
             reply[key] = value;
         }
         worktrees::repositories(&mut reply).await;
+        registration::annotate(&mut reply);
         Ok(reply)
     }
 }

@@ -34,6 +34,7 @@ pub struct Profile {
     pub policy: Option<String>,
     pub files: BTreeMap<String, String>,
     edits: BTreeMap<String, Vec<Edit>>,
+    pub(crate) retired_checks: BTreeMap<String, crate::compose::Health>,
     digest: String,
 }
 
@@ -81,6 +82,25 @@ fn relocation(state: &Path, repo: &str) -> Result<Option<Relocation>> {
 }
 
 pub fn location(state: &Path, root: &Path) -> Result<PathBuf> {
+    let folder = project_folder(state, root)?;
+    // A private profile for one Git worktree can use a different set of
+    // services without changing the project's providers or another branch.
+    if exists(&folder)? {
+        private_folder(&folder)?;
+        let overrides = folder.join("worktrees");
+        if exists(&overrides)? {
+            private_folder(&overrides)?;
+            let path = overrides.join(format!("env_{}", &project::identity(root)?[..16]));
+            if exists(&path)? {
+                private_folder(&path)?;
+                return Ok(path);
+            }
+        }
+    }
+    Ok(folder)
+}
+
+fn project_folder(state: &Path, root: &Path) -> Result<PathBuf> {
     let repo = project::repository(root)?;
     let legacy = state.join("profiles").join(&repo);
     let Some(moved) = relocation(state, &repo)? else {
@@ -179,6 +199,9 @@ impl Profile {
         };
         let policy = optional("cradle.toml")?;
         let rules = optional("edits.json")?;
+        let retired = optional("retired-healthchecks.json")?;
+        let retired_checks = serde_json::from_str(retired.as_deref().unwrap_or("{}"))
+            .context("Review retired-healthchecks.json in the local Cradle profile")?;
         let mut files = BTreeMap::new();
         let build = folder.join("build");
         if exists(&build)? {
@@ -204,6 +227,11 @@ impl Profile {
             }
         }
         let digest = hash(serde_json::to_vec(&(&yaml, &policy, &rules, &files))?);
+        // Profiles without a storage migration keep their existing approval.
+        let digest = match retired {
+            Some(text) => hash(serde_json::to_vec(&(digest, text))?),
+            None => digest,
+        };
         let edits: BTreeMap<String, Vec<Edit>> =
             serde_json::from_str(rules.as_deref().unwrap_or("{}"))
                 .context("Review edits.json in the local Cradle profile")?;
@@ -228,6 +256,7 @@ impl Profile {
             policy,
             files,
             edits,
+            retired_checks,
             digest,
         }))
     }
@@ -370,6 +399,19 @@ mod tests {
         )?;
         let p = Project::discover(&root)?;
         assert!(p.compose.profile.is_some());
+        assert!(p.same_policy(&Project::discover(&peer)?));
+        let own = profile
+            .join("worktrees")
+            .join(Project::discover(&peer)?.env());
+        fs::create_dir_all(&own)?;
+        fs::write(
+            own.join("compose.yaml"),
+            "services:\n  demo:\n    image: nginx\n    ports: ['80']\n",
+        )?;
+        assert_eq!(location(&state, &peer)?, own);
+        assert_eq!(location(&state, &root)?, profile);
+        assert!(!p.same_policy(&Project::discover(&peer)?));
+        fs::remove_dir_all(&own)?;
         assert!(p.same_policy(&Project::discover(&peer)?));
         let snap = p.sources()?;
         let stage = p.compose.stage_build(&root, "web")?.unwrap();

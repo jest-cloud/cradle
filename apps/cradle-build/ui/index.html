@@ -123,8 +123,20 @@ th{color:var(--gray);font:12px/1.45 'Avenir Next',sans-serif}td,th{text-align:ri
 #projectOptions .check{margin-left:auto;stroke-width:2.3}
 #projectFilter:focus-visible+#projectOptions .current{box-shadow:inset 0 0 0 1.5px #52927d}
 .board-head .title{gap:16px;min-width:0}.board-head h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.repo{margin-top:20px}.repo h2{font-size:18px;overflow-wrap:anywhere}.repo p{font-size:13px}
-.repo .checkouts{margin-top:8px}.checkouts .state{width:24%}.checkouts .tree-url{font:11px/1.45 ui-monospace,monospace;max-width:100%;text-align:left;padding:3px 0}.checkouts .tools{flex-direction:column;align-items:flex-end}
+.repo{margin-top:20px;container-type:inline-size}.repo h2{font-size:18px;overflow-wrap:anywhere}.repo p{font-size:13px}
+.repo .checkouts{margin-top:8px}.board.checkouts .state{width:23%}.board.checkouts .tree-url{display:block;font:11px/1.45 ui-monospace,monospace;max-width:100%;text-align:left;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.board.checkouts .manage{width:204px}
+@container (min-width:901px) and (max-width:1080px){.board.checkouts .amount{width:88px}.board.checkouts .manage{width:197px}.board.checkouts .tool:not(.link){padding-inline:8px}}
+.repo-menu{position:relative;flex:none}.repo-menu summary{display:grid;place-items:center;cursor:pointer;border-radius:7px;color:var(--gray);font-size:13px;letter-spacing:1px;width:32px;height:28px}
+.repo-menu summary::-webkit-details-marker{display:none}.repo-menu summary:hover,.repo-menu[open] summary{background:#e4ebe5;color:var(--ink)}
+.repo-menu>div{position:absolute;z-index:2;top:calc(100% + 4px);right:0;background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:5px;min-width:172px;box-shadow:0 5px 18px #16221e19}
+.repo-menu button{display:block;text-align:left;border:0;width:100%;font-size:14px;padding:8px 12px;background:transparent;white-space:nowrap}.repo-menu button:hover,.repo-menu button:focus-visible{background:#e9f1eb}
+.env-trigger{border:0;background:transparent;color:var(--gray);padding:5px 7px;letter-spacing:1px;font-size:13px;line-height:18px}.env-trigger:hover,.env-trigger[aria-expanded=true]{background:#e4ebe5;color:var(--ink)}
+.env-menu{position:fixed;inset:auto;margin:0;border:1px solid var(--line);color:var(--ink);background:var(--paper);border-radius:11px;box-shadow:0 6px 20px #16221e20;padding:5px;text-align:left;max-height:70vh;overflow:auto}
+.env-menu button{display:block;width:100%;border:0;background:transparent;text-align:left;font-size:14px;white-space:nowrap;padding:8px 12px}.env-menu button:hover,.env-menu button:focus-visible{background:#e9f1eb}
+.env-options label{padding:10px 0;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line)}.env-options label:first-of-type{margin-top:12px}.env-options label:last-child{padding-bottom:0}.env-options select{color:var(--ink);background:var(--paper);border:1px solid var(--line);padding:6px 9px;border-radius:7px;font:14px 'Avenir Next',sans-serif}
+.config-source{margin-top:16px;flex-wrap:wrap}.config-source .mono{font-size:12px;overflow-wrap:anywhere}.config-source p{flex:1 1 280px}
+@container (max-width:900px){.checkouts .amount{display:none}.board.checkouts .state{width:27%}.board.checkouts .manage{width:184px}}
+@container (max-width:700px){.checkouts .count,.checkouts .name .tree{display:none}.board.checkouts .state{width:30%}.board.checkouts .manage{width:155px}.repo .spread>.tools>p{display:none}}
 .checkouts .status-text+.status-text{margin-top:9px}.checkouts .link{white-space:normal;overflow-wrap:anywhere}
 .repo-title{margin:20px 0 8px;color:var(--green);overflow-wrap:anywhere}.repo-title+.project{margin-top:0}
 .switcher{position:sticky;top:0;z-index:1;background:var(--sand);display:flex;align-items:center;gap:24px;border-bottom:1px solid var(--line);margin-top:13px}
@@ -438,14 +450,18 @@ $('offlineMemory').onclick=memory;
 function send(action){
  if(isStatic||busy||$('updateReady').open||(live&&['study','run','containers'].includes(action)))return;
  busy=true;
+ if(pollPending)pollPending='discard';
  unitPending=projectView==='containers'&&action.startsWith('project-')&&(action==='project-list'||action==='project-refresh'||action.includes('unit')||action.includes('diagnose-'));
  if(unitPending){
   if($('unitSearch'))$('unitSearch').disabled=true;
   el.querySelectorAll('[data-select]').forEach(box=>box.disabled=true);
   if($('project-list'))$('project-list').textContent=action==='project-list'||action==='project-refresh'?'Refreshing…':'Working…';
  }
- if(action==='project-approve'){projectView='worktrees';selectedRepo=el.dataset.configRoot||selectedRepo}
- if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent='Updating…';
+ if(action==='project-approve'){
+  projectView='worktrees';selectedRepo=el.dataset.configRoot||selectedRepo;focusTree=el.dataset.setup||'';
+  if(focusTree)action+=Array.from(el.querySelectorAll('.env-options select'),field=>'~'+field.value).join('');
+ }
+ if(action.startsWith('project-')&&$('stamp'))$('stamp').textContent=action.includes('repairproject-')?'Repairing project…':/(?:^project-|:)(?:launch|start)-/.test(action)?'Starting…':'Updating…';
  if(action==='project-update'){
   if($('projectNote'))$('projectNote').textContent='Checking for updates and downloading any new version…';
   if($('project-update'))$('project-update').textContent='Checking for updates…';
@@ -540,7 +556,8 @@ function memory(){
   $('repeat').onclick=()=>confirmTest('study');
  }
 }
-let refreshTimer=0,projectsData=null,missedReadings=0;
+let refreshTimer=0,projectsData=null,missedReadings=0,focusTree="",setupPolls=0;
+let pollPending='',pollErrors=0;
 function escapeText(s){
  const node=document.createElement('span');
  node.textContent=s??'';
@@ -731,6 +748,51 @@ function statusText(state){
 function manageEnvironment(l,p,label='Manage'){
  return '<button class="tool link" data-jump="environment-'+(l.id||'local')+'-'+p.id+'">'+label+'</button>';
 }
+function projectMenu(group,owners){
+ const ticket=group.rows[0].setup;
+ if(!owners.length||!ticket)return '';
+ const options=owners.map(lab=>{
+  const item=(verb,label)=>'<button data-worktree-action="'+scopePrefix(lab.id)+verb+'-'+ticket+'">'+label+(owners.length>1?' · '+labName(lab):'')+'</button>';
+  return item('configure','Configure project')+item('repairproject','Repair project');
+ }).join('');
+ return '<details class="repo-menu" id="menu-'+ticket+'"><summary aria-label="Project actions" title="Project actions">•••</summary><div>'+options+'</div></details>';
+}
+document.addEventListener('click',event=>{
+ for(const menu of document.querySelectorAll('.repo-menu[open]'))if(!menu.contains(event.target)||event.target.closest('button'))menu.open=false;
+});
+document.addEventListener('keydown',event=>{
+ const menu=document.querySelector('.repo-menu[open]');
+ if(menu&&event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus()}
+});
+function environmentMenu(ticket,owners,entries){
+ const rows=entries.length?entries:owners.map(lab=>({lab}));
+ if(!ticket||!rows.length)return entries.map(({lab,p})=>manageEnvironment(lab,p,entries.length>1?labName(lab):'Manage')).join('');
+ const commands=rows.map(({lab,p})=>{
+  const label=rows.length>1?' · '+labName(lab):'';
+  const edit=lab.updated&&!lab.unavailable?'<button data-worktree-action="'+scopePrefix(lab.id)+'editenv-'+ticket+'">Configure environment'+label+'</button>':'';
+  return edit+(p?'<button data-jump="environment-'+(lab.id||'local')+'-'+p.id+'">Manage'+label+'</button>':'');
+ }).join('');
+ return commands?'<button class="env-trigger" aria-label="Environment actions" aria-expanded="false" aria-controls="env-menu-'+ticket+'" title="Environment actions">•••</button>'+
+  '<div popover="auto" class="env-menu" id="env-menu-'+ticket+'">'+commands+'</div>':'';
+}
+function bindEnvironmentMenus(){
+ el.querySelectorAll('.env-trigger').forEach(button=>{
+  const menu=$(button.getAttribute('aria-controls'));
+  menu.ontoggle=()=>button.setAttribute('aria-expanded',String(menu.matches(':popover-open')));
+  menu.onclick=()=>menu.hidePopover();
+  button.onclick=()=>{
+   if(menu.matches(':popover-open')){menu.hidePopover();return}
+   menu.showPopover();
+   const anchor=button.getBoundingClientRect(),box=menu.getBoundingClientRect();
+   menu.style.left=Math.max(8,anchor.right-box.width)+'px';
+   menu.style.top=(anchor.bottom+box.height+10<innerHeight?anchor.bottom+4:Math.max(8,anchor.top-box.height-4))+'px';
+   menu.querySelector('button').focus({preventScroll:true});
+  };
+ });
+}
+function closeEnvironmentMenu(){document.querySelector('.env-menu:popover-open')?.hidePopover()}
+window.addEventListener('scroll',closeEnvironmentMenu);
+window.addEventListener('resize',closeEnvironmentMenu);
 function worktreesPanel(m,data,scope){
  const pending=new Set(scope.environments.flatMap(p=>p.family?.pending||[]));
  const enrolled=new Map();
@@ -747,7 +809,7 @@ function worktreesPanel(m,data,scope){
    sharedCounts.set(group,(sharedCounts.get(group)||0)+1);
   }
  }
- const row=({root,branch})=>{
+ const row=({root,branch,setup},owners)=>{
   const entries=enrolled.get(root)||[];
   const multiple=entries.length>1;
   const active=entries.some(({p})=>p.state==='ready');
@@ -755,21 +817,23 @@ function worktreesPanel(m,data,scope){
    const address=p.url||p.wake_url;
    return statusText(p.state)+(address?'<button class="tool link tree-url" data-worktree-action="'+scopePrefix(lab.id)+'open-'+p.id+'">'+escapeText(address)+'</button>':'');
   }).join('');
-  const issue=pending.has(root)?'<p class="tip">Check this worktree’s Compose file and service access against the project settings. Restore matching settings and click Refresh.</p>':'';
-  const actions=entries.map(({lab,p})=>{
+  const issue=pending.has(root);
+  const launch=(lab,verb,id,label)=>'<button class="tool" data-worktree-action="'+scopePrefix(lab.id)+verb+'-'+id+'">'+label+'</button>';
+  const first=setup&&!entries.length?owners.map(lab=>launch(lab,'launch',setup,'Start'+(owners.length>1?' · '+labName(lab):''))).join(''):'';
+  const actions=first+entries.map(({lab,p})=>{
    const sleep=!multiple&&p.state==='ready'&&p.held===false&&p.requests===0&&!p.job&&!p.pinned&&!p.leases&&!p.review_until;
-   const start=!issue&&!multiple&&!p.job&&!p.blocker&&['sleeping','stopped','failed'].includes(p.state);
-   return (start?'<button class="tool" data-worktree-action="'+scopePrefix(lab.id)+'start-'+p.id+'">Start</button>':'')+
-    (sleep?'<button class="tool" data-worktree-action="'+scopePrefix(lab.id)+'sleep-'+p.id+'">Sleep</button>':'')+
-    manageEnvironment(lab,p,multiple?labName(lab):'Manage');
-  }).join('');
+   const start=!multiple&&!p.job&&!p.blocker&&['sleeping','stopped','failed'].includes(p.state);
+   return (!multiple&&(p.url||p.state==='ready'&&p.wake_url)?launch(lab,'open',p.id,'Open'):'')+
+    (start?launch(lab,'start',p.id,'Start'):'')+
+    (sleep?launch(lab,'sleep',p.id,'Sleep'):'');
+  }).join('')+environmentMenu(setup,owners,entries);
   const services=entries.flatMap(({lab,p})=>(lab.resources?.services||[]).filter(s=>s.owner===p.id));
   const measured=services.filter(s=>s.container);
   const complete=entries.length&&entries.every(({lab})=>lab.resources&&!lab.resources.unavailable);
   const total=key=>complete&&measured.length?sum(measured.map(s=>s[key])):null;
-  return '<tr class="'+(active?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
+  return '<tr '+(setup?'id="tree-'+setup+'" ':'')+'class="'+(active?'':'idle')+'"><td><div class="name flex"><div class="tree">'+tree+'</div>'+
    '<div class="path"><b>'+escapeText(branch)+'</b><span class="mono">'+escapeText(root)+'</span></div></div></td>'+
-   '<td class="state">'+(statuses||'<span class="read">'+(issue?'Check settings':'Not added')+'</span>')+issue+'</td>'+
+   '<td class="state">'+(statuses||'<span class="read">'+(issue?'Different settings':first?'Not started':'Not configured')+'</span>')+'</td>'+
    '<td class="count">'+(complete?services.length:'—')+'</td>'+amount(total('bytes'))+amount(total('disk'))+
    '<td><div class="tools">'+(actions||'<span class="read">Read only</span>')+'</div></td></tr>';
  };
@@ -777,15 +841,16 @@ function worktreesPanel(m,data,scope){
  return scope.visible.map(group=>{
   const count=scope.environments.filter(p=>!p.missing&&scope.byRoot.get(p.root)===group).length;
   const shared=sharedCounts.get(group)||0;
+  const owners=data.managers.filter(lab=>lab.updated&&!lab.unavailable&&lab.projects.some(p=>!p.missing&&scope.byRoot.get(p.root)===group));
   const builds=group.root===m.primary?.root?'<details id="builds" class="legend"><summary>Cradle builds · '+data.managers.length+' running</summary>'+
    '<p>These controls manage Cradle itself. Usage includes all projects on each manager.</p>'+buildsPanel(data)+'</details>':'';
-  return '<section class="repo"><div class="flex spread"><h2>'+escapeText(group.label)+'</h2><p>'+
+  return '<section class="repo"><div class="flex spread"><h2>'+escapeText(group.label)+'</h2><div class="tools"><p>'+
    group.rows.length+' worktree'+(group.rows.length===1?'':'s')+' · '+count+' environment'+(count===1?'':'s')+
-   (shared?' · '+shared+' shared service'+(shared===1?'':'s'):'')+'</p></div>'+
+   (shared?' · '+shared+' shared service'+(shared===1?'':'s'):'')+'</p>'+projectMenu(group,owners)+'</div></div>'+
    '<div class="panel board checkouts"><table><thead><tr><th>Worktree</th><th class="state">Environment</th>'+
    '<th class="count">Containers</th><th class="amount">Memory</th><th class="amount">Disk</th><th class="manage">Actions</th></tr></thead>'+
-   '<tbody>'+group.rows.map(row).join('')+'</tbody></table></div>'+builds+'</section>';
- }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Choose Add project to configure a repository and its worktrees.</p>';
+   '<tbody>'+group.rows.map(item=>row(item,owners)).join('')+'</tbody></table></div>'+builds+'</section>';
+ }).join('')+'<p class="legend">Each row counts private services, including inactive ones. See shared services in Containers. Start uses the project defaults and shows a link when the app is ready.</p>';
 }
 function buildsPanel({labs,running:runningContainers,partial,memory,disk}){
  const rows=labs.map(l=>{
@@ -1068,7 +1133,6 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  }
  if(updated&&p.diagnostics&&!pending)controls+=action('diagnose','Diagnose');
  if(updated&&p.url&&!p.job&&p.review_until==null)controls+=action('review','Review 30 min');
- if(updated&&!pending&&!p.url&&!p.wake_url)controls+=action('repair','Repair HTTPS');
  if(p.missing)controls='';
  if(p.can_retire&&!p.project_main&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire','Clean up','tool');
  if(p.can_retire&&p.family&&!pending&&!p.missing&&!sample){
@@ -1121,7 +1185,7 @@ $('sampleRun').onclick=()=>{
 $('closeSample').onclick=()=>$('sample').close();
 $('sample').onclose=()=>$('sampleCard').replaceChildren();
 function emptyProjects(development){
- if(!development)return '<section class="panel pad"><h2>Add your first project</h2><p>Select your main folder. Cradle finds its worktrees and creates their addresses. Choose a project with a Compose file. Review it before granting access. A connected agent can also add the checkout it works in.</p></section>';
+ if(!development)return '<section class="panel pad"><h2>Add your first project</h2><p>Select your main folder. Cradle finds its worktrees and creates their addresses. Choose a project with a Compose file. Review it before granting access. You can also ask a connected agent to add the project and its matching worktrees.</p></section>';
  return '<section class="panel pad flex empty-projects"><div class="tree center">'+tree+'</div>'+
   '<div class="copy"><h2>No projects configured in this build</h2><p>Use <b>Add project</b> to bring a project here. Your host projects stay separate. The sample is read-only.</p></div>'+
   btn('viewSample','View sample')+'</section>';
@@ -1156,7 +1220,7 @@ function environmentGroup(l,m,scope){
  const heading=m.development?'':'<div class="group flex spread"><div><h2>'+title+'</h2><p class="mono">'+detail+'</p></div>'+
   (l.id&&l.updated?projectButton(prefix+'choose','Add project','tool'):'')+'</div>';
  const unavailable=l.unavailable?'<p class="notice">Manager unavailable. Refresh to retry.</p>':'';
- const waiting=l.projects.some(p=>p.held||!['stopped','sleeping'].includes(p.state));
+ const waiting=l.projects.some(p=>p.held||p.job||p.requests||!['stopped','sleeping','failed'].includes(p.state));
  const update=l.updated||unavailable?'':'<section class="panel pad"><h3>Manager update ready</h3><p>Sleep all environments before activating the update. Cradle keeps your data and restores sleeping links.</p>'+(waiting?'':projectButton(prefix+'activate','Activate update','primary'))+'</section>';
  const card=p=>'<div data-worktree-detail>'+projectCard(p,{updated:l.updated,development:m.development,asOf:m.asOf,scope:l.id,source:l.id?l.branch:null})+linkOptions(p,l)+'</div>';
  const leftovers=visible.filter(p=>p.missing);
@@ -1221,7 +1285,7 @@ function agentsPanel(m){
  return '<section class="panel pad"><div class="flex spread"><h3>Agents can manage projects</h3><div class="tools"><small>'+(on?'On':'Off')+'</small>'+
   projectButton(on?'agents-off':'agents-on',on?'Turn off':'Turn on','tool')+'</div></div><p>'+
   (on?'Connected agents can add, configure and remove projects in Cradle, and change shared services.':'Only you can change project and shared service settings. Agents can still run configured projects.')+
-  ' Linking repositories and setting up HTTPS still need you.</p></section>';
+  ' You control worktree-specific service links and HTTPS trust.</p></section>';
 }
 /*CONFIGURATION*/
 function appPanel(m){
@@ -1420,6 +1484,7 @@ function projects(m){
  else if(m.readiness)pages.push(['settings','Settings',null,runtimePanel(m)+resourcePanel(m)+providerCatalog(m)+configurationPanel()]);
  const stamp=(m.asOf||new Date()).toLocaleTimeString();
  const setup=m.readiness&&(!m.readiness.runtime_cached||!m.readiness.docker||!m.readiness.mkcert||!m.readiness.platform||!['existing','owned'].includes(m.trust))?'<p class="notice">Open Settings to check runtime requirements and local HTTPS before adding your first project.</p>':'';
+ const activating=m.app?.installed&&m.updated===false&&!m.unavailable;
  const notices=managers.map(l=>{
   const issue=l.unavailable?'Manager unavailable':!l.resources||l.resources.unavailable?'Container list unavailable':'';
   return issue?'<p class="notice">'+issue+' for '+labName(l)+'. '+(l.resources?.stale?'Showing the previous reading. ':'')+'Refresh to retry.</p>':'';
@@ -1446,7 +1511,18 @@ function projects(m){
   serviceFilter=button.dataset.serviceScope;
   projects(m);
  });
- el.querySelectorAll('[data-worktree-action]').forEach(button=>button.onclick=()=>send('project-'+button.dataset.worktreeAction));
+ bindEnvironmentMenus();
+ el.querySelectorAll('[data-worktree-action]').forEach(button=>button.onclick=()=>{
+  if(busy)return;
+  const action=button.dataset.worktreeAction;
+  if(/(?:^|:)(?:launch|start)-/.test(action)){
+   button.textContent='Starting…';
+   const status=button.closest('tr')?.querySelector('.state');
+   if(status)status.innerHTML=statusText('starting');
+  }
+  send('project-'+action);
+ });
+ el.querySelectorAll('.tree-url').forEach(link=>{link.title=link.textContent});
  el.querySelectorAll('.board .path .mono').forEach(path=>{path.title=path.textContent;path.textContent=path.title.split('/').pop()});
  el.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{showPage(b.dataset.view);window.scrollTo(0,0)});
  el.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
@@ -1480,19 +1556,68 @@ function projects(m){
  showPage(pages.some(([key])=>key===projectView)?projectView:initial);
  bindUnits(unitScroll);
  if(focused)$(focused)?.focus({preventScroll:true});
- $('projectNote').textContent=m.note||'';
+ if(focusTree){
+  const target=$('tree-'+focusTree);
+  target?.scrollIntoView({block:'center'});
+  target?.querySelector('.tools button')?.focus({preventScroll:true});
+  focusTree='';
+ }
+ $('projectNote').textContent=m.note||(activating?'Cradle will finish updating when active environments are idle.':'');
  projectActions();
- // The socket can disappear between the last job update and VM shutdown.
- // Retry a few times so a transient miss never leaves a frozen dashboard.
- const changing=m.refreshing||managers.some(l=>l.projects.some(p=>p.job||['starting','waking','stopping','retiring'].includes(p.state)));
+ if(m.preparing)setupPolls=12;
+ scheduleProjects(m,managers,scope);
+}
+function scheduleProjects(m,managers,scope){
+ clearTimeout(refreshTimer);
+ const waiting=setupPolls>0&&scope.visible.some(g=>g.rows.some(row=>row.setup&&!scope.environments.some(p=>p.root===row.root||p.family?.pending?.includes(row.root))));
+ setupPolls=waiting?setupPolls-1:0;
+ const changing=managers.some(l=>l.projects.some(p=>p.job||['starting','waking','stopping','retiring'].includes(p.state)));
  const missed=managers.some(l=>l.unavailable||l.resources?.unavailable);
+ const activating=m.app?.installed&&m.updated===false&&!m.unavailable;
  if(!missed)missedReadings=0;
- if(changing||missed&&missedReadings++<2)refreshTimer=setTimeout(function refresh(){
-  if(busy||tab!=='projects')return;
-  // Avoid interrupting a project choice or a confirmation with a refresh.
-  if(document.querySelector('dialog[open],#projectFilter[aria-expanded=true],[data-page=services]:not([hidden]) details[open]'))refreshTimer=setTimeout(refresh,2500);
-  else send('project-list');
- },2500);
+ // The menu monitors transitions via small summaries. Keep a slower fallback
+ // for jobs that finish without changing state, and retry transient misses.
+ const retry=waiting||m.refreshing||missed&&missedReadings++<2;
+ if(retry||changing||activating)refreshTimer=setTimeout(pollProjects,retry||changing&&m.development?2500:15000);
+}
+function pausePoll(){
+ return (!AUTOMATED&&document.hidden)||document.querySelector('dialog[open],.repo-menu[open],.env-menu:popover-open,#projectFilter[aria-expanded=true],[data-page=services]:not([hidden]) details[open],input:focus,textarea:focus,select:focus');
+}
+function deferPoll(delay){
+ clearTimeout(refreshTimer);
+ refreshTimer=setTimeout(pollProjects,delay);
+}
+function pollProjects(){
+ if(isStatic||busy||pollPending||tab!=='projects'||!$('stamp'))return;
+ if(pausePoll()){deferPoll(2500);return}
+ pollPending='reading';
+ window.ipc.postMessage('project-poll');
+}
+// A new sample of memory usage or a changed clock alone should never replace
+// the table, move focus or reset the timestamp under someone's pointer.
+function dashboardState(m){
+ const hosts=[m,...(m.labs||[])].map(l=>[l.id,l.updated,l.unavailable,l.resources?.unavailable,
+  l.projects?.map(p=>[p.id,p.root,p.branch,p.state,p.job,p.url,p.wake_url,p.blocker,p.missing,p.held,p.pinned,p.leases,p.review_until,!!p.requests,p.family?.pending,p.service_settings?.revision]),
+  l.resources?.services?.map(s=>[s.owner,s.name,s.container,s.state,s.ticket])]);
+ return JSON.stringify([hosts,m.repositories,m.discovery_error,m.trust,m.readiness,m.machine_revision,m.app]);
+}
+function finishPoll(reading){
+ const discard=pollPending==='discard';
+ pollPending='';
+ if(discard||busy||tab!=='projects'||!$('stamp'))return;
+ if(pausePoll()){deferPoll(2500);return}
+ if(!reading){
+  if(pollErrors++<2)deferPoll(5000);
+  return;
+ }
+ pollErrors=0;
+ const next=keepReadings({...reading,asOf:new Date()},projectsData);
+ if(dashboardState(next)!==dashboardState(projectsData)){
+  projects(next);
+ }else{
+  const data=snapshot(next);
+  scheduleProjects(next,data.managers,projectScope(next,data));
+ }
 }
 // What someone approves about one service, in the order it matters to them.
 // What someone has to decide about, and nothing else.
@@ -1534,22 +1659,42 @@ function reviewDetails(v){
   line('Files given at the start',v.supplies?.map(([from,to])=>(from||'A setting')+' → '+to))+line('Keeps data in',v.volumes)+line('Starts after',v.dependencies?.length?[v.dependencies.join(', ')]:[])+line('Container options',v.flags?.length?[v.flags.join(' ')]:[]);
  return text?'<h3>'+escapeText(v.service)+'</h3><dl class="facts">'+text+'</dl>':'';
 }
+function configSource(config){
+ if(!config)return '';
+ const {ticket,scope,source,single}=config,prefix=scopePrefix(scope);
+ const label=source.local?'Local profile':single?'Worktree file':'Project file';
+ return '<div class="tools config-source"><p>'+label+' · <span class="mono">'+escapeText(source.folder+'/'+source.file)+'</span></p>'+
+  (single&&source.local?'':projectButton(prefix+(single?'revealenv-':'reveal-')+ticket,'Show in Finder','tool'))+
+  projectButton(prefix+(single?'editenv-':'configure-')+ticket,'Reload','tool')+'</div>';
+}
+function environmentOptions(p){
+ const options=p.service_settings?.options;
+ if(!p.setup||!options?.length)return '';
+ const fields=options.map(o=>{
+  const choices=[['inherit','Use project default ('+(o.project_private?'private copy':'configured provider')+')'],['configured','Configured provider'],['private','Private copy']];
+  return '<label class="flex spread"><strong>'+escapeText(o.service)+'</strong><select>'+
+   choices.map(([value,label])=>'<option value="'+value+'" '+(value===o.worktree?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+ }).join('');
+ return '<section class="panel review-part env-options"><h2>Service sharing</h2><p>Private copies use separate storage and may start with empty data.</p>'+fields+'</section>';
+}
 function reviewProject(p,manager){
  tabs('projects');
  const [project,...rest]=p.service.split('.'),web=rest.join('.')||project,asks=reviewAsks(p);
  const total=p.compose.reduce((n,v)=>n+(v.once?0:v.estimate_mib||0),0),host=manager||projectsData?.development;
+ const name=p.config?p.root.split('/').pop():project;
  const fold=(title,body)=>'<details class="fold"><summary>'+title+'</summary>'+body+'</details>';
- el.dataset.configRoot=p.worktree_count?p.root:'';
- el.innerHTML=heading(p.worktree_count?'Project settings':'Worktree settings','Configure '+escapeText(project),p.worktree_count?
- 'Applies to '+p.worktree_count+' worktree'+(p.worktree_count===1?'':'s')+' and future worktrees with matching settings. Services start on demand.':'Check the services and files this worktree uses.','')+
+ el.dataset.configRoot=p.worktree_count?p.root:p.main||'';
+ el.dataset.setup=p.setup||'';
+ el.innerHTML=heading(p.worktree_count?'Project settings':'Worktree settings',p.setup?'Configure environment':'Configure '+escapeText(name),p.worktree_count?
+ 'Applies to matching worktrees now and in the future. Git lists '+p.worktree_count+' worktree'+(p.worktree_count===1?'':'s')+'. Services start on demand.':p.setup?'Changes apply to this worktree on its next start. Other worktrees keep their settings.':'Check the services and files this worktree uses.','')+
  '<div class="review-head"><span class="mono">'+escapeText(p.root)+'</span>'+(p.branch?'<span>Branch <b>'+escapeText(p.branch)+'</b></span>':'')+(host?'<span>Manager <b>'+escapeText(host)+'</b></span>':'')+'</div>'+
- serviceSuggestions(p.suggestions)+(asks?'<section class="panel review-part"><h2>Service access</h2>'+asks+'</section>':'')+
+ configSource(p.config)+environmentOptions(p)+serviceSuggestions(p.suggestions)+(asks?'<section class="panel review-part"><h2>Service access</h2>'+asks+'</section>':'')+
  '<section class="panel review-part"><h2>What runs</h2><table class="runs"><thead><tr><th>Service</th><th>From</th><th>Used by</th><th>Memory</th></tr></thead><tbody>'+
  [...p.compose].sort((a,b)=>(b.service===web)-(a.service===web)).map(v=>reviewRow(v,web,project)).join('')+'</tbody></table>'+
  fold('Files, data and start order',p.compose.map(reviewDetails).join(''))+
  fold('How Cradle runs it','<p>'+(p.notes||[]).map(escapeText).concat('The app opens at '+escapeText(p.host)+' over local HTTPS.','Services can use the internet and reach servers on this Mac. They can’t see your files, except the ones copied in.','Cradle copies only files that Git lists, without ones that usually hold secrets. Later edits run without another review. A new Compose file or Dockerfile needs one.',
   (host?'This worktree':'Connected agents')+' can start it, read its events, run '+(p.checks.map(escapeText).join(' and ')||'its checks')+' and keep it awake for 30 minutes.').join('</p><p>')+'</p>')+
- '</section><div class="tools review"><p>'+p.compose.length+(p.compose.length===1?' service':' services')+', about '+total.toLocaleString('en-US')+' MiB</p>'+projectButton('list','Cancel')+projectButton('approve',p.worktree_count?'Save project':'Save changes','primary')+'</div>';
+ '</section><div class="tools review"><p>'+p.compose.length+(p.compose.length===1?' service':' services')+', about '+total.toLocaleString('en-US')+' MiB</p>'+projectButton('list','Cancel')+projectButton('approve',p.worktree_count?'Save project':p.setup?'Save environment':'Save changes','primary')+'</div>';
  projectActions();
 }
 
@@ -1563,7 +1708,7 @@ function checkoutError(message){
  const available=group&&manager?.projects?.filter(p=>!p.missing&&group.some(row=>row.root===p.root));
  const existing=available?.length;
  el.innerHTML='<div class="panel status"><h2>Couldn’t configure this project</h2><p id="checkoutRoot"></p><p id="failure"></p>'+
-  (existing?'<p id="knownBranches"></p>':'')+
+  configSource(message.config)+(existing?'<p id="knownBranches"></p>':'')+
   '<div class="tools">'+projectButton('list','Back to projects')+
   (existing?btn('viewExisting','Show environments','primary'):'')+'</div></div>';
  $('checkoutRoot').textContent=message.root||'';
@@ -1596,6 +1741,8 @@ function keepReadings(m,previous){
  return m;
 }
 window.receive=message=>{
+ if(message.kind==='project-changed'){pollProjects();return}
+ if(message.kind==='project-poll'){finishPoll(message.snapshot);return}
  if(message.kind==='update-ready'){
   busy=false;
   $('updateTitle').textContent='Install Cradle Build '+message.version+'?';
@@ -1876,6 +2023,24 @@ function testProjectFilter(){
  check(count('worktrees')==='5'&&count('environments')==='3'&&count('containers')==='4','all projects and distinct worktrees');
  const primaryRow=el.querySelector('.checkouts tbody tr');
  check(primaryRow.querySelector('b').textContent==='main'&&primaryRow.textContent.includes('Sleeping')&&primaryRow.querySelector('.tree-url').textContent===app.wake_url&&primaryRow.querySelector('[data-worktree-action="start-'+id+'"]'),'main first with a sleeping URL and targeted Start');
+ const stamp=$('stamp'),last=stamp.textContent;
+ const pending={...m,projects:[{...app,state:'starting',wake_url:null,job:'start'},shop]};
+ window.receive({kind:'project-poll',snapshot:{...m,resources:{...m.resources,host_bytes:42}}});
+ check(stamp===$('stamp')&&last===stamp.textContent&&!$('project-list').disabled,'quiet samples keep the current table and actions');
+ busy=true;
+ window.receive({kind:'project-poll',snapshot:pending});
+ check(busy&&stamp===$('stamp'),'background reply never completes foreground work');
+ busy=false;
+ pollPending='discard';
+ window.receive({kind:'project-poll',snapshot:pending});
+ check(stamp===$('stamp'),'discard a stale reading after a foreground action');
+ projects(pending);
+ check(!el.querySelector('[data-worktree-action="open-'+id+'"]'),'no Open while starting');
+ window.receive({kind:'project-poll',snapshot:{...m,projects:[{...app,state:'ready',url:app.wake_url},shop]}});
+ check(el.querySelector('[data-worktree-action="open-'+id+'"]')&&!$('project-list').disabled,'show verified URL after a quiet update');
+ window.receive({kind:'project-poll',snapshot:{...m,projects:[{...app,state:'ready'},shop]}});
+ check(el.querySelector('[data-worktree-action="open-'+id+'"]')&&el.querySelector('.tree-url')?.textContent===app.wake_url,'keep the link of a running app that is not verified');
+ projects(m);
  checkoutError({root:'/other/app',error:'Several services publish a port <img>'});
  check($('viewExisting')&&$('knownBranches').textContent.includes('feat/shop')&&!el.querySelector('img,#project-approve'),'show enrolled sibling without granting access');
  checkoutError({root:'/unrelated/app',error:'Missing Compose file'});
@@ -1916,7 +2081,20 @@ function testProjectFilter(){
  check($('repoOption0').getAttribute('aria-selected')==='true'&&count('environments')==='1','removed selection returns to all projects');
  projects({...m,repositories:[first,other],labs:[],projects:[demo,shop]});
  check(el.querySelectorAll('[data-dependencies]').length===1,'add service from all projects');
- check(el.querySelector('.checkouts').textContent.includes('Restore matching settings'),'explain worktree configuration issues');
+ check(el.querySelector('.checkouts').textContent.includes('Different settings'),'different worktree configuration');
+ const editable=[{...other[0],setup:'aaaaaaaaaaaaaaaa'},shop,{...other[2],setup:'bbbbbbbbbbbbbbbb'}];
+ projects({...m,repositories:[first,editable]});
+ const menu=$('menu-aaaaaaaaaaaaaaaa');
+ check(!menu.open&&menu.querySelector('[data-worktree-action="configure-aaaaaaaaaaaaaaaa"]')&&menu.querySelector('[data-worktree-action="scope-a-b:repairproject-aaaaaaaaaaaaaaaa"]'),'quiet project actions target the correct manager');
+ menu.querySelector('summary').click();
+ const unstarted=$('tree-bbbbbbbbbbbbbbbb');
+ check(menu.open&&unstarted.querySelector('[data-worktree-action="scope-a-b:launch-bbbbbbbbbbbbbbbb"]').textContent.includes('Start')&&!el.querySelector('.repo-menu img'),'first start stays scoped');
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+ check(!menu.open&&el.querySelector('.tools [data-worktree-action="start-'+id+'"]'),'escape closes menu and Start is visible');
+ unstarted.querySelector('.env-trigger').click();
+ check(unstarted.querySelector('.env-menu:popover-open [data-worktree-action="scope-a-b:editenv-bbbbbbbbbbbbbbbb"]')&&el.querySelector('[data-worktree-action="editenv-aaaaaaaaaaaaaaaa"]'),'environment preferences before first start');
+ closeEnvironmentMenu();
+ projects({...m,repositories:[first,other],labs:[],projects:[demo,shop]});
  select(1);
  for(const view of ['services','settings','containers','worktrees','services']){
   el.querySelector('[data-view="'+view+'"]').click();

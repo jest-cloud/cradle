@@ -652,7 +652,7 @@ def main():
                 str(main_tree),
                 "codex",
             )
-            # An agent can't be the first to approve shared data.
+            # A worktree-only request cannot authorize new shared data.
             agent.call("add", worktree=str(main_tree), denied="APPROVAL_REQUIRED")
             bridge("--approve", main_tree, bridge("--discover", main_tree)["approval"])
             agent.call("add", worktree=str(branch))

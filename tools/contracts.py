@@ -202,12 +202,13 @@ add(
 )
 add(
     "add",
-    "Add the local checkout you are working in, or update it after its branch, Compose file or build files changed. For setup, call it when another tool returns UNREGISTERED. Skip it during read-only reviews. Safe to repeat. Never starts an environment.",
+    "Add project with scope project only on explicit user request. Configures the main worktree and matching worktrees, including validated existing providers. Omit scope for ordinary worktree setup or updates. Inspect the returned worktree. Skip during read-only reviews. Safe to repeat. Starts nothing.",
     dict(
         worktree={
             **root,
-            "description": "Absolute path of the checkout you are working in. A folder inside it works too.",
+            "description": "Absolute path of the selected worktree or a folder inside it.",
         },
+        scope={**enum("worktree", "project"), "description": "Defaults to worktree. Use project only for an explicit Add project request."},
     ),
     obj(
         dict(
@@ -219,10 +220,14 @@ add(
             checks=arr(i),
             added=dict(
                 type="boolean",
-                description="False when Cradle already had this checkout.",
+                description="False when Cradle already had this worktree.",
             ),
-        )
+            project_id={**i, "description": "Main environment ID for Add project."},
+            worktree_count={**integer(1, 2147483647), "description": "Git worktrees found, including any that do not match. Matching addresses are prepared in the background."},
+        ),
+        optional=("project_id", "worktree_count"),
     ),
+    optional=("scope",),
     write=True,
 )
 add(
@@ -373,8 +378,8 @@ svcs = [
 eid = dict(environment_id="env_ledger_7h2x")
 step(
     "add",
-    {},
-    dict(**eid, worktree=r, checks=["ledger.smoke"], added=True),
+    dict(scope="project"),
+    dict(**eid, worktree=r, checks=["ledger.smoke"], added=True, project_id=eid["environment_id"], worktree_count=2),
 )
 step("remove",dict(action="preview"),dict(project_id="env_ledger_7h2x",revision="project-1",affected=2,removed=False))
 current_settings = dict(revision="initial", additional=[], available=[], shared=[], options=[
@@ -502,9 +507,9 @@ step(
     {},
     dict(
         code="UNREGISTERED",
-        message="Cradle doesn't have this checkout.",
+        message="Cradle hasn't registered this worktree.",
         retryable=False,
-        next_action="For a read-only review, report the missing registration and stop. Otherwise call stack_add with this worktree, then use the Git root it returns.",
+        next_action="For a read-only review, report the missing registration and stop. For an explicit Add project request, call stack_add with scope project and this worktree. For ordinary worktree setup omit scope. Inspect the returned worktree.",
     ),
     True,
 )
@@ -559,7 +564,7 @@ step(
         code="HTTPS_UNAVAILABLE",
         message="The verified HTTPS app URL is unavailable.",
         retryable=False,
-        next_action="Use Repair HTTPS in Cradle Desktop, then recheck readiness.",
+        next_action="Use Repair project in Cradle Desktop, then recheck readiness.",
     ),
     True,
 )

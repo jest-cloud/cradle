@@ -319,7 +319,7 @@ async fn untrusted_preview_blocks_handoff_until_repaired() -> Result<()> {
         denied["error"]["next_action"]
             .as_str()
             .unwrap()
-            .contains("Repair HTTPS")
+            .contains("Repair project")
     );
     let replay = entry.call("codex", "stack_handoff", &original).await;
     assert_eq!(replay["error"]["code"], "HTTPS_UNAVAILABLE");

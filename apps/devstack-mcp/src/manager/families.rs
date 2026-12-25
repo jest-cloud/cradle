@@ -1,8 +1,19 @@
 //! Project-wide configuration is explicit. Legacy single-member registrations
-//! remain local until someone selects Save project.
+//! remain local until Add project saves project settings.
 use super::*;
 use crate::project::family::{Defaults, members, primary};
 use anyhow::Context;
+
+// A profile is shared across a repository. A newly saved profile may
+// supersede an older copy, but must not replace a link or redirect data.
+fn profile_update(old: &Project, main: &Project) -> bool {
+    old.compose.profile.is_some()
+        && main.compose.profile.is_some()
+        && old.compose.profile != main.compose.profile
+        && old.linkless()
+        && old.compose.same_repository(&main.compose)
+        && main.compose.clone().preserve_bindings(&old.compose).is_ok()
+}
 
 impl Hub {
     pub(super) async fn activate_address(&self, p: &Project) -> Result<()> {
@@ -22,6 +33,201 @@ impl Hub {
         Ok(())
     }
 
+    // A Start click selects one worktree. It cannot authorize new service
+    // access, overwrite project defaults, or start the main checkout instead.
+    pub(super) async fn environment(&self, a: &Value) -> Result<Value> {
+        let root = std::path::Path::new(a["root"].as_str().context("Missing worktree.")?);
+        let (main, _) = primary(root)?;
+        let saved = registered(&self.root)?;
+        let previous = saved.iter().find(|p| p.root == root);
+        let mut p = Project::discover_bound(&self.root, root)?;
+        ensure!(p.root == root, "The worktree moved. Refresh Worktrees.");
+        if let Some(old) = previous {
+            ensure!(
+                old.identity == p.identity,
+                "The worktree changed. Refresh Worktrees."
+            );
+            if !old.linkless() {
+                old.verify()
+                    .context("Review the linked service in Manage.")?;
+                p = old.clone();
+            } else {
+                p.compose.preserve_bindings(&old.compose)?;
+            }
+        }
+        let defaults = Defaults::load(&self.root, &p.repository()?)?;
+        ensure!(
+            !defaults.as_ref().is_some_and(|d| d.removing),
+            "Finish removing this project first."
+        );
+        if a["action"] == "prepare" {
+            ensure!(
+                a["main"] == json!(main) && a["branch"] == p.branch,
+                "The worktree changed. Refresh Worktrees."
+            );
+            // The project watcher may have finished while the click was in flight.
+            if let Some(old) = previous
+                && old.branch == p.branch
+                && old.verify().is_ok()
+            {
+                return Ok(old.describe());
+            }
+            let inherited = if let Some(d) = &defaults {
+                d.matches(&p)
+                    && saved.iter().any(|owner| {
+                        owner.root == main
+                            && owner.identity == d.main
+                            && owner.present()
+                            && owner.same_policy(&p)
+                    })
+            } else {
+                // A legacy project may consist of just one registered sibling.
+                // Require an exact approved recipe from this same Git repository.
+                let reference = saved.iter().find(|owner| owner.root == main);
+                let repo = p.repository()?;
+                saved.iter().any(|owner| {
+                    reference.is_none_or(|r| owner == r)
+                        && owner.compose.same_repository(&p.compose)
+                        && owner.same_policy(&p)
+                        && owner.present()
+                        && owner.repository().is_ok_and(|id| id == repo)
+                })
+            };
+            ensure!(
+                inherited,
+                "This worktree differs from the project defaults. Choose ••• → Configure environment to review its services."
+            );
+            if let Some(d) = defaults {
+                self.enroll_member(&d, &p).await?;
+            } else {
+                self.enroll(p.clone()).await?;
+            }
+            return Ok(p.describe());
+        }
+        let mut preferences = Preferences::read(&self.root, &p)?;
+        let approval =
+            crate::project::hash(serde_json::to_vec(&(&p, previous, &preferences.revision))?);
+        if a["action"] == "review" {
+            let mut view = p.describe();
+            view["service_settings"] = preferences.view(&p);
+            view["approval"] = json!(approval);
+            return Ok(view);
+        }
+        ensure!(
+            a["action"] == "save" && a["approval"] == approval,
+            "The environment changed. Reopen Configure environment."
+        );
+        let changed = preferences.edit_environment(&p, &a["placements"])?;
+        let view = self.enroll(p.clone()).await?;
+        if changed {
+            preferences.save_environment(&self.root, &p)?;
+        }
+        if let Some(d) = defaults
+            && d.matches(&p)
+        {
+            d.remember(&self.root, &p)?;
+        }
+        self.activate_address(&p).await?;
+        Ok(view)
+    }
+
+    // Repair never treats Git discovery as permission to run a new recipe.
+    // A legacy approval on a sibling can restore the same project defaults.
+    pub(super) async fn repair_project(&self, a: &Value) -> Result<Value> {
+        let root = std::path::Path::new(a["root"].as_str().context("Missing project.")?);
+        ensure!(primary(root)?.0 == root, "Refresh Worktrees.");
+        let saved = registered(&self.root)?;
+        let main = Project::discover_bound(&self.root, root)?;
+        let defaults = Defaults::new(&main)?;
+        let mut known = saved
+            .iter()
+            .filter(|old| old.compose.same_repository(&main.compose));
+        ensure!(
+            known.any(|old| old.present() && main.same_policy(old) && defaults.matches(old)),
+            "The service configuration changed. Use Configure project to review it."
+        );
+        if let Some(old) = saved.iter().find(|old| old.root == root) {
+            ensure!(
+                old.identity == main.identity && old.linkless() && main.same_policy(old),
+                "The main worktree changed. Use Configure project to review it."
+            );
+        }
+        self.configure_family(main.clone()).await?;
+        let repo = main.repository()?;
+        let mut restored = 0;
+        let mut skipped = 0;
+        let mut blocked = Vec::new();
+        for (path, branch) in members(root)? {
+            // Missing volumes, custom links and different recipes stay intact.
+            if !path.canonicalize().is_ok_and(|actual| actual == path)
+                || !crate::project::repository(&path).is_ok_and(|id| id == repo)
+            {
+                skipped += 1;
+                continue;
+            }
+            let Ok(p) = Project::discover_bound(&self.root, &path) else {
+                skipped += 1;
+                continue;
+            };
+            if p.root != path
+                || !p.same_policy(&main)
+                || !defaults.matches(&p)
+                || saved.iter().any(|old| {
+                    old.root == path
+                        && (old.identity != p.identity
+                            || (!old.same_policy(&main) && !profile_update(old, &main)))
+                })
+            {
+                skipped += 1;
+                continue;
+            }
+            let result: Result<()> = async {
+                if path != root {
+                    self.enroll_member(&defaults, &p).await?;
+                }
+                let entry = self
+                    .entries
+                    .lock()
+                    .await
+                    .get(&p.env())
+                    .cloned()
+                    .context("Environment unavailable")?;
+                {
+                    let mut listener = entry.listener.lock().await;
+                    ensure!(!entry.route.closed.load(SeqCst));
+                    entry.route.listen(&self.root).await?;
+                    *listener = true;
+                }
+                // A failed, fully cleaned-up start can retry on the next
+                // browser visit. Never clear a binding, hold or uncertain stop.
+                let mut state = entry.state.lock().await;
+                if state.state == "failed" {
+                    ensure!(
+                        self.recovery_pause.is_none()
+                            && can_restore_address(&state)
+                            && entry.route.port.load(SeqCst) == 0
+                            && entry.route.requests.load(SeqCst) == 0
+                    );
+                    state.state = "sleeping".into();
+                    state.event("Address restored. Open it to retry the failed start.");
+                    entry.save(&mut state)?;
+                }
+                drop(state);
+                if entry.route.port.load(SeqCst) > 0 {
+                    entry.route.verify().await?;
+                }
+                Ok(())
+            }
+            .await;
+            if result.is_ok() {
+                restored += 1;
+            } else {
+                blocked.push(branch);
+            }
+        }
+        Ok(json!({"restored":restored,"skipped":skipped,"blocked":blocked}))
+    }
+
     pub(super) async fn configure_family(&self, p: Project) -> Result<Value> {
         ensure!(primary(&p.root)?.0 == p.root, "Select the main worktree.");
         let defaults = Defaults::new(&p)?;
@@ -38,6 +244,16 @@ impl Hub {
         view["worktree_count"] = json!(members(&p.root)?.len());
         self.members_changed.notify_one();
         Ok(view)
+    }
+
+    pub(super) async fn enroll_member(&self, defaults: &Defaults, p: &Project) -> Result<()> {
+        ensure!(
+            defaults.matches(p),
+            "Worktree settings differ from the project."
+        );
+        self.enroll(p.clone()).await?;
+        defaults.remember(&self.root, p)?;
+        self.activate_address(p).await
     }
 
     async fn extend_family(
@@ -70,19 +286,27 @@ impl Hub {
         for (root, branch) in roots {
             let is_main = root == main.root;
             if let Some(old) = saved.iter().find(|p| p.root == root) {
-                if old.branch == branch {
-                    if !is_main
-                        && !self.entries.lock().await.contains_key(&old.env())
-                        && defaults.matches(old)
-                        && old.verify().is_ok()
+                let refresh_profile = profile_update(old, main);
+                if old.branch == branch && !refresh_profile {
+                    if is_main {
+                        continue;
+                    }
+                    // An earlier single-worktree registration can already
+                    // have an activity entry but no sleeping HTTPS route.
+                    let entry = self.entries.lock().await.get(&old.env()).cloned();
+                    if let Some(entry) = entry
+                        && entry.state.lock().await.state != "stopped"
                     {
+                        continue;
+                    }
+                    if defaults.matches(old) && old.verify().is_ok() {
                         defaults.remember(&self.root, old)?;
                         self.activate_address(old).await?;
                     }
                     continue;
                 }
                 // Never replace a worktree-specific configuration.
-                if !defaults.matches(old) || !old.present() {
+                if (!refresh_profile && !defaults.matches(old)) || !old.present() {
                     pending.push(root);
                     continue;
                 }
@@ -92,23 +316,20 @@ impl Hub {
                     root.canonicalize()? == root
                         && crate::project::repository(&root)? == main.repository()?
                 );
-                let mut p = Project::discover(&root)?;
-                ensure!(p.root == root);
-                if p.compose.uses_existing() {
-                    p.compose
-                        .bind_existing(&crate::offers::sources(&self.root, saved.to_vec())?)?;
-                }
-                ensure!(defaults.matches(&p) && p.same_policy(main));
+                let p = Project::discover_bound(&self.root, &root)?;
+                ensure!(p.root == root && p.same_policy(main));
+                ensure!(
+                    !saved
+                        .iter()
+                        .any(|old| old.root == root && old.identity != p.identity)
+                );
                 Ok(p)
             })();
             let Ok(p) = candidate else {
                 pending.push(root);
                 continue;
             };
-            if self.enroll(p.clone()).await.is_err()
-                || defaults.remember(&self.root, &p).is_err()
-                || self.activate_address(&p).await.is_err()
-            {
+            if self.enroll_member(defaults, &p).await.is_err() {
                 pending.push(root);
             }
         }
@@ -292,5 +513,32 @@ impl Hub {
             }
         }
         *self.pending_members.lock().await = pending;
+    }
+}
+
+fn can_restore_address(state: &State) -> bool {
+    !state.held()
+        && state.binding.is_none()
+        && state.pending.is_none()
+        && state.retiring.is_none()
+        && state.check_warning().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repair_cannot_override_a_hold_or_cleanup() {
+        let mut state = State::new();
+        state.state = "failed".into();
+        assert!(can_restore_address(&state));
+        state.pinned = true;
+        assert!(!can_restore_address(&state));
+        state.pinned = false;
+        state.retiring = Some("cleanup".into());
+        assert!(!can_restore_address(&state));
+        state.retiring = None;
+        state.current = Some("job".into());
+        assert!(!can_restore_address(&state));
     }
 }

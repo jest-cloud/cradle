@@ -73,9 +73,13 @@ def exercise(source, root, client):
     )
     assert handshake["protocolVersion"] == "2025-11-25"
     assert len(discovery["tools"]) == 13
+    assert "Add project" in handshake["instructions"]
+    add = next(t for t in discovery["tools"] if t["name"] == "stack_add")
+    assert "project" in add["inputSchema"]["properties"]["scope"]["enum"]
     count = 4 if codex else 2
     assert run("--skills")["files"] == count
     for name in ("devstack-worktree", "devstack-onboard"):
+        assert "scope: project" in (skills / name / "SKILL.md").read_text()
         files = ["SKILL.md", "agents/openai.yaml"] if codex else ["SKILL.md"]
         for filename in files:
             bundled = BASE / "skills" / client / name / filename

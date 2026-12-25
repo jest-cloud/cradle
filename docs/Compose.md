@@ -52,6 +52,10 @@ Mount the source folder under `volumes`, as `web` does above. The private VM nev
 
 A build can use up to 20,000 files and 512 MiB, not counting what `.dockerignore` leaves out. In a large repository, put the rules for one image next to its Dockerfile, such as `web.Dockerfile.dockerignore`.
 
+On Start, Cradle reuses a worktree’s local image when its image ID, staged files and build options match the last successful build. Missing or changed images go through BuildKit, up to four at a time. Every image is ready before the first container starts, as in Compose. Cradle then starts independent services in groups of up to three and respects dependency conditions. A one-time job runs separately.
+
+For hot reload, keep the files needed to install dependencies in the build context, mount the source and run the app’s watcher. Use the Dockerfile’s ignore file to exclude mounted source that the build never reads. Include any dependency manifests the Dockerfile copies.
+
 A service with only a `build` gets new code from a new build. When its files change, Cradle says that the app still runs the older build. Sleep and start the environment to rebuild it. An agent does the same by planning and starting again.
 
 ## Settings and secrets
@@ -64,7 +68,7 @@ New worktrees rarely have the files that Git ignores. If one is missing, Cradle 
 
 **What to use.** Your services can read these values, use the internet and connect to servers on your Mac through `host.docker.internal`. Use development credentials and run only code you trust. Images, ports and folders decide what you approve, so a value used in one of those does appear in the review.
 
-The first use in a repository needs your approval in Cradle. After that, agents can add other worktrees that read the same names and files.
+Use **Add project** in Cradle or explicitly ask a connected agent to add the project. Matching worktrees can use the same setting names and files. Worktree-only setup cannot grant access to new settings.
 
 ## Migrations and other one-time services
 
@@ -87,7 +91,7 @@ Like Compose, Cradle runs it again at each start. If it ends with an error, the 
 | Fields | In Cradle |
 | --- | --- |
 | `image`, `build`, `command`, `entrypoint`, `environment`, `env_file`, `working_dir`, `user`, `depends_on`, `healthcheck`, `secrets`, `configs`, `shm_size`, `tmpfs`, `ulimits` | Work as in Compose. Builds use BuildKit. A rebuild replaces the image, and Cradle removes the old one after the start. |
-| `healthcheck` times | Your interval, retries and start period decide how long a service may take to become healthy. A start waits up to 15 minutes in all. |
+| `healthcheck` times | Your interval, retries and start period decide how long a service may take to become healthy. A start waits up to 15 minutes in all. Add `x-cradle-health-timeout-seconds: 30` at the top level to limit each health check to 30 seconds including retries. This accepts 1 through 900 seconds and preserves existing provider and storage identities. |
 | `volumes` | Named volumes are private to the worktree and survive sleep. Folders and files from the checkout are copied in. |
 | `ports` | Cradle gives one service an HTTPS address. Other services reach each other by name. Your Mac can't connect to them directly. |
 | `mem_limit`, `deploy.resources.limits.memory` | Set the most memory a service may use. The default is 2 GiB. |

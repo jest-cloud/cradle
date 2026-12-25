@@ -4,6 +4,7 @@ use super::diagnostics::{LastOutput, ServiceFailure};
 use super::{Machine, Project, Provision, Runtime, Snapshot, StartJournal, Worker};
 use crate::compose::{Health, Placement, settings::Settings};
 use anyhow::{Context, Result, ensure};
+use futures_util::future::join_all;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -41,7 +42,12 @@ async fn check_health<F: Future<Output = bool>>(
     let mut cmd = vec!["exec", id];
     cmd.extend(health.test[1..].iter().map(String::as_str));
     let started = Instant::now();
-    let ready = tokio::time::timeout(*remaining, async {
+    let budget = health
+        .budget_seconds
+        .map(Duration::from_secs)
+        .unwrap_or(*remaining)
+        .min(*remaining);
+    let ready = tokio::time::timeout(budget, async {
         for attempt in 0..attempts {
             if attempt > 0 {
                 tokio::time::sleep(interval).await;
@@ -310,8 +316,56 @@ fn runnable_image(info: &serde_json::Value) -> Result<String> {
     ))?))
 }
 
+/// Images to build or download at once. BuildKit shares the steps they have in common.
+const BUILDS: usize = 4;
+
+fn valid_image(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn previous_image(record: &std::path::Path, inputs: &str) -> Option<String> {
+    let (saved, id): (String, String) =
+        serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
+    (saved == inputs && valid_image(&id)).then_some(id)
+}
+
+/// Use the reviewed dependency order. Never start a caller alongside a
+/// dependency or allow two placements for the same provider to race.
+fn batches<'a>(recipe: &crate::compose::Recipe, mut rows: &'a [Placement]) -> Vec<&'a [Placement]> {
+    let mut groups = Vec::new();
+    while !rows.is_empty() {
+        let mut n = 1;
+        while n < rows.len().min(3) && !recipe.runs_once(&rows[0].service) {
+            let next = &rows[n];
+            if recipe.runs_once(&next.service)
+                || rows[..n].iter().any(|earlier| {
+                    earlier.key == next.key
+                        || recipe
+                            .dependencies(&next.service)
+                            .contains(&earlier.service)
+                })
+            {
+                break;
+            }
+            n += 1;
+        }
+        groups.push(&rows[..n]);
+        rows = &rows[n..];
+    }
+    groups
+}
+
 /// Build or download the image for a service.
-async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) -> Result<String> {
+async fn prepare(
+    vm: &Machine,
+    p: &Project,
+    row: &Placement,
+    values: &Settings,
+    root: &std::path::Path,
+    builder: &tokio::sync::OnceCell<()>,
+) -> Result<String> {
     let recipe = &p.compose;
     let source = recipe.image(&row.service);
     let shared = recipe.catalog_image(row);
@@ -328,10 +382,33 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
         let options = recipe.build_options(&row.service, folder, values)?;
         // Cache folders from RUN --mount stay with the repository they're for.
         let cache = format!("--build-arg=BUILDKIT_CACHE_MOUNT_NS={}", p.repository()?);
+        let tag = built(&p.env(), &row.service);
+        let record = root.join(format!("image-{}.json", crate::project::hash(&tag)));
+        // The staging path is random. The Dockerfile and its relative path are
+        // part of stage.digest. Resolve args but store only the input hash.
+        let inputs =
+            crate::project::hash(serde_json::to_vec(&(&stage.digest, &cache, &options[2..]))?);
+        if let Some(expected) = previous_image(&record, &inputs)
+            && vm
+                .engine(&["image", "inspect", "--format", "{{.Id}}", &tag])
+                .await
+                .is_ok_and(|id| id == expected)
+        {
+            return Ok(expected);
+        }
+        // A warm start needs no builder installation, download or prune.
+        builder
+            .get_or_try_init(|| async {
+                let state = root.to_owned();
+                let tool =
+                    tokio::task::spawn_blocking(move || crate::installation::builder(&state))
+                        .await??;
+                vm.add_builder(&tool)
+            })
+            .await?;
         // The build's own messages are the only clue when a step fails, and
         // Docker leaves them out of a quiet build.
         let result = tempfile::NamedTempFile::new()?;
-        let tag = built(&p.env(), &row.service);
         let id = format!("--iidfile={}", result.path().display());
         let mut build = vec![
             "buildx",
@@ -364,6 +441,15 @@ async fn prepare(vm: &Machine, p: &Project, row: &Placement, values: &Settings) 
             built.starts_with("sha256:") && built.len() == 71,
             "Build did not return an image ID"
         );
+        // BuildKit may return an index digest. Record the engine's immutable
+        // local ID only after the successful build and verify it on each hit.
+        if let Ok(id) = vm
+            .engine(&["image", "inspect", "--format", "{{.Id}}", &built])
+            .await
+            && valid_image(&id)
+        {
+            crate::project::atomic(&record, &serde_json::to_vec(&(inputs, id))?)?;
+        }
         Ok(built)
     } else {
         let source = shared.unwrap_or(source);
@@ -692,51 +778,50 @@ impl Runtime {
                 );
             }
         }
-        if rows
-            .iter()
-            .any(|row| r.builds_locally(&row.service) && r.catalog_image(row).is_none())
-        {
-            let state = root.to_owned();
-            let tool =
-                tokio::task::spawn_blocking(move || crate::installation::builder(&state)).await??;
-            self.vm.add_builder(&tool)?;
-            // A start that failed leaves its images too.
-            if let Err(error) = self.tidy_images(p, root).await {
-                eprintln!("Could not remove old images: {error:#}");
-            }
-        }
-        // Get every image before anything runs, as Compose does. A service may
-        // need another that its file doesn't mention, and a download in
-        // between would leave it waiting for minutes.
+        // Get every image before anything runs, as Compose does. Otherwise the
+        // services already running compete with the builds of the others, and
+        // one may need another that its file doesn't mention.
+        let builder = tokio::sync::OnceCell::new();
         let mut images = BTreeMap::new();
-        for row in &rows {
-            ensure!(!provision.cancelled().await, "Start cancelled");
-            if let Some(provider) = machines.get(&row.key) {
-                if let Some(server) = &provider.server {
-                    if let Some((id, _)) = self.compose.nodes.get(&row.key) {
-                        ensure!(id == &server.id, "Shared service identity changed.");
+        {
+            let turns = tokio::sync::Semaphore::new(BUILDS);
+            let jobs = rows.iter().map(|row| async {
+                let (owner, source) = if let Some(provider) = machines.get(&row.key) {
+                    if let Some(server) = &provider.server {
+                        if let Some((id, _)) = self.compose.nodes.get(&row.key) {
+                            ensure!(id == &server.id, "Shared service identity changed.");
+                        }
+                        return Ok(None);
                     }
-                    continue;
-                }
-                // A newly defined machine service is image-only. The source
-                // recipe contains no build, commands, mounts or host inputs.
-                let owner = &provider.owner;
-                let source = owner.compose.plan(owner, &[]).remove(0);
-                let image = prepare(&self.vm, owner, &source, &values).await?;
-                images.insert(row.service.clone(), image);
-                continue;
-            }
-            if !self.compose.nodes.contains_key(&row.key) && !owners.contains_key(&row.service) {
-                let mut result = prepare(&self.vm, p, row, &values).await;
+                    // A newly defined machine service is image-only. The source
+                    // recipe contains no build, commands, mounts or host inputs.
+                    let owner = &provider.owner;
+                    (owner, owner.compose.plan(owner, &[]).remove(0))
+                } else if self.compose.nodes.contains_key(&row.key)
+                    || owners.contains_key(&row.service)
+                {
+                    return Ok(None);
+                } else {
+                    (p, row.clone())
+                };
+                let _turn = turns.acquire().await?;
+                ensure!(!provision.cancelled().await, "Start cancelled");
+                let mut result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
                 if let Err(error) = &result
                     && metadata_timeout(&error.root_cause().to_string())
                 {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     ensure!(!provision.cancelled().await, "Start cancelled");
-                    result = prepare(&self.vm, p, row, &values).await;
+                    result = prepare(&self.vm, owner, &source, &values, root, &builder).await;
                 }
-                let image = result.with_context(|| ServiceFailure(row.service.clone()))?;
-                images.insert(row.service.clone(), image);
+                result.map(Some)
+            });
+            // Finish the builds that began before reporting a failure. None
+            // can outlive the start.
+            for (row, result) in rows.iter().zip(join_all(jobs).await) {
+                if let Some(image) = result.with_context(|| ServiceFailure(row.service.clone()))? {
+                    images.insert(row.service.clone(), image);
+                }
             }
         }
         let network = provision
@@ -748,98 +833,140 @@ impl Runtime {
         let mut primary = None;
         let mut pending: BTreeMap<String, (String, Health)> = BTreeMap::new();
         let mut remaining = READY_WITHIN;
-        for row in rows {
+        for group in batches(r, &rows) {
             ensure!(!provision.cancelled().await, "Start cancelled");
-            // A service_started dependency can require its consumer to be
-            // running before it becomes healthy. Only service_healthy gates
-            // the consumer. All other checks gate the completed environment.
-            for dep in r.health_dependencies(&row.service) {
-                if let Some((id, health)) = pending.remove(dep) {
-                    check_health(
-                        &self.vm,
-                        || provision.cancelled(),
-                        dep,
-                        &id,
-                        &health,
-                        &mut remaining,
-                    )
-                    .await?;
-                }
-            }
-            if r.runs_once(&row.service) {
-                self.run_once(
-                    p,
-                    &row,
-                    &images[&row.service],
-                    &network,
-                    &values,
-                    &files,
-                    root,
-                    provision,
-                )
-                .await
-                .with_context(|| ServiceFailure(row.service.clone()))?;
-                continue;
-            }
-            let id = async {
-                let id = if let Some((id, _)) = self.compose.nodes.get(&row.key) {
-                    let id = id.clone();
-                    self.verify_dormant(&row.key, &id).await?;
-                    ensure!(
-                        self.vm
-                            .engine(&["inspect", "-f", "{{.State.Running}}", &id])
-                            .await?
-                            == "true"
-                    );
-                    if let Some(server) = machines.get(&row.key).and_then(|m| m.server.as_ref()) {
-                        ensure!(server.id == id, "Shared service identity changed.");
-                        server.verify(root, &self.vm, true).await?;
+            let mut starts = Vec::new();
+            for row in group.iter().cloned() {
+                ensure!(!provision.cancelled().await, "Start cancelled");
+                // A service_started dependency can require its consumer to be
+                // running before it becomes healthy. Only service_healthy gates
+                // the consumer. All other checks gate the completed environment.
+                for dep in r.health_dependencies(&row.service) {
+                    if let Some((id, health)) = pending.remove(dep) {
+                        check_health(
+                            &self.vm,
+                            || provision.cancelled(),
+                            dep,
+                            &id,
+                            &health,
+                            &mut remaining,
+                        )
+                        .await?;
                     }
-                    if owners.contains_key(&row.service) {
-                        let format = r#"{{.Id}} {{index .Config.Labels "cradle.placement"}}"#;
+                }
+                if r.runs_once(&row.service) {
+                    self.run_once(
+                        p,
+                        &row,
+                        &images[&row.service],
+                        &network,
+                        &values,
+                        &files,
+                        root,
+                        provision,
+                    )
+                    .await
+                    .with_context(|| ServiceFailure(row.service.clone()))?;
+                    continue;
+                }
+                let id = async {
+                    let id = if let Some((id, _)) = self.compose.nodes.get(&row.key) {
+                        let id = id.clone();
+                        self.verify_dormant(&row.key, &id).await?;
                         ensure!(
                             self.vm
-                                .engine(&["container", "inspect", "-f", format, &row.key])
+                                .engine(&["inspect", "-f", "{{.State.Running}}", &id])
                                 .await?
-                                == format!("{id} {}", row.key),
-                            "Existing provider identity changed"
+                                == "true"
                         );
-                    }
-                    provision.borrow(&row.key, &id).await?;
-                    self.vm
-                        .engine(&["network", "connect", "--alias", &row.service, &network, &id])
-                        .await?;
-                    self.compose.add(&env, &row.key, &id)?;
-                    id
-                } else {
-                    let (id, fresh) = if let Some(machine) = machines.get(&row.key) {
-                        if let Some(server) = &machine.server {
-                            server.verify(root, &self.vm, false).await?;
-                            let format = format!(
-                                "{{{{index .Config.Labels \"{}\"}}}}",
-                                cradle_engine::machine::KEPT
-                            );
-                            let stamp = self
-                                .vm
-                                .engine(&["container", "inspect", "-f", &format, &server.id])
-                                .await?;
+                        if let Some(server) = machines.get(&row.key).and_then(|m| m.server.as_ref())
+                        {
+                            ensure!(server.id == id, "Shared service identity changed.");
+                            server.verify(root, &self.vm, true).await?;
+                        }
+                        if owners.contains_key(&row.service) {
+                            let format = r#"{{.Id}} {{index .Config.Labels "cradle.placement"}}"#;
                             ensure!(
-                                stamp.len() == 64 && stamp.bytes().all(|c| c.is_ascii_hexdigit()),
-                                "Missing shared service settings."
+                                self.vm
+                                    .engine(&["container", "inspect", "-f", format, &row.key])
+                                    .await?
+                                    == format!("{id} {}", row.key),
+                                "Existing provider identity changed"
                             );
-                            let id = provision
-                                .wake(&self.vm, &row.key, &stamp, true)
+                        }
+                        provision.borrow(&row.key, &id).await?;
+                        self.vm
+                            .engine(&["network", "connect", "--alias", &row.service, &network, &id])
+                            .await?;
+                        self.compose.add(&env, &row.key, &id)?;
+                        id
+                    } else {
+                        let (id, fresh) = if let Some(machine) = machines.get(&row.key) {
+                            if let Some(server) = &machine.server {
+                                server.verify(root, &self.vm, false).await?;
+                                let format = format!(
+                                    "{{{{index .Config.Labels \"{}\"}}}}",
+                                    cradle_engine::machine::KEPT
+                                );
+                                let stamp = self
+                                    .vm
+                                    .engine(&["container", "inspect", "-f", &format, &server.id])
+                                    .await?;
+                                ensure!(
+                                    stamp.len() == 64
+                                        && stamp.bytes().all(|c| c.is_ascii_hexdigit()),
+                                    "Missing shared service settings."
+                                );
+                                let id = provision
+                                    .wake(&self.vm, &row.key, &stamp, true)
+                                    .await?
+                                    .context("Original shared service unavailable.")?;
+                                ensure!(id == server.id, "Original shared service was replaced.");
+                                (id, false)
+                            } else {
+                                let owner = &machine.owner;
+                                let source = owner.compose.plan(owner, &[]).remove(0);
+                                create(
+                                    &self.vm,
+                                    owner,
+                                    &source,
+                                    &images[&row.service],
+                                    &network,
+                                    &values,
+                                    provision,
+                                    false,
+                                )
                                 .await?
-                                .context("Original shared service unavailable.")?;
-                            ensure!(id == server.id, "Original shared service was replaced.");
-                            (id, false)
-                        } else {
-                            let owner = &machine.owner;
-                            let source = owner.compose.plan(owner, &[]).remove(0);
+                            }
+                        } else if let Some(owner) = owners.get(&row.service) {
+                            let original = owner
+                                .compose
+                                .plan(owner, &[])
+                                .into_iter()
+                                .find(|original| {
+                                    original.key == row.key && original.scope == "project"
+                                })
+                                .context("Existing provider placement changed")?;
+                            ensure!(owner.present(), "Existing provider checkout changed");
+                            let settings = Settings::of(owner)
+                                .context("Existing provider settings unavailable")?;
                             create(
                                 &self.vm,
                                 owner,
-                                &source,
+                                &original,
+                                owner.compose.image(&original.service),
+                                &network,
+                                &settings,
+                                provision,
+                                true,
+                            )
+                            .await
+                            .context("Existing provider could not be resumed")?
+                        } else {
+                            create(
+                                &self.vm,
+                                p,
+                                &row,
                                 &images[&row.service],
                                 &network,
                                 &values,
@@ -847,137 +974,125 @@ impl Runtime {
                                 false,
                             )
                             .await?
-                        }
-                    } else if let Some(owner) = owners.get(&row.service) {
-                        let original = owner
-                            .compose
-                            .plan(owner, &[])
-                            .into_iter()
-                            .find(|original| original.key == row.key && original.scope == "project")
-                            .context("Existing provider placement changed")?;
-                        ensure!(owner.present(), "Existing provider checkout changed");
-                        let settings = Settings::of(owner)
-                            .context("Existing provider settings unavailable")?;
-                        create(
-                            &self.vm,
-                            owner,
-                            &original,
-                            owner.compose.image(&original.service),
-                            &network,
-                            &settings,
-                            provision,
-                            true,
-                        )
-                        .await
-                        .context("Existing provider could not be resumed")?
-                    } else {
-                        create(
-                            &self.vm,
-                            p,
-                            &row,
-                            &images[&row.service],
-                            &network,
-                            &values,
-                            provision,
-                            false,
-                        )
-                        .await?
-                    };
-                    self.compose.add(&env, &row.key, &id)?;
-                    if fresh {
-                        self.compose.fresh.insert(id.clone());
-                    }
-                    let bridged =
-                        row.scope != "worktree" || !r.live_reload.contains_key(&row.service);
-                    if bridged {
-                        self.vm
-                            .engine(&["network", "connect", "--alias", &row.service, &network, &id])
-                            .await?;
+                        };
+                        self.compose.add(&env, &row.key, &id)?;
                         if fresh {
+                            self.compose.fresh.insert(id.clone());
+                        }
+                        let bridged =
+                            row.scope != "worktree" || !r.live_reload.contains_key(&row.service);
+                        if bridged {
                             self.vm
-                                .engine(&["network", "disconnect", "bridge", &id])
+                                .engine(&[
+                                    "network",
+                                    "connect",
+                                    "--alias",
+                                    &row.service,
+                                    &network,
+                                    &id,
+                                ])
+                                .await?;
+                            if fresh {
+                                self.vm
+                                    .engine(&["network", "disconnect", "bridge", &id])
+                                    .await?;
+                            }
+                            let nets = self
+                                .vm
+                                .engine(&[
+                                    "container",
+                                    "inspect",
+                                    "-f",
+                                    "{{json .NetworkSettings.Networks}}",
+                                    &id,
+                                ])
+                                .await?;
+                            let links: BTreeMap<String, serde::de::IgnoredAny> =
+                                serde_json::from_str(&nets)?;
+                            ensure!(
+                                links.len() == 1 && links.contains_key(&env),
+                                "Unexpected service network"
+                            );
+                        }
+                        if let Some(stage) = r.stage_live(&p.root, &row.service, &files, None)? {
+                            ensure!(
+                                row.scope == "worktree" && p.sources()? == files,
+                                "Source changed after planning"
+                            );
+                            super::upload_snapshot(
+                                &self.vm,
+                                stage.path(),
+                                &id,
+                                &r.live_reload[&row.service].target,
+                            )
+                            .await?;
+                        }
+                        let upload = r.stage_mounts(&p.root, &row.service, &files, None)?;
+                        let gone = match &upload {
+                            Some(upload) => self.send_mounts(root, &row, &id, upload).await?,
+                            None => Vec::new(),
+                        };
+                        if r.probe(&row).is_none()
+                            && r.sharing
+                                .get(&row.service)
+                                .is_none_or(|rules| rules.setup.is_empty())
+                        {
+                            starts.push((row.clone(), id.clone(), upload, gone));
+                        } else {
+                            self.start_prepared(root, &row, &id, upload.as_ref(), &gone)
                                 .await?;
                         }
-                        let nets = self
-                            .vm
-                            .engine(&[
-                                "container",
-                                "inspect",
-                                "-f",
-                                "{{json .NetworkSettings.Networks}}",
-                                &id,
-                            ])
-                            .await?;
-                        let links: BTreeMap<String, serde::de::IgnoredAny> =
-                            serde_json::from_str(&nets)?;
-                        ensure!(
-                            links.len() == 1 && links.contains_key(&env),
-                            "Unexpected service network"
-                        );
-                    }
-                    if let Some(stage) = r.stage_live(&p.root, &row.service, &files, None)? {
-                        ensure!(
-                            row.scope == "worktree" && p.sources()? == files,
-                            "Source changed after planning"
-                        );
-                        super::upload_snapshot(
-                            &self.vm,
-                            stage.path(),
-                            &id,
-                            &r.live_reload[&row.service].target,
-                        )
-                        .await?;
-                    }
-                    let upload = r.stage_mounts(&p.root, &row.service, &files, None)?;
-                    let gone = match &upload {
-                        Some(upload) => self.send_mounts(root, &row, &id, upload).await?,
-                        None => Vec::new(),
+                        id
                     };
-                    self.vm.engine(&["start", &id]).await?;
-                    if let Some(upload) = &upload {
-                        self.clear_mounts(root, &row, &id, upload, &gone).await?;
-                    }
-                    id
-                };
-                if let Some((port, path)) = r.probe(&row) {
-                    http_ready(
-                        &self.vm,
-                        || provision.cancelled(),
-                        &id,
-                        &row.service,
-                        *port,
-                        path,
-                        &mut remaining,
-                    )
-                    .await?;
-                }
-                if let Some(rules) = r.sharing.get(&row.service)
-                    && !rules.setup.is_empty()
-                {
-                    if let Some(health) = r.filled_health(&row.service, &values)? {
-                        check_health(
+                    if let Some((port, path)) = r.probe(&row) {
+                        http_ready(
                             &self.vm,
                             || provision.cancelled(),
-                            &row.service,
                             &id,
-                            &health,
+                            &row.service,
+                            *port,
+                            path,
                             &mut remaining,
                         )
                         .await?;
                     }
-                    self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
-                        .await?;
+                    if let Some(rules) = r.sharing.get(&row.service)
+                        && !rules.setup.is_empty()
+                    {
+                        if let Some(health) = r.filled_health(&row.service, &values)? {
+                            check_health(
+                                &self.vm,
+                                || provision.cancelled(),
+                                &row.service,
+                                &id,
+                                &health,
+                                &mut remaining,
+                            )
+                            .await?;
+                        }
+                        self.set_up(p, root, &row, &id, rules, provision, &mut remaining)
+                            .await?;
+                    }
+                    anyhow::Ok(id)
                 }
-                anyhow::Ok(id)
-            }
-            .await
-            .with_context(|| ServiceFailure(row.service.clone()))?;
+                .await
+                .with_context(|| ServiceFailure(row.service.clone()))?;
 
-            if let Some(health) = r.filled_health(&row.service, &values)? {
-                pending.insert(row.service.clone(), (id.clone(), health));
+                if let Some(health) = r.filled_health(&row.service, &values)? {
+                    pending.insert(row.service.clone(), (id.clone(), health));
+                }
+                if row.service == r.web {
+                    primary = Some(id);
+                }
             }
-            if row.service == r.web {
-                primary = Some(id);
+            ensure!(!provision.cancelled().await, "Start cancelled");
+            let jobs = starts.iter().map(|(row, id, upload, gone)| async {
+                self.start_prepared(root, row, id, upload.as_ref(), gone)
+                    .await
+                    .with_context(|| ServiceFailure(row.service.clone()))
+            });
+            for result in join_all(jobs).await {
+                result?;
             }
         }
         for (name, (id, health)) in pending {
@@ -998,8 +1113,27 @@ impl Runtime {
                 self.compose.fresh.remove(id);
             }
         }
+        if builder.initialized()
+            && let Err(error) = self.tidy_images(p, root).await
+        {
+            eprintln!("Could not remove old images: {error:#}");
+        }
         self.active.insert(env, id.clone());
         Ok(Worker { id, files, port })
+    }
+    async fn start_prepared(
+        &self,
+        root: &std::path::Path,
+        row: &Placement,
+        id: &str,
+        upload: Option<&crate::compose::Upload>,
+        gone: &[String],
+    ) -> Result<()> {
+        self.vm.engine(&["start", id]).await?;
+        if let Some(upload) = upload {
+            self.clear_mounts(root, row, id, upload, gone).await?;
+        }
+        Ok(())
     }
     /// Run a service that others wait for, such as a database migration. Its
     /// container stays for the next start, as it does in Compose.
@@ -1336,6 +1470,59 @@ mod tests {
 #[cfg(test)]
 mod image_tests {
     use super::*;
+    #[test]
+    fn independent_services_batch_but_dependencies_and_one_shots_are_barriers() -> Result<()> {
+        let recipe = crate::compose::Recipe::parse("services:
+  web:
+    image: web
+    ports: ['8000']
+    depends_on: [api, jobs]
+  api:
+    image: api
+    depends_on: {db: {condition: service_healthy}, init: {condition: service_completed_successfully}}
+  jobs: {image: jobs}
+  init: {image: init, depends_on: [db]}
+  db: {image: db, healthcheck: {test: [CMD, check]}}
+", None,"app","repo")?;
+        let rows: Vec<_> = ["db", "init", "api", "jobs", "web"]
+            .into_iter()
+            .map(|name| Placement {
+                key: name.into(),
+                scope: "worktree".into(),
+                service: name.into(),
+                cost: 0,
+            })
+            .collect();
+        let sizes = |rows: &[Placement]| {
+            batches(&recipe, rows)
+                .iter()
+                .map(|g| g.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(&rows), [1, 1, 2, 1]);
+        let mut same = rows.clone();
+        same[3].key = same[2].key.clone();
+        assert_eq!(sizes(&same), [1, 1, 1, 1, 1]);
+        assert_eq!(sizes(&[rows[0].clone(), rows[2].clone()]), [1, 1]);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_changed_and_corrupt_image_records_miss_the_cache() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("image.json");
+        assert_eq!(previous_image(&path, "a"), None);
+        let id = format!("sha256:{}", "a".repeat(64));
+        std::fs::write(&path, serde_json::to_vec(&("a", &id))?)?;
+        assert_eq!(previous_image(&path, "a"), Some(id));
+        assert_eq!(previous_image(&path, "b"), None);
+        std::fs::write(&path, serde_json::to_vec(&("a", "tag:latest"))?)?;
+        assert_eq!(previous_image(&path, "a"), None);
+        std::fs::write(&path, "bad")?;
+        assert_eq!(previous_image(&path, "a"), None);
+        Ok(())
+    }
+
     #[test]
     fn local_rebuild_reuses_only_the_same_runnable_image() -> Result<()> {
         let mut image = serde_json::json!({"Id":"one","Config":{"Cmd":["web"]},
