@@ -2,7 +2,7 @@
 
 Requires existing local HTTPS trust, Docker CLI and a built bridge. This does
 not reboot macOS. It checks an identity conflict, a stopped VM and a VM
-loss with its manager still live. Never use a host manager as a fixture.
+loss with its manager still live, including one that leaves its sockets. Never use a host manager as a fixture.
 """
 
 import dmx_test
@@ -11,6 +11,8 @@ import json
 import os
 import runpy
 import shutil
+import signal
+import socket
 import sqlite3
 import subprocess as sp
 import tempfile
@@ -124,6 +126,23 @@ def stop_vm(lab, *, live=False):
         assert lab.daemon.poll() is not None
     assert engine.resolve() == engine and (engine / "docker.sock").is_socket()
     dmx_test.stop_engine(engine)
+
+
+def crash_vm(lab):
+    """Kill the engine outright, so it leaves its sockets behind."""
+    engine = lab.state / "engine"
+    assert lab.root.parent == Path("/private/tmp") and lab.daemon.poll() is None
+    # This checks that the engine belongs to a disposable manager.
+    os.kill(dmx_test.daemon_pid(engine), signal.SIGKILL)
+    assert not stopped(engine)
+
+
+def leave_sockets(engine):
+    """What a killed engine leaves when no environment was using it."""
+    assert engine.parent.parent.parent == Path("/private/tmp") and stopped(engine)
+    for name in ("dmx.sock", "docker.sock"):
+        with socket.socket(socket.AF_UNIX) as orphan:
+            orphan.bind(str(engine / name))
 
 
 def saved_state(lab, env_id):
@@ -249,13 +268,34 @@ def exercise(lab, cli):
     while not (engine / "docker.sock").is_socket():
         assert lab.daemon.poll() is None and time.monotonic() < deadline
         time.sleep(0.2)
-    restored(cold)
+    cold = restored(cold)
     print("Independent VM loss recovered under a live manager")
+    crash_vm(lab)
+    deadline = time.monotonic() + 90
+    while True:
+        assert lab.daemon.poll() is None and time.monotonic() < deadline
+        try:
+            if str(dmx_test.daemon_pid(engine)) != cold[0]:
+                break
+        except (AssertionError, OSError):
+            pass
+        time.sleep(0.2)
+    restored(cold)
+    print("A killed engine recovered under a live manager despite its old sockets")
     client.call("release", lease_id=job["lease_id"], request_id=fresh())
     lab.bridge("--end-review", app)
     lab.bridge("--unpin", env_id)
     lab.bridge("--sleep", app)
     assert lab.listed()[str(app)]["state"] == "sleeping"
+    leave_sockets(engine)
+    plan = client.call("plan")
+    assert not plan["blockers"], plan["blockers"]
+    job = client.call("start", plan_id=plan["plan_id"], request_id=fresh())
+    assert client.poll(job)["urls"] == [url]
+    assert compose["probe"](url) == [marker, "200"]
+    print("Started straight away after a dead engine left its sockets")
+    client.call("release", lease_id=job["lease_id"], request_id=fresh())
+    lab.bridge("--sleep", app)
     lab.bridge("--quit")
     assert lab.daemon.wait(30) == 0
 

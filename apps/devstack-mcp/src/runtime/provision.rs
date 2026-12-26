@@ -282,6 +282,13 @@ struct Rollback {
 }
 
 impl Pending {
+    /// The engine process this start was using.
+    pub(crate) fn process(&self) -> u32 {
+        self.pid
+    }
+    pub(super) fn engine(&self) -> &str {
+        &self.engine
+    }
     pub(crate) fn created(&self) -> Option<(&str, &str)> {
         let claim = self.containers.last()?;
         Some((&claim.name, claim.id.as_deref()?))
@@ -478,9 +485,12 @@ impl super::Runtime {
     }
 }
 
+/// `cold` means the caller booted the original disk again and proved that every
+/// attempt belongs to the process that ended. Nothing in it is running yet.
 pub(super) async fn rollback(
     root: &Path,
     vm: &Machine,
+    cold: bool,
     pending: &[(&Project, &Pending)],
     entries: &[(&Project, &Binding)],
     expected: &BTreeSet<String>,
@@ -493,10 +503,10 @@ pub(super) async fn rollback(
     let mut plans = Vec::new();
     for (p, attempt) in pending {
         ensure!(
-            attempt.pid == pid && attempt.engine == engine,
+            (cold || attempt.pid == pid) && attempt.engine == engine,
             "Engine identity changed"
         );
-        let plan = attempt.plan(
+        let mut plan = attempt.plan(
             &p.env(),
             entries,
             &containers,
@@ -504,6 +514,16 @@ pub(super) async fn rollback(
             &mut accounted,
             retained,
         )?;
+        // A network lists only running containers. After a cold boot, ask each
+        // shared service that this start borrowed whether it had joined.
+        if cold && let Some(network) = &plan.network {
+            for id in attempt.borrowed.values() {
+                ensure!(expected.contains(id), "Unverified borrowed service");
+                if joined(vm, id, network).await? {
+                    plan.disconnect.push(id.clone());
+                }
+            }
+        }
         plans.push(plan);
     }
     ensure!(
@@ -526,12 +546,26 @@ pub(super) async fn rollback(
         }
         if let Some(network) = plan.network {
             for id in &plan.disconnect {
-                vm.engine(&["network", "disconnect", &network, id]).await?;
+                let mut args = vec!["network", "disconnect"];
+                if cold {
+                    args.push("--force");
+                }
+                args.extend([network.as_str(), id]);
+                vm.engine(&args).await?;
             }
             vm.engine(&["network", "rm", &network]).await?;
         }
     }
     Ok(())
+}
+
+async fn joined(vm: &Machine, id: &str, network: &str) -> Result<bool> {
+    let format = "{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}";
+    Ok(vm
+        .engine(&["container", "inspect", "-f", format, id])
+        .await?
+        .split_whitespace()
+        .any(|joined| joined == network))
 }
 
 #[cfg(test)]

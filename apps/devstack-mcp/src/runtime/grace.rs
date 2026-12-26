@@ -49,6 +49,12 @@ impl Grace {
             journal.put(RECORD, self)
         }
     }
+    pub(super) fn identities(&self) -> BTreeMap<String, String> {
+        self.providers
+            .iter()
+            .map(|(key, p)| (key.clone(), p.id.clone()))
+            .collect()
+    }
     // A retained bridge may point to a still active provider. Capture both
     // endpoints, and discard old edges as callers are promoted or expire.
     pub(super) fn endpoints(&self) -> impl Iterator<Item = &String> {

@@ -8,9 +8,11 @@ import dmx_test
 import argparse
 import functools
 import json
+import os
 import runpy
 import secrets
 import shutil
+import signal
 import subprocess as sp
 import tempfile
 import time
@@ -200,6 +202,7 @@ def run(
     cancellation=False,
     pressure_seconds=None,
     reclaim=False,
+    engine_loss=False,
 ):
     cli = next(
         p
@@ -346,9 +349,103 @@ def run(
         clients.append(client)
         return client
 
+    def kill_engine():
+        # Like a crash or a power cut. The sockets stay behind.
+        pid = dmx_test.daemon_pid(engine)
+        os.kill(pid, signal.SIGKILL)
+        assert socket.is_socket()
+        return pid
+
+    def settle(done, label):
+        # The manager replaces itself during recovery, so a call can miss it.
+        until = time.monotonic() + 40
+        while time.monotonic() < until:
+            try:
+                current = rows()
+                if done(current):
+                    return current
+            except sp.CalledProcessError:
+                pass
+            time.sleep(0.3)
+        events = {path.name: (r["state"], r["events"][:4]) for path, r in current.items()}
+        raise TimeoutError(f"{label}: {events}")
+
+    def interrupted_starts(a, b):
+        network = rows()[joining]["id"]
+        stage = network + "-stage1"
+
+        def networks():
+            return docker("network", "ls", "--format", "{{.Name}}").splitlines()
+
+        def undone(current):
+            row = current[joining]
+            return "Rolled back" in row["latest_event"] and not row["held"]
+
+        # Nothing else was using the engine. Both processes end, as in a reboot.
+        bridge("--start", joining)
+        wait_for_service(stage)
+        crash()
+        kill_engine()
+        launch()
+        assert undone(rows()) and rows()[joining]["state"] == "sleeping"
+        assert not socket.exists(), "An engine with nothing to run stayed on"
+        print("An unfinished start alone in a dead engine was undone")
+
+        first = a.call("start", plan_id=a.call("plan")["plan_id"], request_id=fresh())
+        url = a.poll(first)["urls"][0]
+        response = compose["probe"](url)
+        bridge("--pin", live)
+        a.call("release", lease_id=first["lease_id"], request_id=fresh())
+        original = awake()
+        assert len(original) == 2
+        for ends in ("both", "engine"):
+            bridge("--start", joining)
+            wait_for_service(stage)
+            assert len(endpoints(network) & original) == 1, "No shared service borrowed"
+            if ends == "both":
+                crash()
+            old = kill_engine()
+            if ends == "both":
+                launch()
+            after = settle(
+                lambda now: now[live]["state"] == "ready"
+                and "Rolled back" in now[joining]["latest_event"]
+                and dmx_test.daemon_pid(engine) != old,
+                ends,
+            )
+            assert after[live]["url"] == url and after[live]["pinned"]
+            assert compose["probe"](url) == response
+            assert awake() == original and network not in networks()
+            if after[joining]["pinned"]:
+                bridge("--unpin", joining)
+            print(f"Lost {ends} during a start. The other environment came back")
+
+        plan = b.call("plan")
+        assert not plan["blockers"], plan["blockers"]
+        job = b.call("start", plan_id=plan["plan_id"], request_id=fresh())
+        wait_for_service(stage)
+        write = "require('fs').writeFileSync('/tmp/ready', '')"
+        docker("exec", stage, "node", "-e", write)
+        peer = b.poll(job)["urls"][0]
+        assert compose["probe"](peer)[1] == "200" and compose["probe"](url) == response
+        b.call("release", lease_id=job["lease_id"], request_id=fresh())
+        bridge("--sleep", joining)
+        bridge("--unpin", live)
+        bridge("--sleep", live)
+        bridge("--quit")
+        daemon.wait(30)
+        assert not socket.exists()
+        print("The interrupted environment then started normally")
+
     try:
+        if engine_loss:
+            # A call during recovery must not start a second manager.
+            os.environ["CRADLE_RUNNING_ONLY"] = "1"
         launch()
         a, b = enroll(live), enroll(joining)
+        if engine_loss:
+            interrupted_starts(a, b)
+            return
         if pressure_seconds or reclaim:
             host = runpy.run_path(str(ROOT / "tools/test-catalog-memory.py"))["host"]
             assert cache.is_file(), "Use the local dmx cache"
@@ -814,6 +911,11 @@ if __name__ == "__main__":
         help="Exercise changing engine load and the five-minute provider timeout instead of the crash tests",
     )
     mode.add_argument(
+        "--engine-loss",
+        action="store_true",
+        help="Kill the engine during unfinished starts, with and without its manager",
+    )
+    mode.add_argument(
         "--reclaim",
         action="store_true",
         help="Wait 15 real minutes and verify idle reclamation during a constrained start",
@@ -837,4 +939,5 @@ if __name__ == "__main__":
         args.cancellation,
         args.pressure_seconds,
         args.reclaim,
+        args.engine_loss,
     )

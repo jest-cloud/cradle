@@ -579,11 +579,10 @@ impl Pool {
         }
         let root = self.root();
         let storage = root.join("engine");
-        let cold = pending.is_empty()
-            && (Binding::original_vm_stopped(root, entries)
-                || (entries.is_empty() && Binding::stopped(&storage, grace.pid)));
+        let cold = restart::last_engine(entries, pending, &grace)
+            .is_some_and(|(pid, _)| Binding::stopped(&storage, pid));
         let mut vm = if cold {
-            self.resume(entries, &mut grace).await?
+            self.resume(entries, pending, &mut grace).await?
         } else {
             cradle_engine::usage::Meter::new(&storage)?;
             let vm =
@@ -629,13 +628,10 @@ impl Pool {
         grace
             .restore(root, &vm, &mut compose, &self.admission)
             .await?;
-        if !pending.is_empty() {
-            let retained = grace
-                .providers
-                .iter()
-                .map(|(k, p)| (k.clone(), p.id.clone()))
-                .collect();
-            provision::rollback(root, &vm, pending, entries, &expected, &retained).await?;
+        // A cold start has already undone these.
+        if !pending.is_empty() && !cold {
+            let retained = grace.identities();
+            provision::rollback(root, &vm, false, pending, entries, &expected, &retained).await?;
         }
         // awake() excludes exited kept containers. Each inactive ID must
         // already have matched its original name and ID in binding.verify.
