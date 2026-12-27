@@ -277,6 +277,8 @@ impl Claim {
 struct Rollback {
     containers: Vec<String>,
     asleep: BTreeSet<String>,
+    // Shared services that this start woke and that are already retained.
+    handed: BTreeSet<String>,
     disconnect: Vec<String>,
     network: Option<String>,
 }
@@ -333,6 +335,14 @@ impl Pending {
             for c in containers {
                 if claim.matches(&c.name, &c.id, &c.token)? {
                     ensure!(claim.id.is_some() || c.status == "created");
+                    // A failed start retains the shared services it woke before
+                    // it stops the rest. If a later step fails, both records
+                    // name them. The retained one decides when they stop.
+                    if claim.id.is_some() && retained.get(&claim.name) == Some(&c.id) {
+                        ensure!(accounted.contains(&c.id), "Unverified retained service");
+                        plan.handed.insert(c.id.clone());
+                        continue;
+                    }
                     ensure!(
                         accounted.insert(c.id.clone()),
                         "Container also used by a live binding"
@@ -365,16 +375,18 @@ impl Pending {
                         "Pending container has an unrelated network"
                     );
                 } else if owned {
-                    let borrowed = self.borrowed.iter().any(|(key, provider)| {
-                        provider == id
-                            && (retained.get(key) == Some(id)
-                                || entries.iter().any(|(_, b)| {
-                                    b.containers.get(key) == Some(id)
-                                        && networks.iter().any(|live| {
-                                            live.id == b.network && live.containers.contains_key(id)
-                                        })
-                                }))
-                    });
+                    let borrowed = plan.handed.contains(id)
+                        || self.borrowed.iter().any(|(key, provider)| {
+                            provider == id
+                                && (retained.get(key) == Some(id)
+                                    || entries.iter().any(|(_, b)| {
+                                        b.containers.get(key) == Some(id)
+                                            && networks.iter().any(|live| {
+                                                live.id == b.network
+                                                    && live.containers.contains_key(id)
+                                            })
+                                    }))
+                        });
                     ensure!(borrowed, "Unverified network endpoint");
                     plan.disconnect.push(id.clone());
                 }
@@ -515,9 +527,9 @@ pub(super) async fn rollback(
             retained,
         )?;
         // A network lists only running containers. After a cold boot, ask each
-        // shared service that this start borrowed whether it had joined.
+        // shared service that this start borrowed or woke whether it had joined.
         if cold && let Some(network) = &plan.network {
-            for id in attempt.borrowed.values() {
+            for id in attempt.borrowed.values().chain(&plan.handed) {
                 ensure!(expected.contains(id), "Unverified borrowed service");
                 if joined(vm, id, network).await? {
                     plan.disconnect.push(id.clone());
@@ -717,6 +729,57 @@ mod tests {
         assert!(remaining.containers.is_empty() && remaining.network.is_some());
         let empty = plan(&p, &[], &[])?;
         assert!(empty.containers.is_empty() && empty.network.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_shared_service_that_a_failed_start_already_retained_only_leaves_its_network() -> Result<()>
+    {
+        let mut p = pending();
+        let mut net = network();
+        p.network.as_mut().unwrap().id = Some(net.id.clone());
+        let row = |name: &str, digit: &str| Container {
+            id: digit.repeat(64),
+            name: name.into(),
+            token: format!("{name}-token"),
+            status: "running".into(),
+            kept: "recipe".into(),
+        };
+        let rows = [row("cradle-shared-db", "b"), row("env-web", "c")];
+        for c in &rows {
+            p.containers.push(Claim {
+                name: c.name.clone(),
+                token: c.token.clone(),
+                id: Some(c.id.clone()),
+                kept: true,
+            });
+            net.containers.insert(c.id.clone(), serde::de::IgnoredAny);
+        }
+        let [db, web] = &rows;
+        let run = |retained: &[(&str, &str)], known: &[&String]| {
+            let retained = retained
+                .iter()
+                .map(|(key, id)| ((*key).to_owned(), (*id).to_owned()))
+                .collect();
+            let mut known = known.iter().map(|id| (*id).clone()).collect();
+            let nets = std::slice::from_ref(&net);
+            p.plan("env", &[], &rows, nets, &mut known, &retained)
+        };
+
+        // Only the private service is put back to sleep.
+        let plan = run(&[(&db.name, &db.id)], &[&db.id])?;
+        assert_eq!(plan.containers, std::slice::from_ref(&web.id));
+        assert_eq!(plan.disconnect, std::slice::from_ref(&db.id));
+        assert_eq!(plan.handed, BTreeSet::from([db.id.clone()]));
+
+        // Nobody retained it: the start still owns both.
+        assert_eq!(run(&[], &[])?.containers.len(), 2);
+        // A live environment uses it, or the retained record is for another
+        // container, another service or was never verified.
+        assert!(run(&[], &[&db.id]).is_err());
+        assert!(run(&[(&db.name, &web.id)], &[&db.id]).is_err());
+        assert!(run(&[("cradle-shared-cache", &db.id)], &[&db.id]).is_err());
+        assert!(run(&[(&db.name, &db.id)], &[]).is_err());
         Ok(())
     }
 }
