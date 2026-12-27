@@ -93,6 +93,7 @@ impl Pool {
         }
         let running = runtime.as_mut().unwrap();
         running.revive().await;
+        running.discard_leftovers().await;
         running.make_room(p, self.root(), journal).await;
         // Do not let another launch borrow a new provider until its first
         // binding is durable. Failed launches relinquish their references
@@ -133,7 +134,10 @@ impl Pool {
             {
                 error = error.context(said);
             }
-            if let Some(pending) = journal.begin_rollback(&error).await {
+            let rollback = journal.begin_rollback(&error).await;
+            // The steps below only know the containers that joined the graph.
+            running.discard_leftovers().await;
+            if let Some(pending) = rollback {
                 return match running.cancel_start(self.root(), p, &pending).await {
                     Ok(()) => Err(error.context(Cancelled::Clean)),
                     Err(problem) => {
@@ -225,6 +229,14 @@ impl Runtime {
     }
     async fn remove(&mut self, p: &Project) -> Result<()> {
         self.stop_compose(p).await
+    }
+    /// The caller holds the runtime lock, so no other start is creating one.
+    /// One that stays behind must not fail this start. The next boot retries.
+    async fn discard_leftovers(&self) {
+        let known = self.compose.nodes.values().map(|(id, _)| id.clone());
+        if let Err(error) = self.vm.discard_unstarted(&known.collect()).await {
+            eprintln!("Could not remove an unused container: {error:#}");
+        }
     }
     /// A shared service that ended by itself comes back with the next start,
     /// in its original container. Its files and networks are still there.
@@ -543,6 +555,8 @@ impl Pool {
             }
         }
         ensure!(stopped && shared == grace.providers.len());
+        vm.discard_unstarted(&b.containers.values().cloned().collect())
+            .await?;
         ensure!(
             vm.awake()
                 .await?
@@ -637,6 +651,8 @@ impl Pool {
         if !pending.is_empty() && !cold {
             let retained = grace.identities();
             provision::rollback(root, &vm, false, pending, entries, &expected, &retained).await?;
+        } else if !cold {
+            vm.discard_unstarted(&expected).await?;
         }
         // awake() excludes exited kept containers. Each inactive ID must
         // already have matched its original name and ID in binding.verify.

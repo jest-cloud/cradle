@@ -3,14 +3,16 @@
 //! have been adopted by another start.
 use super::{Binding, Machine, Project, dmx_pid, engine_id};
 use anyhow::{Result, ensure};
-use cradle_engine::machine::KEPT;
+use cradle_engine::machine::{KEPT, PROVISION as LABEL};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 
-const LABEL: &str = "cradle.provision";
+/// Docker fills a new volume from the image before it answers. That can take
+/// minutes for a large folder or on a busy disk.
+const CREATE_SECONDS: u64 = 300;
 
 pub trait StartJournal: Sync {
     async fn pending(&self, pending: &Pending) -> Result<()>;
@@ -210,7 +212,7 @@ impl<'a, T: StartJournal> Provision<'a, T> {
             cmd.push(&self.env);
         }
         self.journal.pending(&self.pending).await?;
-        let id = vm.engine(&cmd).await?;
+        let id = vm.engine_timeout(&cmd, CREATE_SECONDS).await?;
         ensure!(full_id(&id));
         let record = if container.is_some() {
             self.pending.containers.last_mut().unwrap()
@@ -510,14 +512,18 @@ pub(super) async fn rollback(
 ) -> Result<()> {
     let engine = engine_id(vm).await?;
     let pid = dmx_pid(root)?;
+    ensure!(
+        pending
+            .iter()
+            .all(|(_, a)| (cold || a.pid == pid) && a.engine == engine),
+        "Engine identity changed"
+    );
+    // An attempt may not know the ID of a container that it created.
+    vm.discard_unstarted(expected).await?;
     let (containers, networks) = inventory(vm).await?;
     let mut accounted = expected.clone();
     let mut plans = Vec::new();
     for (p, attempt) in pending {
-        ensure!(
-            (cold || attempt.pid == pid) && attempt.engine == engine,
-            "Engine identity changed"
-        );
         let mut plan = attempt.plan(
             &p.env(),
             entries,

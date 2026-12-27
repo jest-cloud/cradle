@@ -2419,6 +2419,15 @@ fn start_failure(reason: &str) -> &'static str {
         "Source changed during startup. Replan."
     } else if reason.contains("Image pull failed") {
         "Could not pull an image. Check its name and tag, and your internet connection."
+    } else if reason.contains("Engine was not empty")
+        || reason.contains("Unexpected container for a sleeping environment")
+        || reason.contains("Could not remove a container that never started")
+    {
+        "Cradle's private engine holds a container that Cradle can't match to an environment, so this start stopped. Try again. If it keeps happening, report it as a Cradle bug."
+    } else if reason.contains("private engine timed out") || reason.contains("startup timed out") {
+        "Cradle's private engine took too long to answer. Your Mac may be busy or low on disk space. Try again."
+    } else if reason.contains("Cannot connect to the Docker daemon") {
+        "Cradle's private engine stopped during this start. Try again."
     } else {
         "Unable to start the private container. Check the Docker CLI, local ports and project files."
     }
@@ -2457,5 +2466,33 @@ mod diagnostics {
         let full = "Compose build failed.: write _pkg_.a: no space left on device";
         assert_eq!(super::start_failure(full), message);
         assert!(super::start_failure("Unverified volume").contains("volume declarations"));
+    }
+
+    #[test]
+    fn engine_trouble_is_not_blamed_on_the_project() {
+        for (reason, expected) in [
+            ("Engine was not empty", "can't match to an environment"),
+            (
+                "api: Unexpected container for a sleeping environment",
+                "can't match to an environment",
+            ),
+            (
+                "Could not remove a container that never started: Docker CLI failed: /private/path",
+                "can't match to an environment",
+            ),
+            ("api: private engine timed out", "too long to answer"),
+            ("dmx startup timed out", "too long to answer"),
+            (
+                "Docker CLI failed. Cannot connect to the Docker daemon at unix:///private/x",
+                "engine stopped",
+            ),
+        ] {
+            let message = super::start_failure(reason);
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("/private") && !message.contains("project files"));
+        }
+        // A slow download still points to the image.
+        let pull = "Image pull failed: private engine timed out";
+        assert!(super::start_failure(pull).contains("internet connection"));
     }
 }

@@ -203,6 +203,7 @@ def run(
     pressure_seconds=None,
     reclaim=False,
     engine_loss=False,
+    leftovers=False,
 ):
     cli = next(
         p
@@ -248,7 +249,7 @@ def run(
     }
     for name in ("stage2", "stage3"):
         services[name]["depends_on"] = {"stage1": {"condition": "service_healthy"}}
-    if not (capacity or pressure_seconds or reclaim):
+    if not (capacity or pressure_seconds or reclaim or leftovers):
         manifest.write_text(json.dumps(doc))
     daemon = None
     clients = []
@@ -367,7 +368,7 @@ def run(
             except sp.CalledProcessError:
                 pass
             time.sleep(0.3)
-        events = {path.name: (r["state"], r["events"][:4]) for path, r in current.items()}
+        events = {path.name: (r["state"], r.get("events", [])[:4]) for path, r in current.items()}
         raise TimeoutError(f"{label}: {events}")
 
     def interrupted_starts(a, b):
@@ -437,6 +438,92 @@ def run(
         assert not socket.exists()
         print("The interrupted environment then started normally")
 
+    def abandoned_creates(a, b):
+        def states():
+            rows = docker("ps", "-a", "--format", "{{.Names}} {{.State}}").splitlines()
+            return dict(row.split() for row in rows)
+
+        def start(client):
+            job = client.call(
+                "start", plan_id=client.call("plan")["plan_id"], request_id=fresh()
+            )
+            url = client.poll(job)["urls"][0]
+            assert compose["probe"](url)[1] == "200"
+            client.call("release", lease_id=job["lease_id"], request_id=fresh())
+            return url
+
+        url = start(a)
+        bridge("--pin", live)
+        original = awake()
+        # Docker fills a new volume from its image before a create answers.
+        files = "mkdir /fill && cd /fill && seq 60000 | xargs touch"
+        docker("run", "--name", "seed", compose["NODE"], "sh", "-c", files)
+        docker("commit", "seed", "seeded")
+        docker("rm", "seed")
+
+        def shut_down():
+            # A shared service would keep the engine on for five minutes.
+            bridge("--quit")
+            daemon.wait(30)
+            assert not socket.exists()
+
+        def abandon(name):
+            """Stop waiting for a create, as Cradle does after its time limit."""
+            args = [
+                *(cli, "--host", "unix://" + str(socket), "create", "--name", name),
+                *("--label", "cradle.provision=resource_" + secrets.token_hex(16)),
+                *("--mount", f"type=volume,source=fill-{secrets.token_hex(4)},target=/fill"),
+                *("seeded", "true"),
+            ]
+            waiting = sp.Popen(args, env={"HOME": str(root), "PATH": "/usr/bin:/bin"})
+            time.sleep(0.4)
+            assert waiting.poll() is None, "Docker answered before the client gave up"
+            waiting.kill()
+            waiting.wait()
+            until = time.monotonic() + 60
+            while states().get(name) != "created":
+                assert time.monotonic() < until, "Docker dropped the unfinished create"
+                time.sleep(0.2)
+
+        abandon("unclaimed")
+        crash()
+        launch()
+        current = settle(lambda now: now[live]["state"] == "ready", "manager restart")
+        assert current[live]["url"] == url and awake() == original
+        print("A restarted manager removed the leftover and kept the environment")
+
+        name = rows()[joining]["id"] + "-web"
+        abandon(name)
+        start(b)
+        assert states()[name] == "running" and original < awake()
+        bridge("--sleep", joining)
+        print("A start replaced a leftover that had its name")
+
+        abandon("unclaimed")
+        bridge("--unpin", live)
+        bridge("--sleep", live)
+        shut_down()
+        launch()
+        assert start(a) == url and "unclaimed" not in states()
+        print("The engine booted with a leftover on its disk")
+
+        # Cradle did not make this one, so it must stay.
+        docker("create", "--name", "unknown", compose["NODE"], "true")
+        start(b)
+        assert states()["unknown"] == "created"
+        for path in (joining, live):
+            bridge("--sleep", path)
+        shut_down()
+        launch()
+        try:
+            start(a)
+        except Exception as error:
+            assert "can't match to an environment" in str(error), error
+        else:
+            raise AssertionError("Started beside an unknown container")
+        shut_down()
+        print("An unknown container was kept, and the start explained why it stopped")
+
     try:
         if engine_loss:
             # A call during recovery must not start a second manager.
@@ -445,6 +532,9 @@ def run(
         a, b = enroll(live), enroll(joining)
         if engine_loss:
             interrupted_starts(a, b)
+            return
+        if leftovers:
+            abandoned_creates(a, b)
             return
         if pressure_seconds or reclaim:
             host = runpy.run_path(str(ROOT / "tools/test-catalog-memory.py"))["host"]
@@ -916,6 +1006,11 @@ if __name__ == "__main__":
         help="Kill the engine during unfinished starts, with and without its manager",
     )
     mode.add_argument(
+        "--leftovers",
+        action="store_true",
+        help="Leave containers from abandoned creates behind, then recover, start and boot",
+    )
+    mode.add_argument(
         "--reclaim",
         action="store_true",
         help="Wait 15 real minutes and verify idle reclamation during a constrained start",
@@ -940,4 +1035,5 @@ if __name__ == "__main__":
         args.pressure_seconds,
         args.reclaim,
         args.engine_loss,
+        args.leftovers,
     )

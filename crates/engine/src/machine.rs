@@ -5,6 +5,7 @@ mod release;
 use anyhow::{Context, Result, bail, ensure};
 pub use release::{GUEST_ARCHIVE, GUEST_DIGEST, GUEST_RELEASE, file_sha256};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -67,6 +68,8 @@ const PREFIX: &str = "cradle-pilot";
 /// Marks a container that keeps its files while its environment sleeps. The
 /// value identifies the exact image and settings it was made from.
 pub const KEPT: &str = "cradle.kept";
+/// Marks each container that a start creates, before Docker returns its ID.
+pub const PROVISION: &str = "cradle.provision";
 
 pub fn publication(guest: u16) -> Result<String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
@@ -461,6 +464,8 @@ impl Machine {
             return Ok(());
         }
         self.start_vm().await?;
+        // Nothing is starting yet, so no record can name one of these.
+        self.discard_unstarted(&BTreeSet::new()).await?;
         ensure!(self.awake().await?.is_empty(), "Engine was not empty");
         if !lab {
             return Ok(());
@@ -633,6 +638,36 @@ impl Machine {
                 (!asleep).then(|| id.to_owned())
             })
             .collect())
+    }
+    /// Remove containers that a failed start left behind and that never ran.
+    /// Docker can finish a create after Cradle stopped waiting for it, so no
+    /// record names the result. It would look like a running service. The
+    /// caller must rule out a start in progress and pass every ID it knows.
+    pub async fn discard_unstarted(&self, known: &BTreeSet<String>) -> Result<()> {
+        // A dead container is one whose removal was interrupted.
+        let label = format!("label={PROVISION}");
+        let list = self
+            .engine(&[
+                "ps",
+                "-a",
+                "--no-trunc",
+                "--filter",
+                &label,
+                "--filter",
+                "status=created",
+                "--filter",
+                "status=dead",
+                "--format",
+                "{{.ID}}",
+            ])
+            .await?;
+        for id in list.lines().filter(|id| !known.contains(*id)) {
+            // Without --force this fails if it started in the meantime.
+            self.engine(&["container", "rm", id])
+                .await
+                .context("Could not remove a container that never started")?;
+        }
+        Ok(())
     }
     /// The process that held this VM when it was last verified.
     pub fn daemon(&self) -> Option<u32> {
