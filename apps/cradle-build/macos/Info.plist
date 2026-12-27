@@ -12,6 +12,7 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSRemovableVolumesUsageDescription</key><string>Cradle keeps its data on this drive if you choose it in Settings.</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSSupportsAutomaticTermination</key><false/>
 </dict>

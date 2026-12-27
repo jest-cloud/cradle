@@ -66,8 +66,7 @@ impl Pool {
         ensure!(!self.admission.recovery_required(), "Pending recovery");
         if runtime.is_none() {
             let root = self.cache.parent().unwrap().parent().unwrap();
-            let storage = root.join("engine");
-            crate::project::private_dir(&storage)?;
+            let storage = crate::storage::prepare(root)?;
             ensure!(
                 self.cache.is_file(),
                 "Choose dmx in Cradle Settings before starting an environment."
@@ -305,7 +304,7 @@ impl Binding {
                 .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
         };
         pid > 1
-            && engine.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && engine.is_dir()
             && engine.join("data.img").symlink_metadata().is_ok_and(|m| m.is_file())
             && absent("dmx.sock") && absent("docker.sock")
             // SAFETY: signal zero probes a single positive PID without sending a signal.
@@ -579,6 +578,12 @@ impl Pool {
         }
         let root = self.root();
         let storage = root.join("engine");
+        // The last manager can have ended before it noticed an unplugged drive.
+        if crate::storage::detached(root)
+            && let Some((pid, _)) = restart::last_engine(entries, pending, &grace)
+        {
+            Machine::end_detached(pid, &root.join("cache"))?;
+        }
         let cold = restart::last_engine(entries, pending, &grace)
             .is_some_and(|(pid, _)| Binding::stopped(&storage, pid));
         let mut vm = if cold {

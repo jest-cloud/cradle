@@ -114,11 +114,17 @@ async fn registered(client: &str) -> bool {
         .is_ok_and(|r| r["connected"] == true)
 }
 
-async fn select() -> Result<Option<String>> {
+async fn select(prompt: &str) -> Result<Option<String>> {
     let out = Command::new("/usr/bin/osascript")
         .args([
             "-e",
-            r#"POSIX path of (choose folder with prompt "Select a project folder")"#,
+            "on run argv",
+            "-e",
+            "POSIX path of (choose folder with prompt (item 1 of argv))",
+            "-e",
+            "end run",
+            "--",
+            prompt,
         ])
         .output()
         .await?;
@@ -503,6 +509,18 @@ impl Projects {
                 };
                 call(&args).await?;
             }
+            "storage-choose" | "storage-default" | "storage-cancel" | "storage-delete-old"
+                if scope.is_none() =>
+            {
+                let choice = match &action["storage-".len()..] {
+                    "choose" => select("Choose a drive or folder for Cradle’s data").await?,
+                    other => Some(other.to_owned()),
+                };
+                note = match choice {
+                    None => "Cradle’s data stays where it is.",
+                    Some(choice) => change_storage(&choice).await?,
+                };
+            }
             "trust" | "untrust" => {
                 let message = if action == "trust" {
                     "Cradle will create a local certificate authority and ask macOS to trust it for TLS in your login keychain. Its private key can sign certificates trusted by your user account. Keep the local state directory private."
@@ -627,7 +645,7 @@ impl Projects {
                 let manager = target(scope).await?;
                 let (verb, ticket) = registration::action(cmd).unwrap_or(("choose", ""));
                 let selected = if verb == "choose" {
-                    select()
+                    select("Select a project folder")
                         .await?
                         .map(|path| (path, String::new(), Value::Null))
                 } else {
@@ -884,7 +902,7 @@ impl Projects {
         let (primary, labs) = linked.unwrap_or_default();
         let mut reply = json!({
             "kind":"projects","development":worktrees::development(),"primary":primary,
-            "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],
+            "labs":labs, "discovery_error":discovery_error, "trust":trust["trust"],"readiness":trust["readiness"],"limits":trust["limits"],"storage":trust["storage"],
             "engine_active":trust["engine_active"],"max_cpus":trust["max_cpus"],"max_engine_mib":trust["max_engine_mib"],"default_cpus":trust["default_cpus"],"codex":codex,"claude":claude,"note":note,"refreshing":action=="refresh","preparing":preparing,
             "app":{"version":update::label(),"installed":update::app().is_some(),
                 "updates":update::enabled(),"available":update::available().map(|r|r.version)}
@@ -897,6 +915,60 @@ impl Projects {
         worktrees::dates(&mut reply).await;
         Ok(reply)
     }
+}
+
+async fn confirm(message: &str, button: &str) -> Result<bool> {
+    let output = Command::new("/usr/bin/osascript")
+        .args(["-e", "on run argv", "-e", r#"display dialog (item 1 of argv) with title "Cradle" buttons {"Cancel", item 2 of argv} default button "Cancel" cancel button "Cancel" with icon caution"#, "-e", "end run", "--", message, button])
+        .output()
+        .await?;
+    Ok(output.status.success())
+}
+
+/// Move Cradle's data, stop a move or delete the copy that one left behind.
+async fn change_storage(choice: &str) -> Result<&'static str> {
+    let now = call(&["--https-status"]).await?["storage"].take();
+    let gb = |n: &Value| format!("{:.1} GB", n.as_f64().unwrap_or_default() / 1e9);
+    let old = &now["previous"];
+    let (question, button, done) = match choice {
+        "cancel" => (None, "", "Cancelling the move."),
+        "delete-old" => {
+            let folder = old["folder"].as_str().context("There is no old copy.")?;
+            let question = if old["available"] == true {
+                format!(
+                    "Delete the old copy in {folder}? This frees up to {}. You can’t undo it. First check that your environments work from the new place.",
+                    gb(&old["bytes"])
+                )
+            } else {
+                format!(
+                    "Forget the old copy in {folder}? Its drive isn’t connected, so the files stay on it."
+                )
+            };
+            (Some(question), "Delete", "The old copy is gone.")
+        }
+        _ => {
+            let place = if choice == "default" {
+                "its default folder on this Mac".to_owned()
+            } else {
+                choice.trim_end_matches('/').to_owned()
+            };
+            (
+                Some(format!(
+                    "Move Cradle’s data to {place}? Cradle stops your running environments, copies {} and starts them again. Your old copy stays until you delete it.",
+                    gb(&now["used_bytes"])
+                )),
+                "Move",
+                "Moving Cradle’s data. You can keep this window open or close it.",
+            )
+        }
+    };
+    if let Some(question) = question
+        && !confirm(&question, button).await?
+    {
+        return Ok("Cradle’s data stays where it is.");
+    }
+    call(&["--storage", choice, "--confirmed-in-desktop"]).await?;
+    Ok(done)
 }
 
 async fn uninstall() -> Result<Value> {

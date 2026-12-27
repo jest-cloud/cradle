@@ -17,6 +17,7 @@ mod resources;
 mod rpc;
 mod runtime;
 mod setup;
+mod storage;
 mod uninstall;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -52,7 +53,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 30;
+const DESKTOP_REVISION: u64 = 31;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -203,6 +204,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                         | "desktop_remove_project"
                         | "desktop_agents"
                         | "desktop_limits"
+                        | "desktop_storage"
                         | "desktop_retire"
                         | "desktop_check"
                         | "desktop_review"
@@ -335,6 +337,9 @@ async fn daemon(state: PathBuf) -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
+    if let Err(error) = storage::tidy(&state) {
+        eprintln!("Could not remove an unfinished copy: {error:#}");
+    }
     if let Err(error) = runtime::recover_sockets(&state) {
         // Continue to normal recovery, which withholds unverified routes.
         eprintln!("Could not verify stale engine sockets: {error:#}");
@@ -351,6 +356,7 @@ async fn daemon(state: PathBuf) -> Result<()> {
     let hub = Arc::new(manager::Hub::new(state.clone()).await?);
     tokio::spawn(hub.clone().maintenance());
     tokio::spawn(hub.clone().watch_families());
+    tokio::spawn(hub.clone().watch_moves());
     let mut sig = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let permits = Arc::new(tokio::sync::Semaphore::new(32));
     loop {
@@ -630,6 +636,26 @@ async fn main() -> Result<()> {
             println!("{}", update_limits(&state, settings).await?);
             Ok(())
         }
+        "--storage" => {
+            ensure!(
+                arg(2)? == "--confirmed-in-desktop",
+                "Choose where Cradle keeps its data in Settings."
+            );
+            let choice = match arg(1)? {
+                "delete-old" => {
+                    storage::discard(&state)?;
+                    println!("{}", storage::info(&state));
+                    return Ok(());
+                }
+                "cancel" => json!({"cancel":true}),
+                "default" => json!({"folder":null}),
+                folder => json!({"folder":folder}),
+            };
+            let key = grant(&state, "desktop")?;
+            let reply = request(&state, &key, "desktop_storage", choice).await?;
+            println!("{reply}");
+            Ok(())
+        }
         "--setup-runtime" => {
             ensure!(
                 arg(2)? == "--confirmed-in-desktop",
@@ -649,7 +675,8 @@ async fn main() -> Result<()> {
                     "max_cpus":cradle_engine::machine::max_managed_cpus(),
                     "max_engine_mib":cradle_engine::machine::max_managed_mib(),
                     "default_cpus":cradle_engine::machine::default_managed_cpus(),
-                    "limits":admission::Limits::read(&state).ok()
+                    "limits":admission::Limits::read(&state).ok(),
+                    "storage":storage::info(&state)
                 })
             );
             Ok(())

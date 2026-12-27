@@ -33,6 +33,7 @@ mod renewal;
 pub(crate) mod retention;
 mod retirement;
 mod shutdown;
+mod storage;
 use shutdown::PAUSED;
 
 type Map<T> = BTreeMap<String, T>;
@@ -1071,6 +1072,10 @@ const VM_STOPPED: RecoveryPause = RecoveryPause {
     reason: "Recovery paused. The original private VM stopped while environments were recorded as running.",
     action: "Keep the VM disk and manager journal together. See the recovery guide in docs/Real-projects.md before restarting.",
 };
+const DISCONNECTED: RecoveryPause = RecoveryPause {
+    reason: "The drive that holds Cradle’s data isn’t connected.",
+    action: "Connect the drive. Cradle then restores the environments that were running.",
+};
 // Its services are still in the engine, and only the old version can stop them.
 const UNSUPPORTED: RecoveryPause = RecoveryPause {
     reason: "Recovery paused. An environment recorded as running was approved in a way that this version no longer supports.",
@@ -1089,6 +1094,7 @@ pub struct Hub {
     changes: Mutex<()>,
     members_changed: tokio::sync::Notify,
     pending_members: Mutex<Map<Vec<PathBuf>>>,
+    moves: storage::Moves,
 }
 impl Hub {
     fn entry(&self, entries: &mut Map<Arc<Entry>>, p: &Project) -> Arc<Entry> {
@@ -1129,6 +1135,7 @@ impl Hub {
             changes: Mutex::new(()),
             members_changed: tokio::sync::Notify::new(),
             pending_members: Mutex::new(Map::new()),
+            moves: Default::default(),
         };
         let mut approvals = registered(&hub.root)?;
         if let Some(first) = approvals.first()
@@ -1203,6 +1210,12 @@ impl Hub {
             && hub.root.join("engine/docker.sock").exists()
         {
             hub.recovery_pause = Some(UNVERIFIED);
+        }
+        if hub.recovery_pause.is_none()
+            && !(bindings.is_empty() && pending.is_empty() && !hub.pool.has_grace())
+            && crate::storage::check(&hub.root).is_err()
+        {
+            hub.recovery_pause = Some(DISCONNECTED);
         }
         let mut resumed = None;
         let mut workers = if hub.recovery_pause.is_some() {
@@ -1335,12 +1348,15 @@ impl Hub {
     // The VM can stop independently while the manager remains alive. Use
     // the same startup path as a reboot, never a second in-memory inventory.
     pub(crate) fn lost_active_vm(&self) -> bool {
-        if self.recovery_pause.is_some() {
-            return false;
+        if let Some(pause) = self.recovery_pause {
+            // Nothing was touched while the drive was away, so start over.
+            return pause.reason == DISCONNECTED.reason
+                && crate::storage::check(&self.root).is_ok();
         }
         // An engine that was killed leaves its sockets behind. Without this
         // they would pass for a running engine, and block every start.
         self.pool.clear_dead_engine();
+        self.pool.end_detached_engine();
         if self.root.join("engine/docker.sock").exists() {
             return false;
         }
@@ -1383,6 +1399,9 @@ impl Hub {
         }
         if who == "desktop" && tool == "desktop_limits" && a["restart"] == true {
             return self.resize(a).await;
+        }
+        if who == "desktop" && tool == "desktop_storage" {
+            return self.choose_storage(&a).await;
         }
         let gate = self.shutdown.try_read();
         // Keep the lists current while the engine restarts.
@@ -1696,7 +1715,7 @@ impl Hub {
                 items.push(item)
             }
             return ok(
-                json!({"projects":items,"machine_services":directory.as_ref().map(|d|d.inventory()),"machine_revision":directory.as_ref().map(|d|d.revision()),"needs_compose":crate::project::older(&self.root),"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"retained":self.retained().ok()}),
+                json!({"projects":items,"machine_services":directory.as_ref().map(|d|d.inventory()),"machine_revision":directory.as_ref().map(|d|d.revision()),"needs_compose":crate::project::older(&self.root),"manager_version":1,"desktop_revision":crate::DESKTOP_REVISION,"build":crate::BUILD,"by_id":true,"agents_can_add":adding::agents_can_add(&self.root),"storage_move":self.moves.view(),"retained":self.retained().ok()}),
             );
         }
         let path = a["worktree"].as_str().unwrap_or("");
@@ -2330,6 +2349,10 @@ const OUTDATED: &str = "Files that an image was built from changed, and the app 
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Cradle storage is full") {
         "Cradle ran out of disk space and removed the build files it no longer needs. Try again. If it happens again, free space on your Mac or remove worktrees you no longer use."
+    } else if reason.contains("holds Cradle’s data") {
+        "Connect the drive that holds Cradle’s data, then try again."
+    } else if reason.contains("Cradle’s data is missing") {
+        "The folder that holds Cradle’s data is missing. Put it back, then try again."
     } else if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
     } else if reason.contains("Existing provider") {

@@ -2,7 +2,7 @@
 //! sufficient authority to start a container. Inspect the entire stopped
 //! inventory before starting the first service, then verify the live routes.
 use super::{Binding, Machine, Pending, Pool, Project, dmx_pid, engine_id, grace, provision};
-use crate::project::hash;
+use crate::{project::hash, storage::identity};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,11 +57,8 @@ pub(super) fn check_disk(root: &Path, booted: bool) -> Result<()> {
         return Ok(());
     }
     let m = private(&image).context("Restore the original Cradle engine disk before starting.")?;
-    let id = hash(serde_json::to_vec(&(
-        m.ino(),
-        IDENTITY_BYTES,
-        m.created()?,
-    ))?);
+    let (ino, created) = identity(&root.join("engine"), &m)?;
+    let id = hash(serde_json::to_vec(&(ino, IDENTITY_BYTES, created))?);
     if let Some(saved) = saved {
         ensure!(
             m.len() >= IDENTITY_BYTES,
@@ -88,7 +85,7 @@ pub(crate) fn recover_sockets(root: &Path) -> Result<()> {
     if !root.join("engine-disk").try_exists()? || !Machine::active(&engine)? {
         return Ok(());
     }
-    let dir = engine.symlink_metadata()?;
+    let dir = engine.metadata()?;
     ensure!(dir.is_dir() && dir.uid() == unsafe { libc::geteuid() } && dir.mode() & 0o077 == 0);
     let lock = fs::File::options()
         .read(true)
@@ -141,10 +138,11 @@ fn disk(engine: &Path) -> Result<String> {
         Ok(hash(fs::read(path)?))
     };
     let image = private(&engine.join("data.img"))?;
+    let (ino, created) = identity(engine, &image)?;
     Ok(hash(serde_json::to_vec(&(
-        image.ino(),
+        ino,
         image.len(),
-        image.created()?,
+        created,
         read("guest/manifest.json")?,
         read("config.json")?,
     ))?))
@@ -155,6 +153,7 @@ fn disk(engine: &Path) -> Result<String> {
 fn provider_disk(engine: &Path) -> Result<String> {
     Machine::check_storage(engine)?;
     let image = private(&engine.join("data.img"))?;
+    let (ino, created) = identity(engine, &image)?;
     let guest = engine.join("guest/manifest.json");
     ensure!(private(&guest)?.len() < 65536);
     let config = engine.join("config.json");
@@ -170,9 +169,9 @@ fn provider_disk(engine: &Path) -> Result<String> {
         format!("{}G", cradle_engine::machine::FIRST_DISK_GIB).into(),
     );
     Ok(hash(serde_json::to_vec(&(
-        image.ino(),
+        ino,
         IDENTITY_BYTES,
-        image.created()?,
+        created,
         hash(fs::read(guest)?),
         settings,
     ))?))
@@ -390,6 +389,17 @@ impl Pool {
             && let Err(error) = recover_sockets(self.root())
         {
             eprintln!("Could not clear the sockets of a stopped engine: {error:#}");
+        }
+    }
+    /// Without this, an engine whose drive was unplugged would live on without
+    /// its disk, and pass for one that may still be using it.
+    pub(crate) fn end_detached_engine(&self) {
+        if let Ok(guard) = self.inner.try_lock()
+            && let Some(pid) = guard.as_ref().and_then(|runtime| runtime.vm.daemon())
+            && crate::storage::detached(self.root())
+            && let Err(error) = Machine::end_detached(pid, &self.root().join("cache"))
+        {
+            eprintln!("Could not end an engine without its disk: {error:#}");
         }
     }
     pub(crate) fn lost_vm(&self, pid: Option<u32>) -> bool {

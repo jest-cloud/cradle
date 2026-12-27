@@ -21,7 +21,7 @@ Git worktrees give each task its own code. Cradle gives each worktree **its own 
 
 Cradle checks for a new version when it opens and once a day. It sends no account or project details. To update, choose **Check for Updates…** in the menu bar or in **Settings**. Cradle downloads and verifies any new version, then asks you to choose **Install and Reopen** or **Later**. Installing stops your running environments and keeps their data and links. The header shows the version you’re using.
 
-Data stays in `~/Library/Application Support/Cradle`. To remove Cradle, put your environments to sleep and choose **Settings → Uninstall**. You can keep or delete the data.
+Data stays in `~/Library/Application Support/Cradle`. To keep it on another drive, use [**Settings → Storage**](docs/Desktop-controls.md#choose-where-data-is-stored). To remove Cradle, put your environments to sleep and choose **Settings → Uninstall**. You can keep or delete the data.
 
 ## How do I check the UI?
 
