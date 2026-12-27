@@ -484,6 +484,11 @@ impl Hub {
 
     async fn refresh_families(&self) {
         let _lock = self.changes.lock().await;
+        let root = self.root.clone();
+        let seen = tokio::task::spawn_blocking(move || crate::project::place::refresh(&root));
+        if let Ok(Err(error)) = seen.await {
+            eprintln!("Could not record where projects are: {error:#}");
+        }
         if !crate::profile::workspace(&self.root)
             .join("projects")
             .is_dir()

@@ -246,7 +246,8 @@ fn checkout<'a>(list: &'a Value, id: &str, verb: &str) -> Result<&'a Value> {
     // A cached action may outlive a folder. Only allow cleanup and release
     // operations addressed by the old approval's ID, never its reused path.
     ensure!(
-        p["missing"] != true || matches!(verb, "sleep" | "unpin" | "end" | "retire"),
+        p["missing"] != true
+            || matches!(verb, "sleep" | "unpin" | "end" | "retire" | "moveproject"),
         "Checkout missing or replaced. Review Leftovers in Projects."
     );
     Ok(p)
@@ -357,6 +358,7 @@ fn split_scope(action: &str) -> Result<(Option<&str>, &str)> {
                                         | "review"
                                         | "repair"
                                         | "retire"
+                                        | "moveproject"
                                         | "end"
                                 )
                                 || verb
@@ -841,6 +843,9 @@ impl Projects {
                         call_at(&manager, &["--retire", id, "--confirmed-in-desktop"]).await?;
                         note = "Cleaning up Cradle settings. Git files and persistent data will be kept.";
                     }
+                    "moveproject" => {
+                        note = move_project(&manager, p, id).await?;
+                    }
                     "applyprivate" => {
                         let review = self.placement.take().context("Review this change again.")?;
                         review.apply(&manager, id).await?;
@@ -923,6 +928,58 @@ async fn confirm(message: &str, button: &str) -> Result<bool> {
         .output()
         .await?;
     Ok(output.status.success())
+}
+
+/// Tell Cradle where a project went. The manager checks that it is the same
+/// repository, and only this native dialog can approve the result.
+async fn move_project(manager: &Path, p: &Value, id: &str) -> Result<&'static str> {
+    ensure!(
+        p["missing"] == true,
+        "This worktree is still where Cradle expects it."
+    );
+    let folder = match p["leads_to"].as_str() {
+        Some(target) => Some(target.to_owned()),
+        None => select("Select the project’s main folder in its new place").await?,
+    };
+    const KEPT: &str = "Nothing changed.";
+    let Some(folder) = folder else {
+        return Ok(KEPT);
+    };
+    let found = call_at(manager, &["--move-project", id, &folder]).await?["data"].take();
+    if !confirm(&move_question(&found)?, "Move Project").await? {
+        return Ok(KEPT);
+    }
+    let token = found["token"].as_str().context("Review the move again.")?;
+    call_at(
+        manager,
+        &[
+            "--move-project",
+            id,
+            &folder,
+            token,
+            "--confirmed-in-desktop",
+        ],
+    )
+    .await?;
+    Ok("Cradle uses the project’s new place. Its environments, data and addresses are the same.")
+}
+fn move_question(found: &Value) -> Result<String> {
+    let text = |key: &str| found[key].as_str().context("Review the move again.");
+    let count = found["worktrees"]
+        .as_array()
+        .context("Review the move again.")?
+        .len();
+    Ok(format!(
+        "Did you move {} here?\n\nFrom {}\nTo {}\n\nIts Git history matches. {} the same environments, data and addresses. Cradle moves no files.",
+        text("name")?,
+        text("from")?,
+        text("to")?,
+        if count == 1 {
+            "Its worktree keeps".to_owned()
+        } else {
+            format!("Its {count} worktrees keep")
+        }
+    ))
 }
 
 /// Move Cradle's data, stop a move or delete the copy that one left behind.
@@ -1039,10 +1096,26 @@ mod tests {
         ] {
             assert!(checkout(&list, id, verb).is_err());
         }
-        for verb in ["sleep", "end", "unpin", "retire"] {
+        for verb in ["sleep", "end", "unpin", "retire", "moveproject"] {
             let p = checkout(&list, id, verb).unwrap();
             assert_eq!(target_id(p, "/sample").unwrap(), id);
         }
+    }
+
+    #[test]
+    fn a_move_names_both_places_before_anyone_confirms_it() {
+        let mut found = json!({"name":"shop","from":"/old/shop","to":"/new/shop","worktrees":[{}]});
+        let question = move_question(&found).unwrap();
+        assert!(question.contains("From /old/shop\nTo /new/shop"));
+        assert!(question.contains("Its worktree keeps"));
+        found["worktrees"] = json!([{}, {}]);
+        assert!(
+            move_question(&found)
+                .unwrap()
+                .contains("Its 2 worktrees keep")
+        );
+        found["to"] = Value::Null;
+        assert!(move_question(&found).is_err());
     }
 
     #[tokio::test]
@@ -1050,7 +1123,15 @@ mod tests {
         let id = "env_0123456789abcdef";
         let cancel = format!("canceljob_{}", "a".repeat(40));
         for cmd in [
-            "open", "copyurl", "check0", "pin", "review", "sleep", "retire", &cancel,
+            "open",
+            "copyurl",
+            "check0",
+            "pin",
+            "review",
+            "sleep",
+            "retire",
+            "moveproject",
+            &cancel,
         ] {
             let action = format!("scope-a-b:{cmd}-{id}");
             let (scope, verb) = split_scope(&action).unwrap();

@@ -25,6 +25,7 @@ mod containers;
 mod desktop;
 mod enrollment;
 mod families;
+mod moving;
 mod preferences;
 use preferences::Preferences;
 mod reclamation;
@@ -1109,6 +1110,11 @@ impl Hub {
     }
     pub async fn new(root: PathBuf) -> Result<Self> {
         let journal = Arc::new(Journal::open(&root)?);
+        // Finish a confirmed move before anything compares these records.
+        crate::project::place::settle(&root, &journal)?;
+        if let Err(error) = crate::project::place::refresh(&root) {
+            eprintln!("Could not record where projects are: {error:#}");
+        }
         preferences::recover_edit(&root, &journal)?;
         let orphaned = journal
             .read::<(Value, State)>()?
@@ -1390,7 +1396,12 @@ impl Hub {
         self.pool.lost_vm(pid)
     }
 
-    pub async fn request(&self, who: &str, tool: &str, a: Value) -> Value {
+    pub async fn request(&self, who: &str, tool: &str, mut a: Value) -> Value {
+        if let Some(path) = a["worktree"].as_str()
+            && let Some(real) = crate::project::place::follow(&self.root, path.as_ref())
+        {
+            a["worktree"] = json!(real);
+        }
         if tool == "desktop_quit" && a["stop_environments"] == true {
             if who != "desktop" {
                 return fail("ACCESS_DENIED", "Quit from the Cradle menu.");
@@ -1473,6 +1484,12 @@ impl Hub {
             return match self.repair_project(&a).await {
                 Ok(view) => ok(view),
                 Err(e) => fail("INVALID_POLICY", &format!("Could not repair project. {e}")),
+            };
+        }
+        if who == "desktop" && tool == "desktop_move_project" {
+            return match self.move_project(&a).await {
+                Ok(view) => ok(view),
+                Err(e) => fail("CONFLICT", &format!("{e:#}")),
             };
         }
         if who == "desktop" && tool == "desktop_environment" {
@@ -1588,6 +1605,11 @@ impl Hub {
                 }
                 let present = p.present();
                 item["missing"] = json!(!present);
+                if !present {
+                    // A link at the old path already says where it went.
+                    item["leads_to"] =
+                        json!(p.root.canonicalize().ok().filter(|real| *real != p.root));
+                }
                 item["timed_pins"] = json!(true);
                 item["diagnostics"] = json!(true);
                 item["boot_log"] = json!(true);

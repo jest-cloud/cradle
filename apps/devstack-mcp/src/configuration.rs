@@ -118,15 +118,7 @@ pub fn edit(state: &Path, args: &[String]) -> Result<Value> {
             Some(p) => p.yaml.clone(),
             None => String::from_utf8(read_file(&base, Path::new(crate::compose::file(&base)?))?)?,
         };
-        let primary = String::from_utf8(project::git(
-            &base,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?)?;
-        let name = project::compose_name(
-            Path::new(primary.trim_end())
-                .parent()
-                .context("Missing repository")?,
-        )?;
+        let (name, _) = project::names(&base)?;
         let mut recipe = catalog::discover(
             &model,
             Some(next),

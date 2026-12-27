@@ -6,3 +6,4 @@ pub mod process;
 pub mod reload;
 pub mod state;
 pub mod usage;
+pub mod volume;

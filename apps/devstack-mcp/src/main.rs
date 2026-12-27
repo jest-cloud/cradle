@@ -36,6 +36,10 @@ use tokio::{
 
 use cradle_engine::state::{installed_state, state_dir};
 fn state() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = TEST_STATE.with_borrow(Clone::clone) {
+        return Ok(path);
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let base = state_dir(&std::env::current_exe()?, home.as_deref())?;
     if let Some(parent) = base.parent() {
@@ -43,6 +47,11 @@ fn state() -> Result<PathBuf> {
     }
     project::private_dir(&base)?;
     Ok(base)
+}
+#[cfg(test)]
+thread_local! {
+    /// Lets one test keep its own approvals and settings.
+    static TEST_STATE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 // A worktree build can use the existing HTTPS authority. Machine-wide
 // registrations and trust changes belong to the host.
@@ -53,7 +62,7 @@ fn development(state: &Path) -> bool {
 }
 // Keep manager_version compatible with older menu clients. A freshly
 // installed bridge can detect when its daemon still needs an update.
-const DESKTOP_REVISION: u64 = 31;
+const DESKTOP_REVISION: u64 = 32;
 // Release builds carry a number. A manager from another build keeps running
 // after an update until its environments are asleep.
 const BUILD: &str = match option_env!("CRADLE_BUILD") {
@@ -163,7 +172,7 @@ async fn send_request(
     let msg = json!({"key":secret,"tool":method,"args":args});
     socket.write_all(format!("{msg}\n").as_bytes()).await?;
     let mut reader = BufReader::new(socket);
-    let seconds = if method == "desktop_repair_project" {
+    let seconds = if matches!(method, "desktop_repair_project" | "desktop_move_project") {
         600
     } else if method == "desktop_quit" && args["stop_environments"] == true
         || method == "desktop_limits" && args["restart"] == true
@@ -200,6 +209,7 @@ async fn connection(stream: UnixStream, hub: Arc<manager::Hub>, state: PathBuf) 
                         | "desktop_environment"
                         | "desktop_repair_project"
                         | "desktop_project"
+                        | "desktop_move_project"
                         | "desktop_shared"
                         | "desktop_remove_project"
                         | "desktop_agents"
@@ -457,6 +467,7 @@ async fn main() -> Result<()> {
         "--daemon" => daemon(state).await,
         "--profile-path" => {
             let root = project::checkout_root(Path::new(arg(1)?))?;
+            project::place::reserve(&state, &root)?;
             println!("{}", profile::location(&state, &root)?.display());
             Ok(())
         }
@@ -843,6 +854,22 @@ async fn main() -> Result<()> {
             )
             .await?;
             println!("{response}");
+            Ok(())
+        }
+        "--move-project" => {
+            let token = args.get(3);
+            ensure!(
+                token.is_none() || arg(4)? == "--confirmed-in-desktop",
+                "Confirm the move in Cradle."
+            );
+            let reply = request(
+                &state,
+                &grant(&state, "desktop")?,
+                "desktop_move_project",
+                json!({"environment_id":arg(1)?,"folder":arg(2)?,"token":token,"confirmed":token.is_some()}),
+            )
+            .await?;
+            println!("{reply}");
             Ok(())
         }
         "--retire" => {

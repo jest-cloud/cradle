@@ -36,7 +36,9 @@ For a worktree that needs a different set of services, place a complete profile 
 
 An installed manager can also have a registered profile in `~/.cradle/profiles/<name>` and a linked Git worktree in `~/.cradle/worktrees/<name>`. Use `--profile-path` to find the active folder. A private relocation record ties the folder to the repository, with a matching `.repository` marker in the profile. Leave both in place. Repositories with the same display name cannot inherit each other’s profile.
 
-A move must keep the original Git administration directory and move the same worktree directory on the same filesystem. Cradle checks both identities and requires the old path to be absent. It then keeps the environment ID, hostname and private storage names. The new path still needs a desktop review. A manual copy, a symlink or a new Git worktree does not carry the original identity. Engine disks and environment state stay in Application Support.
+Moving a worktree into this folder must keep the original Git administration directory and the same worktree directory, on the same filesystem. Cradle checks both identities and requires the old path to be absent. It then keeps the environment ID, hostname and private storage names. The new path still needs a desktop review. A manual copy, a symlink or a new Git worktree does not carry the original identity. Engine disks and environment state stay in Application Support.
+
+To move a whole project to another folder or drive, [tell Cradle where it went](Desktop-controls.md#move-a-project-to-another-folder-or-drive). Its profile, project settings, environment IDs and hostnames stay the same. A project on an external drive also keeps them each time the drive connects.
 
 ## Build a service
 
