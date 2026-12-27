@@ -368,6 +368,42 @@ impl Runtime {
         self.vm
             .engine_timeout(&["stop", "-t", "-1", &id], 30)
             .await?;
+        self.put_away(key).await?;
+        self.record_grace(root).await
+    }
+    /// Services that ended by themselves, or just after their stop timed out.
+    /// A service that a retained caller still needs stays on the list.
+    async fn ended(&self) -> Result<Vec<String>> {
+        let format = r#"{{.Id}} {{.State.Status}} {{index .Config.Labels "cradle.placement"}}"#;
+        let mut keys = Vec::new();
+        for (key, provider) in &self.grace.providers {
+            let idle = self
+                .compose
+                .nodes
+                .get(key)
+                .is_some_and(|(id, users)| id == &provider.id && users.is_empty());
+            if provider.until.is_some()
+                && idle
+                && self
+                    .vm
+                    .engine(&["container", "inspect", "-f", format, key])
+                    .await?
+                    == format!("{} exited {key}", provider.id)
+            {
+                keys.push(key.clone());
+            }
+        }
+        Ok(keys)
+    }
+    async fn record_grace(&mut self, root: &Path) -> Result<()> {
+        self.grace.refresh(now());
+        self.grace.snapshot(root, &self.vm).await?;
+        self.grace.save(root)
+    }
+    /// Leave a stopped service as its next start expects it.
+    async fn put_away(&mut self, key: &str) -> Result<()> {
+        let provider = &self.grace.providers[key];
+        let id = provider.id.clone();
         let kept = super::provision::keeps_files(&self.vm, &id).await?;
         if kept {
             super::provision::leave_networks(&self.vm, &id).await?;
@@ -385,9 +421,7 @@ impl Runtime {
         }
         self.compose.nodes.remove(key);
         self.grace.providers.remove(key);
-        self.grace.refresh(now());
-        self.grace.snapshot(root, &self.vm).await?;
-        self.grace.save(root)
+        Ok(())
     }
 }
 
@@ -441,6 +475,17 @@ impl Pool {
             runtime.revive().await;
         }
         let mut changed = false;
+        // The proof below covers running services. One that ended has nothing
+        // left to stop, and must not keep the others from stopping.
+        for key in runtime.ended().await? {
+            changed |= self
+                .admission
+                .retire_provider(&key, async || runtime.put_away(&key).await)
+                .await?;
+        }
+        if changed {
+            runtime.record_grace(self.root()).await?;
+        }
         loop {
             let mut progress = false;
             let policies = if shutdown {
