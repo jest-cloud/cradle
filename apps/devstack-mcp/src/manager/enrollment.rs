@@ -120,6 +120,7 @@ impl Hub {
         };
         crate::preview::approve_tls(&self.root, &p)?;
         self.reuse_retained(&p)?;
+        crate::project::place::record(&self.root, &p)?;
         crate::project::atomic(&p.config(&self.root), &serde_json::to_vec_pretty(&p)?)?;
         if let Some(e) = prior.as_ref() {
             e.route.closed.store(true, SeqCst);

@@ -1245,6 +1245,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  if(updated&&p.diagnostics&&!pending)controls+=action('diagnose','Diagnose');
  if(updated&&p.url&&!p.job&&p.review_until==null)controls+=action('review','Review 30 min');
  if(p.missing)controls='';
+ if(updated&&p.missing&&p.can_retire&&!pending)controls+=action('moveproject','Find moved project…');
  if(p.can_retire&&!p.project_main&&!pending&&!p.held&&!p.job&&!p.requests)controls+=action('retire','Clean up','tool');
  if(p.can_retire&&p.family&&!pending&&!p.missing&&!sample){
   const summary=p.root+' · '+p.family.members.length+' worktree'+(p.family.members.length===1?'':'s');
@@ -1258,7 +1259,7 @@ function projectCard(p,{updated,development,scope,source,asOf=new Date()},sample
  const changes=p.changed_inputs?.length?'<div class="notice"><b>Changed since the latest plan</b>'+p.changed_inputs.map(path=>'<p class="mono">'+escapeText(path)+'</p>').join('')+'<p>Review these inputs, then plan again.</p></div>':'';
  const failure=p.first_failure&&state==='failed'?'<p class="notice">First failure · '+escapeText(p.first_failure)+'</p>':'';
  const output=p.last_output?.length&&state==='failed'?'<details class="fold output" id="output-'+(scope||'local')+'-'+id+'"><summary>Last output</summary><p>Agents can’t read this, because it can hold secrets.</p><pre>'+escapeText(p.last_output.join('\n'))+'</pre></details>':'';
- const detail=p.missing?'This worktree is unavailable. Reconnect its folder to use it again. '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Cleaning up worktree settings…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Check the note below before starting.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
+ const detail=p.missing?'This worktree is unavailable. '+(p.leads_to?'Its path now leads to '+escapeText(p.leads_to)+'. If you moved the project there, choose Find moved project.':'Reconnect its drive or folder. If you moved the project, choose Find moved project.')+' '+(p.last_activity?'Last active '+escapeText(new Date(p.last_activity).toLocaleString()):''):state==='retiring'?'Cleaning up worktree settings…':p.url?escapeText(p.url):pending?'Waiting for the private container and HTTPS check…':state==='ready'?'Check source changes and local HTTPS trust.':p.blocker?'Check the note below before starting.':state==='failed'?escapeText(p.latest_event||'Startup failed. Check the selected app and try again.'):'';
  const address=detail?'<div class="address '+(p.url?'verified-url':'')+'">'+detail+'</div>':'';
  const identity=sample?'':' id="environment-'+(scope||'local')+'-'+id+'" tabindex="-1"';
  return '<section class="panel project"'+identity+'><div class="pad"><div class="flex spread"><div class="eyebrow"><i class="dot '+(p.url&&!sample?'':'idle')+'"></i>'+status+'</div><small>'+(source?escapeText(source)+' · ':'')+leases+'As of '+escapeText(asOf.toLocaleTimeString())+'</small></div>'+
@@ -1980,6 +1981,13 @@ function testProjectCards(){
  check(!has('retire')&&card.querySelector('[id^="project-removeproject"]')?.textContent==='Remove project','whole project cleanup replaces worktree cleanup');
  render({...clear,missing:true,url:null,can_retire:true});
  check(has('retire')&&has('sleep')&&!has('start')&&!has('repair')&&!has('copy')&&says('worktree is unavailable'),'leftover controls');
+ check(has('moveproject')&&says('If you moved the project'),'a moved project can be found');
+ render({...clear,missing:true,url:null,can_retire:true,leads_to:'/Volumes/<img>/app'});
+ check(says('now leads to /Volumes/<img>/app')&&!card.querySelector('img'),'a link names the new place');
+ render({...clear,missing:true,url:null,can_retire:true},false);
+ check(!has('moveproject'),'an older manager cannot move a project');
+ render(clear);
+ check(!has('moveproject'),'an available project has nothing to find');
  render({...clear,missing:true,url:null,can_retire:true,pinned:true,held:true});
  check(has('unpin')&&!has('retire'),'pinned leftover');
  projects({...dev,projects:[{...base,...clear,url:null,can_retire:true,missing:true}]});

@@ -15,6 +15,8 @@ use std::{
 
 #[path = "project_family.rs"]
 pub mod family;
+#[path = "project_place.rs"]
+pub mod place;
 #[path = "project_retire.rs"]
 pub mod retire;
 
@@ -94,10 +96,21 @@ fn gitdir(path: &Path, flag: &str) -> Result<PathBuf> {
     Ok(Path::new(std::str::from_utf8(&out)?.trim_end()).canonicalize()?)
 }
 pub(crate) fn identity(root: &Path) -> Result<String> {
-    Ok(git_identity(root)?.0)
+    Ok(git_identity(&crate::state()?, root)?.identity)
 }
 
-fn git_identity(root: &Path) -> Result<(String, PathBuf, bool)> {
+struct Checkout {
+    identity: String,
+    common: PathBuf,
+    git_dir: PathBuf,
+}
+impl Checkout {
+    fn main(&self) -> bool {
+        self.git_dir == self.common
+    }
+}
+
+fn git_identity(state: &Path, root: &Path) -> Result<Checkout> {
     let output = String::from_utf8(git(
         root,
         &[
@@ -123,49 +136,68 @@ fn git_identity(root: &Path) -> Result<(String, PathBuf, bool)> {
             .any(|x| x.strip_prefix(b"worktree ") == Some(root.as_os_str().as_encoded_bytes())),
         "Git checkout is no longer registered"
     );
-    let m = fs::metadata(&git_dir)?;
-    let at = |path: &Path| {
-        hash(format!(
-            "{path:?}|{common:?}|{git_dir:?}|{}|{}",
-            m.dev(),
-            m.ino()
-        ))
-    };
+    let identity = checkout_identity(state, root, &common, &git_dir)?;
+    Ok(Checkout {
+        identity,
+        common,
+        git_dir,
+    })
+}
+
+fn checkout_identity(state: &Path, root: &Path, common: &Path, git_dir: &Path) -> Result<String> {
+    let place = place::at(state, common)?;
+    let main = git_dir == common;
+    let spot = place::Spot::of(git_dir)?;
+    let saved = place
+        .as_ref()
+        .and_then(|p| p.tree(&spot))
+        .filter(|tree| !main || tree.root == root);
+    let device = fs::metadata(git_dir)?.dev();
+    let at = |path: &Path| place::first_identity(path, common, git_dir, device, spot.inode);
     if root
         .parent()
         .is_some_and(|p| p.ends_with(".cradle/worktrees"))
     {
-        let state = crate::state()?;
-        let moved = crate::profile::moved_checkout(&state, root, &repository(root)?)?;
+        let repo = repository_id(state, common)?;
+        let moved = crate::profile::moved_checkout(state, root, &repo, saved)?;
         // Git worktree move preserves the administration directory. Prove
         // this is the original Git checkout before retaining its URL and data.
         ensure!(
-            git_dir != common && at(&moved.original) == moved.identity,
+            !main
+                && (saved.is_some_and(|tree| tree.identity == moved.identity)
+                    || at(&moved.original) == moved.identity),
             "The original Git worktree identity does not match."
         );
-        return Ok((moved.identity, common, false));
+        return Ok(moved.identity);
     }
-    let main = git_dir == common;
-    let ident = if main {
-        at(root)
-    } else if let Some(member) = family::tracked(&crate::state()?, &common, &git_dir)? {
+    if let Some(tree) = saved {
+        return Ok(tree.identity.clone());
+    }
+    if !main && let Some(member) = family::tracked(state, common, git_dir)? {
         ensure!(
             at(&member.original) == member.identity,
             "The Git worktree identity changed."
         );
-        member.identity
-    } else {
-        at(root)
-    };
-    Ok((ident, common, main))
+        return Ok(member.identity);
+    }
+    place::unclaimed(state, at(root), &spot)
 }
 pub fn repository(root: &Path) -> Result<String> {
     let common = gitdir(root, "--git-common-dir")?;
-    repository_id(&common)
+    repository_id(&crate::state()?, &common)
 }
-fn repository_id(common: &Path) -> Result<String> {
+fn repository_id(state: &Path, common: &Path) -> Result<String> {
+    if let Some(place) = place::at(state, common)? {
+        return Ok(place.repository);
+    }
     let meta = common.metadata()?;
-    Ok(hash(format!("{common:?}|{}|{}", meta.dev(), meta.ino())))
+    let first = place::first_repository(common, meta.dev(), meta.ino());
+    place::unclaimed(state, first, &place::Spot::of(common)?)
+}
+/// What a project is called, and the key that its shared services derive from.
+/// Both came from the repository's path, and a confirmed move keeps them.
+pub(crate) fn names(root: &Path) -> Result<(String, String)> {
+    place::names(&crate::state()?, &gitdir(root, "--git-common-dir")?)
 }
 // The Git root that holds a folder. A path with .. could name another checkout
 // once its symlinks resolve.
@@ -332,14 +364,17 @@ impl Project {
         overrides: Option<&crate::compose::dependencies::Dependencies>,
     ) -> Result<Self> {
         let root = gitdir(&folder.canonicalize()?, "--show-toplevel")?;
-        let (ident, common, main) = git_identity(&root)?;
-        let local = crate::profile::Profile::load(&crate::state()?, &root)?;
+        let state = crate::state()?;
+        let found = git_identity(&state, &root)?;
+        let main = found.main();
+        let ident = found.identity;
+        let local = crate::profile::Profile::load(&state, &root)?;
         let file = if local.is_some() {
             "compose.yaml"
         } else {
             crate::compose::file(&root)?
         };
-        let name = compose_name(common.parent().context("Missing repository")?)?;
+        let (name, repo) = place::names(&state, &found.common)?;
         let mut branch = String::from_utf8(git(&root, &["branch", "--show-current"])?)?
             .trim()
             .to_owned();
@@ -369,7 +404,6 @@ impl Project {
             None
         };
         let settings = crate::compose::settings::Settings::load(&root)?;
-        let repo = hash(common.as_os_str().as_encoded_bytes());
         let mut recipe =
             crate::compose::catalog::discover(&yaml, policy.as_deref(), &name, &repo, &settings)?;
         if let Some(deps) = overrides {

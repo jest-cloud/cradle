@@ -6,7 +6,7 @@ Use **Sleep** to stop running services while keeping your URL.
 
 ## From the dashboard
 
-Projects configured with **Add project** follow Git. When Git removes a linked worktree, Cradle checks the repository, the old path and the worktree registration before taking down its private runtime and local address. A move that preserves the Git registration keeps the address. If the folder is merely unavailable, reconnect it. Cradle never removes your Git worktree.
+Projects configured with **Add project** follow Git. When Git removes a linked worktree, Cradle checks the repository, the old path and the worktree registration before taking down its private runtime and local address. A move that preserves the Git registration keeps the address. If the folder is merely unavailable, reconnect it. If you moved the project, [tell Cradle where it went](Desktop-controls.md#move-a-project-to-another-folder-or-drive). Cradle never removes your Git worktree.
 
 To stop using a whole project, choose **Manage** on the main worktree, then **Remove project**. Review the folder and number of worktrees. Finish active jobs, close browser connections and release holds. If other projects use a server supplied by this project, first [make the service shared](Real-projects.md#share-a-server-across-projects) while it is running or disconnect those projects. A change to the selected membership invalidates the removal request. Refresh before retrying.
 

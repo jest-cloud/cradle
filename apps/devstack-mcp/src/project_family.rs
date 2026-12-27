@@ -229,9 +229,44 @@ fn member_directory(state: &Path, repo: &str, create: bool) -> Result<Option<Pat
 }
 
 fn member_path(dir: &Path, admin: &Path) -> Result<PathBuf> {
-    let meta = admin.metadata()?;
-    let key = hash(format!("{admin:?}|{}|{}", meta.dev(), meta.ino()));
-    Ok(dir.join(format!("{key}.yaml")))
+    Ok(dir.join(format!("{}.yaml", place::Spot::of(admin)?.key())))
+}
+
+/// The path that a worktree's identity was made from, if Git moved it since.
+pub(super) fn original(state: &Path, repo: &str, identity: &str) -> Option<PathBuf> {
+    let dir = member_directory(state, repo, false).ok()??;
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(|file| read_member(&file.ok()?.path()).ok())
+        .find(|member| member.identity == identity)
+        .map(|member| member.original)
+}
+
+/// Records keep working after a volume is mounted again or a project moves.
+pub(super) fn rename_members(state: &Path, repo: &str, trees: &[place::Tree]) -> Result<()> {
+    let Some(dir) = member_directory(state, repo, false)? else {
+        return Ok(());
+    };
+    for file in fs::read_dir(&dir)? {
+        let path = file?.path();
+        if !path.extension().is_some_and(|e| e == "yaml") {
+            continue;
+        }
+        let mut member = read_member(&path)?;
+        let Some(tree) = trees.iter().find(|t| t.identity == member.identity) else {
+            continue;
+        };
+        let wanted = dir.join(format!("{}.yaml", tree.git.key()));
+        if path == wanted && member.admin == tree.git.path {
+            continue;
+        }
+        member.admin = tree.git.path.clone();
+        atomic(&wanted, serde_yaml_ng::to_string(&member)?.as_bytes())?;
+        if path != wanted {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 fn read_member(path: &Path) -> Result<Member> {
@@ -241,12 +276,18 @@ fn read_member(path: &Path) -> Result<Member> {
 }
 
 pub(super) fn tracked(state: &Path, common: &Path, admin: &Path) -> Result<Option<Member>> {
-    let Some(dir) = member_directory(state, &repository_id(common)?, false)? else {
+    let Some(dir) = member_directory(state, &repository_id(state, common)?, false)? else {
         return Ok(None);
     };
-    let file = member_path(&dir, admin)?;
+    let mut file = member_path(&dir, admin)?;
     if !file.try_exists()? {
-        return Ok(None);
+        // Earlier versions named the record after the device number.
+        let meta = admin.metadata()?;
+        let key = hash(format!("{admin:?}|{}|{}", meta.dev(), meta.ino()));
+        file = dir.join(format!("{key}.yaml"));
+        if !file.try_exists()? {
+            return Ok(None);
+        }
     }
     let member = read_member(&file)?;
     ensure!(member.admin == admin && member.original.is_absolute());
@@ -272,7 +313,7 @@ impl Defaults {
         let admin = gitdir(&p.root, "--absolute-git-dir")?;
         let common = gitdir(&p.root, "--git-common-dir")?;
         ensure!(
-            repository_id(&common)? == self.repository
+            repository_id(state, &common)? == self.repository
                 && admin.parent() == Some(common.join("worktrees").as_path())
         );
         if let Some(member) = tracked(state, &common, &admin)? {

@@ -119,7 +119,12 @@ fn project_folder(state: &Path, root: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
-pub(crate) fn moved_checkout(state: &Path, root: &Path, repo: &str) -> Result<Relocation> {
+pub(crate) fn moved_checkout(
+    state: &Path,
+    root: &Path,
+    repo: &str,
+    saved: Option<&project::place::Tree>,
+) -> Result<Relocation> {
     let base = workspace(state);
     let parent = base.join("worktrees");
     private_folder(&base)?;
@@ -130,7 +135,9 @@ pub(crate) fn moved_checkout(state: &Path, root: &Path, repo: &str) -> Result<Re
         parent.join(&moved.name) == root
             && !exists(&moved.original)?
             && metadata.is_dir()
-            && metadata.dev() == moved.device
+            // The device number is only good until the volume is mounted again.
+            && (metadata.dev() == moved.device
+                || saved.is_some_and(|tree| tree.is_at(root)))
             && metadata.ino() == moved.inode,
         "The managed checkout changed. Review its Git worktree and registration."
     );

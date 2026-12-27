@@ -66,6 +66,36 @@ macOS may ask whether Cradle can use files on a removable volume. If you refused
 
 Settings, approvals, certificates and downloaded tools stay in `~/Library/Application Support/Cradle`. The [storage test](../tools/test-storage-location.py) moves a disposable engine to a disk image, unplugs it at different moments and moves it back.
 
+## Move a project to another folder or drive
+
+A project keeps its environments, data and addresses when its Git folder moves, as long as you tell Cradle where it went. Open the installed version of Cradle at least once before you move, so that it can record what the project looks like. Then follow these steps.
+
+1. Put the project's environments to sleep.
+2. Copy or move the main folder and its linked worktrees with everything in them, including the hidden `.git` folder. `ditto`, `rsync -a` and Finder all work. A new clone doesn't, because it lacks the local history that Cradle checks.
+3. Rename or remove the old folder. You can leave a symbolic link at the old path that points to the new one.
+4. Tell Git where the worktrees are now. Name each new worktree path. Without the paths, Git changes nothing while a link at the old location still works.
+
+   ```sh
+   git -C /Volumes/Work/shop worktree repair /Volumes/Work/shop-returns
+   ```
+
+5. In **Projects → Environments → Leftovers**, choose **Find moved project…** on any of its worktrees. Pick the main folder in its new place, unless a link already leads there. Compare the old and new paths and choose **Move Project**.
+
+Cradle moves no files. It checks that the new folder has the Git history it last saw, that every configured worktree came along and that no other project uses the folder. If something doesn't match, it changes nothing and says what to do. For a worktree that you no longer need, choose **Clean up** first.
+
+| Cradle says | What to do |
+| --- | --- |
+| The project is still in the old folder | Rename or remove the old folder, or disconnect its drive. Two copies can't use the same environments. |
+| The Git history doesn't match | Choose the folder you moved. If you committed after copying, copy again. |
+| Git still has an old worktree location | Run the `git worktree repair` command from the message. |
+| There is no record that proves it's the same project | Put the project back at the old path, open Cradle there once, then move it again. |
+
+If a link stays at the old path, agents and terminals that still use that path reach the moved project. A copy that you keep, or a new repository at the old path, counts as a separate project with its own data.
+
+Projects can stay on an external drive. When the drive isn't connected, its worktrees appear under **Leftovers** and come back when you connect it. The project needs the same path each time, so keep the drive's name.
+
+The [move test](../tools/test-project-move.py) moves a disposable project with a database to a disk image and connects that image again.
+
 ## Cancel a startup
 
 In **Projects**, choose **Cancel start…** on an environment you started from the desktop. Confirm the manager and checkout. **Keep starting** dismisses the dialog. Cancellation is available during provisioning for a sole desktop start, before Cradle records its live binding. Agent and browser starts, joined jobs and active holds stay protected.

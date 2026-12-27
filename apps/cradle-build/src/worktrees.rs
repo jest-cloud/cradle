@@ -289,8 +289,18 @@ fn catalog(host: &Path, porcelain: &str) -> Catalog {
                 && fs::read_to_string(root.join(MARKER)).ok().as_deref()
                     == Some(&format!("{path}\n"))
             {
-                let id = format!("{:x}-{:x}", meta.dev(), meta.ino());
-                let approval = host.join("dist/state/worktrees").join(&id);
+                let Ok(volume) = cradle_engine::volume::id(&root.join(".git")) else {
+                    continue;
+                };
+                let approvals = host.join("dist/state/worktrees");
+                let id = format!("{volume}-{:x}", meta.ino());
+                let approval = approvals.join(&id);
+                // Earlier builds used the device number, which can change each
+                // time a drive connects.
+                let earlier = approvals.join(format!("{:x}-{:x}", meta.dev(), meta.ino()));
+                if earlier.is_file() && !approval.exists() {
+                    let _ = fs::rename(earlier, &approval);
+                }
                 result.builds.push(Build {
                     root,
                     branch: branch.into(),
