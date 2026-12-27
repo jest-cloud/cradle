@@ -52,6 +52,20 @@ The budget never refuses a start. If one looks likely to go over it, Cradle firs
 
 If the budget was at its maximum, it follows the new ceiling. For example, an 8,192 MiB engine permits 6,144 MiB of workloads. A custom budget stays as entered. Reduce it if it exceeds the new maximum. **Start** is always available. Critical macOS memory pressure and the number of active environments can still stop a start, and Cradle then says why.
 
+## Choose where data is stored
+
+Open **Projects → Settings → Storage** to see where Cradle keeps its engine disk, how much it uses and what is free on that drive. The disk holds images, volumes, databases and everything else that your environments create. Git worktrees are your project's own folders. Cradle never creates or moves them.
+
+Choose **Change…** and pick a drive or a folder. Cradle creates a folder named `Cradle` in it. The drive has to be formatted as APFS and have room for the data. After you confirm, Cradle stops the running environments, copies the disk and starts the same environments again, with their links, pins and leases. The panel shows the progress, and **Cancel move** keeps everything where it was. **Use default folder** moves the data back.
+
+The old copy stays until you choose **Delete old copy…**. Check that your environments work first. Cradle won't move the data again while an old copy exists.
+
+Keep an external drive connected while environments run. If it isn't connected, Cradle refuses to start an environment and names the drive, and never starts an empty engine instead. If the drive is unplugged while environments run, their services stop as in a power failure. Cradle restores them from the disk once the drive is back. Quit Cradle before you eject the drive.
+
+macOS may ask whether Cradle can use files on a removable volume. If you refused, allow it under **System Settings → Privacy & Security → Files and Folders**.
+
+Settings, approvals, certificates and downloaded tools stay in `~/Library/Application Support/Cradle`. The [storage test](../tools/test-storage-location.py) moves a disposable engine to a disk image, unplugs it at different moments and moves it back.
+
 ## Cancel a startup
 
 In **Projects**, choose **Cancel start…** on an environment you started from the desktop. Confirm the manager and checkout. **Keep starting** dismisses the dialog. Cancellation is available during provisioning for a sole desktop start, before Cradle records its live binding. Agent and browser starts, joined jobs and active holds stay protected.

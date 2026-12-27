@@ -22,7 +22,8 @@ pub(crate) struct Socket {
 impl Socket {
     pub fn new(engine: &Path) -> Result<Self> {
         let socket = engine.join("docker.sock");
-        let dir = engine.symlink_metadata()?;
+        // The engine's folder can be a link to another drive.
+        let dir = engine.metadata()?;
         let file = socket.symlink_metadata()?;
         let uid = unsafe { libc::geteuid() };
         ensure!(dir.is_dir() && dir.uid() == uid && dir.mode() & 0o077 == 0);

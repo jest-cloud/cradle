@@ -638,6 +638,40 @@ impl Machine {
     pub fn daemon(&self) -> Option<u32> {
         self.pid
     }
+    /// End a VM that lost its disk because someone unplugged the drive. It
+    /// can't write to that disk again, even after the drive is back. Only this
+    /// manager starts the dmx in its private cache.
+    pub fn end_detached(pid: u32, cache: &Path) -> Result<()> {
+        let running = |pid: i32| -> Option<PathBuf> {
+            use std::os::unix::ffi::OsStrExt;
+            let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+            // SAFETY: the buffer is as large as the size passed with it.
+            let length =
+                unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+            let length = usize::try_from(length).ok().filter(|n| *n > 0)?;
+            Path::new(std::ffi::OsStr::from_bytes(&path[..length]))
+                .canonicalize()
+                .ok()
+        };
+        let pid = i32::try_from(pid)?;
+        let cache = cache.canonicalize()?;
+        // The process ID may already belong to something else.
+        let ours = || {
+            pid > 1
+                && running(pid).is_some_and(|exe| exe.starts_with(&cache) && exe.ends_with("dmx"))
+        };
+        if ours() {
+            // SAFETY: this signals the one process that was just identified.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        for _ in 0..40 {
+            if !ours() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        bail!("The engine without a disk did not end")
+    }
     pub fn confirm_ownership(&mut self) {
         self.started = true;
     }

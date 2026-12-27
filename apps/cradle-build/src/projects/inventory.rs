@@ -219,6 +219,9 @@ pub(crate) async fn dashboard(bridge: &Path) -> Map<String, Value> {
                 reply["data"]["agents_can_add"].take(),
             );
         }
+        if reply["data"]["storage_move"].is_object() {
+            data.insert("storage_move".into(), reply["data"]["storage_move"].take());
+        }
         data.insert(
             "updated".into(),
             json!(

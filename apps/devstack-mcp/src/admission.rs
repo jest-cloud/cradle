@@ -604,6 +604,7 @@ impl Admission {
             .output()
             .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "4");
         let policy = Limits::effective(self.engine.parent().unwrap());
+        let disk = crate::storage::check(self.engine.parent().unwrap());
         let limits = policy.as_ref().copied().unwrap_or_default();
         let left = limits
             .workload_mib
@@ -614,6 +615,8 @@ impl Admission {
             None
         } else if paused {
             Some("Restart the manager to verify an interrupted startup before starting a new environment.".into())
+        } else if let Err(missing) = disk {
+            Some(missing.to_string())
         } else if policy.is_err() {
             Some("Review the resource limits in Cradle before starting another environment.".into())
         } else if observed.is_none() {

@@ -13,6 +13,9 @@ pub async fn run(state: &Path, keep_data: bool) -> Result<Value> {
         state == crate::installed_state(&home),
         "Only an installed copy of Cradle can uninstall itself."
     );
+    if !keep_data {
+        crate::storage::check(state)?;
+    }
     let _stopped = crate::stop_manager(state)
         .await
         .context("Sleep active environments before uninstalling.")?;
@@ -35,6 +38,7 @@ pub async fn run(state: &Path, keep_data: bool) -> Result<Value> {
         authority::change(state, true)?;
     }
     if !keep_data {
+        crate::storage::erase(state).context("Could not remove Cradle’s data.")?;
         fs::remove_dir_all(state).context("Could not remove Cradle’s data.")?;
     }
     Ok(json!({"uninstalled":true,"data_kept":keep_data}))

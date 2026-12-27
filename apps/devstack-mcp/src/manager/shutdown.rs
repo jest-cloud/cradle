@@ -4,12 +4,13 @@ use super::*;
 
 pub(super) type Gate = Arc<tokio::sync::RwLock<bool>>;
 pub(super) const PAUSED: &str =
-    "Cradle is quitting or restarting its engine. Try again in a moment.";
+    "Cradle is quitting, moving its data or restarting its engine. Try again in a moment.";
 
 impl Hub {
     pub(super) async fn shutdown_all(&self) -> Value {
         // Drain earlier commands and keep both IPC starts and browser wakes
         // out until the daemon exits. An error reopens the gate for recovery.
+        self.moves.cancel();
         let mut stopping = self.shutdown.write().await;
         if self.recovery_pause.is_some() || self.pool.admission.recovery_required() {
             return fail(
@@ -26,7 +27,34 @@ impl Hub {
         ok(json!({"stopped":true}))
     }
 
-    async fn stop_engine(&self, entries: &[Arc<Entry>]) -> Result<(), Value> {
+    /// What to start again after a pause of the engine.
+    pub(super) async fn running(&self) -> Vec<(Arc<Entry>, State)> {
+        let mut running = Vec::new();
+        let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
+        for entry in entries {
+            let s = entry.state.lock().await;
+            if matches!(s.state.as_str(), "ready" | "starting" | "waking") {
+                let before = s.clone();
+                drop(s);
+                running.push((entry, before));
+            }
+        }
+        running
+    }
+
+    pub(super) async fn bring_back(&self, running: Vec<(Arc<Entry>, State)>) {
+        for (entry, before) in running {
+            let mut s = entry.state.lock().await;
+            if !matches!(s.state.as_str(), "sleeping" | "stopped") || s.current.is_some() {
+                continue;
+            }
+            s.keep_holds(before);
+            entry.route.boot.clear();
+            entry.wake(s, "desktop").await;
+        }
+    }
+
+    pub(super) async fn stop_engine(&self, entries: &[Arc<Entry>]) -> Result<(), Value> {
         for entry in entries {
             if let Err(error) = entry.stop_for_quit().await {
                 return Err(fail("CONFLICT", &error.to_string()));
@@ -68,12 +96,7 @@ impl Hub {
         let mut stopped = Ok(());
         if restart {
             let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
-            for entry in &entries {
-                let s = entry.state.lock().await;
-                if matches!(s.state.as_str(), "ready" | "starting" | "waking") {
-                    running.push((entry.clone(), s.clone()));
-                }
-            }
+            running = self.running().await;
             stopped = self.stop_engine(&entries).await;
         }
         let saved = match stopped {
@@ -84,15 +107,7 @@ impl Hub {
             Err(error) => error,
         };
         // Even after a failure, bring back whatever this stopped.
-        for (entry, before) in running {
-            let mut s = entry.state.lock().await;
-            if !matches!(s.state.as_str(), "sleeping" | "stopped") || s.current.is_some() {
-                continue;
-            }
-            s.keep_holds(before);
-            entry.route.boot.clear();
-            entry.wake(s, "desktop").await;
-        }
+        self.bring_back(running).await;
         saved
     }
 }

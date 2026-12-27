@@ -9,7 +9,7 @@ impl Projects {
             let machine = action == "config-machine";
             let path = if machine {
                 String::new()
-            } else if let Some(path) = select().await? {
+            } else if let Some(path) = select("Select a project folder").await? {
                 path
             } else {
                 return Ok(json!({"kind":"project-note","note":"No project selected."}));

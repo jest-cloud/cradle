@@ -1378,6 +1378,23 @@ function resourcePanel(m){
  btn('saveLimits','Save limits','primary')+'</div><p id="budgetHint" role="status"></p>'+
  '<p id="engineHint">'+(m.max_cpus?'Choose 1–'+Number(m.max_cpus)+' CPUs and ':'Choose ')+'4,096–'+largest.toLocaleString('en-US')+' MiB of engine memory. '+(m.engine_active?'Changing either restarts the running engine, and Cradle asks first.':'Changes apply at the next engine start.')+'</p></section>';
 }
+// Git worktrees are the project's own folders. Only the engine's data moves.
+function storagePanel(m){
+ const s=m.storage,move=m.storage_move?.active;
+ if(!s||!m.updated)return '';
+ const size=n=>!Number.isFinite(n)?'—':n<1e12?(n/1e9).toFixed(1)+' GB':(n/1e12).toFixed(2)+' TB';
+ const share=move?.total?Math.min(100,Math.floor(move.done*100/move.total)):0;
+ const old=s.previous;
+ return '<section class="panel pad" id="storage" tabindex="-1"><div class="flex spread"><h2>Storage</h2><div class="tools">'+
+  (move?projectButton('storage-cancel','Cancel move','tool'):(s.default?'':projectButton('storage-default','Use default folder','tool'))+projectButton('storage-choose','Change…','tool'))+'</div></div>'+
+  '<p>Images, databases, volumes and everything else your environments create are stored here. Git worktrees stay in their own folders.</p>'+
+  '<p class="mono" style="overflow-wrap:anywhere">'+escapeText(s.folder)+'</p>'+
+  '<p>'+size(s.used_bytes)+' used · '+size(s.free_bytes)+' free on this drive</p>'+
+  (s.available?'':'<p class="notice">This folder isn’t available. Connect its drive to start environments.</p>')+
+  (move?'<p role="status">Moving to '+escapeText(move.folder)+' · '+size(move.done)+' of '+size(move.total)+'</p><progress max="100" value="'+share+'" aria-label="Move progress" style="width:100%;accent-color:var(--green)"></progress>':'')+
+  (!move&&m.storage_move?.error?'<p class="notice">Cradle’s data did not move. '+escapeText(m.storage_move.error)+'</p>':'')+
+  (!move&&old?'<div class="flex spread" style="margin-top:12px"><p>The old copy is still in <span class="mono">'+escapeText(old.folder)+'</span>'+(old.available?' and uses '+size(old.bytes):' on a drive that isn’t connected')+'.</p>'+projectButton('storage-delete-old',old.available?'Delete old copy…':'Forget old copy…','tool')+'</div>':'')+'</section>';
+}
 function providerCatalog(m){
  const rows=new Map();
  for(const p of m.projects||[])for(const slot of p.missing?[]:p.instances||[]){
@@ -1412,7 +1429,7 @@ function settingsPanel(m){
   (m.trust==='repair'?projectButton('untrust','Remove Cradle trust'):'') )+'</div>';
  const client=(key,label)=>'<div class="tools"><i class="dot '+(m[key]?'':'idle')+'"></i><strong>'+label+'</strong>'+(m[key]?projectButton('disconnect-'+key,'Disconnect','tool'):projectButton(key,'Connect','tool'))+projectButton('skills-'+key,'Install skills','tool')+projectButton('remove-'+key,'Remove skills','tool')+'</div>';
  const app=appPanel(m),first=m.app?.available;
- return (first?app:'')+runtimePanel(m)+trust+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
+ return (first?app:'')+runtimePanel(m)+trust+storagePanel(m)+resourcePanel(m)+providerCatalog(m)+agentsPanel(m)+'<div class="connections"><small>devstack · MCP</small>'+client('codex','Codex')+client('claude','Claude Desktop')+'</div>'+
   '<p class="tip">Paste a copied prompt into Codex or Claude Desktop’s Code tab in the configured worktree. Connected agents use the host manager.</p>'+(first?'':app);
 }
 let serviceFilter='All';
@@ -1592,7 +1609,7 @@ function projects(m){
  const tip=development?'Use the host for agent registration, skills and HTTPS trust.':'';
  pages.push(['environments','Environments',environments.length,(singleDetail?'<button class="tool link" id="backToWorktrees">← Worktrees</button>':'')+cards+(tip?'<p class="tip">'+tip+'</p>':'')]);
  if(!development)pages.push(['settings','Settings',null,settingsPanel(m)+configurationPanel()]);
- else if(m.readiness)pages.push(['settings','Settings',null,runtimePanel(m)+resourcePanel(m)+providerCatalog(m)+configurationPanel()]);
+ else if(m.readiness)pages.push(['settings','Settings',null,runtimePanel(m)+storagePanel(m)+resourcePanel(m)+providerCatalog(m)+configurationPanel()]);
  const stamp=(m.asOf||new Date()).toLocaleTimeString();
  const setup=m.readiness&&(!m.readiness.runtime_cached||!m.readiness.docker||!m.readiness.mkcert||!m.readiness.platform||!['existing','owned'].includes(m.trust))?'<p class="notice">Open Settings to check runtime requirements and local HTTPS before adding your first project.</p>':'';
  const activating=m.app?.installed&&m.updated===false&&!m.unavailable;
@@ -1603,7 +1620,7 @@ function projects(m){
  el.innerHTML='<div class="flex spread board-head"><div class="flex title"><h1>'+(development?escapeText(development.split('/').pop()):'Projects')+'</h1>'+projectFilter(scope)+'</div><div class="tools">'+controls+'</div></div>'+
   '<div class="switcher" role="group" aria-label="Projects">'+pages.filter(([key])=>key!=='environments'||!singleDetail).map(([key,title,n])=>'<button data-view="'+key+'">'+title+(n==null?'':'<b>'+n+'</b>')+'</button>').join('')+
   '<span class="mono stamp" id="stamp">Updated '+escapeText(stamp)+'</span></div>'+
-  '<p id="projectNote" role="status"></p>'+setup+(m.discovery_error?'<p class="notice">Could not list linked Git worktrees. Refresh to retry.</p>':'')+notices+
+  '<p id="projectNote" role="status"></p>'+setup+(m.storage?.available===false?'<p class="notice">Connect the drive that holds Cradle’s data to use your environments. It is in '+escapeText(m.storage.folder)+'.</p>':'')+(m.discovery_error?'<p class="notice">Could not list linked Git worktrees. Refresh to retry.</p>':'')+notices+
   pages.map(([key,,,body])=>'<div hidden data-page="'+key+'">'+body+'</div>').join('');
  if($('backToWorktrees'))$('backToWorktrees').onclick=()=>{showPage('worktrees');el.querySelector('[data-view="worktrees"]').focus()};
  bindProjectFilter(scope,m);
@@ -1691,7 +1708,8 @@ function scheduleProjects(m,managers,scope){
  // The menu monitors transitions via small summaries. Keep a slower fallback
  // for jobs that finish without changing state, and retry transient misses.
  const retry=waiting||m.refreshing||missed&&missedReadings++<2;
- if(retry||changing||activating)refreshTimer=setTimeout(pollProjects,retry||changing&&m.development?2500:15000);
+ const moving=!!m.storage_move?.active;
+ if(retry||changing||activating||moving)refreshTimer=setTimeout(pollProjects,retry||moving||changing&&m.development?2500:15000);
 }
 function pausePoll(){
  return (!AUTOMATED&&document.hidden)||document.querySelector('dialog[open],.repo-menu[open],.env-menu:popover-open,#projectFilter[aria-expanded=true],[data-page=services]:not([hidden]) details[open],input:focus,textarea:focus,select:focus');
@@ -1714,7 +1732,7 @@ function dashboardState(m){
   l.resources?.services?.map(s=>[s.owner,s.name,s.container,s.state,s.ticket])]);
  // An edit alone moves no row until the next refresh.
  const trees=m.repositories?.map(rows=>rows.map(({edited,...row})=>row));
- return JSON.stringify([hosts,trees,m.discovery_error,m.trust,m.readiness,m.machine_revision,m.app]);
+ return JSON.stringify([hosts,trees,m.discovery_error,m.trust,m.readiness,m.machine_revision,m.app,m.storage?.folder,m.storage?.available,m.storage?.previous,m.storage_move]);
 }
 function finishPoll(reading){
  const discard=pollPending==='discard';
@@ -2378,6 +2396,16 @@ function testSettingsAndLinks(){
   check($('project-'+shown)&&!$('project-'+hidden)&&page.textContent.includes('Agents can manage projects'),'agent control '+(on?'on':'off'));
   check(document.documentElement.scrollWidth<=window.innerWidth,'agent control width');
  }
+ const stored={folder:'/Volumes/<img>/Cradle',default:false,available:true,used_bytes:104e9,free_bytes:1.8e12,previous:{folder:'/sample/Cradle',available:true,bytes:104e9}};
+ projects({...m,storage:stored});
+ check($('project-storage-choose')&&$('project-storage-default')&&$('project-storage-delete-old')&&$('storage').textContent.includes('/Volumes/<img>/Cradle')&&$('storage').textContent.includes('104.0 GB used · 1.80 TB free')&&!$('storage').querySelector('img'),'storage folder, old copy and choices');
+ check(document.documentElement.scrollWidth<=window.innerWidth,'storage width');
+ projects({...m,storage:{...stored,default:true,previous:null},storage_move:{active:{folder:'/Volumes/New/Cradle',done:26e9,total:104e9},error:null}});
+ check($('project-storage-cancel')&&!$('project-storage-choose')&&!$('project-storage-delete-old')&&$('storage').querySelector('progress').value===25,'a move shows its progress and can be cancelled');
+ projects({...m,storage:{...stored,available:false,previous:null},storage_move:{active:null,error:'No room <img>'}});
+ check($('storage').textContent.includes('Connect its drive')&&$('storage').textContent.includes('No room <img>')&&!$('storage').querySelector('img'),'a missing drive and a failed move');
+ projects(m);
+ check(!$('storage'),'no storage control from an older manager');
  projects({...m,agents_can_add:true,updated:false});
  check(!$('saveLimits'),'no engine adjustments on an outdated manager');
  check(!$('project-agents-off')&&!$('project-agents-on'),'agent control waits for the manager update');
