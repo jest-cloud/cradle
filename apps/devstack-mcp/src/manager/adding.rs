@@ -10,6 +10,7 @@ use std::{
 const TURNED_OFF: &str = "Ask the user to choose Add project in Cradle → Projects, or to turn on Agents can manage projects under Settings there.";
 const PROJECT: &str = "If the user explicitly requested Add project, call stack_add with scope project and this same worktree. Otherwise report the required project access and stop.";
 const LINK: &str = "Review the existing service link in Cradle → Projects → Environments. Add project cannot change a worktree-specific link.";
+const PROVIDER: &str = "Ask the user to review and save the change in Cradle → Projects → Worktrees, then inspect the worktree again.";
 const COMPOSE: &str = "If the project has no Compose file, draft compose.yaml at the Git root from its own scripts and README, and show the user. Otherwise fix the field it names. Then call stack_add again.";
 
 /// A refusal whose text is safe to show to an agent.
@@ -253,6 +254,11 @@ impl Hub {
                 p.compose
                     .preserve_bindings(&old.compose)
                     .map_err(|e| unsupported(&e))?;
+                // An agent can't review a change that another project made.
+                ensure!(
+                    p.compose.same_definitions(&old.compose),
+                    Refusal::new("APPROVAL_REQUIRED", PROVIDER_CHANGED, PROVIDER)
+                );
             }
             Ok(p)
         };

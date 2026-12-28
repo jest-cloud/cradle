@@ -198,8 +198,10 @@ impl Recipe {
         Ok(())
     }
 
-    // A dependency edit can remove an alias, but must never redirect one
-    // that survives the edit, even if another repository has the same name.
+    // An edit can remove an alias, but must never redirect one that survives
+    // it, even if another repository has the same name. A recipe that is
+    // already bound keeps the provider's current definition. Otherwise saving
+    // could never adopt a healthcheck that changed under the same key.
     pub fn preserve_bindings(&mut self, saved: &Recipe) -> Result<()> {
         for (alias, source) in saved.requests() {
             if !self.services.contains_key(alias) {
@@ -213,9 +215,28 @@ impl Recipe {
                         .is_none_or(|key| Some(key) == saved.provider.get(alias)),
                 "The existing service changed. Check its connection before editing dependencies."
             );
-            self.inherit(alias, saved, alias)?;
+            if !self.provider.contains_key(alias) {
+                self.inherit(alias, saved, alias)?;
+            }
         }
         Ok(())
+    }
+
+    /// Whether each surviving provider still has the definition that was
+    /// approved. Edits that don't show it for review must not adopt a new one.
+    pub fn same_definitions(&self, saved: &Recipe) -> bool {
+        saved
+            .requests()
+            .filter(|(alias, _)| self.services.contains_key(*alias))
+            .all(|(alias, _)| {
+                let old = &saved.sharing[alias];
+                self.health(alias) == saved.health(alias)
+                    && self.cost.get(alias) == saved.cost.get(alias)
+                    && self
+                        .sharing
+                        .get(alias)
+                        .is_some_and(|new| new.setup == old.setup && new.remove == old.remove)
+            })
     }
 
     /// Resolve a name only during explicit configuration. Enrollment and launch also
@@ -445,6 +466,157 @@ services:
         assert!(p.compose.approved_owners(&[]).is_err());
         p.compose.sharing.get_mut("db").unwrap().setup = vec!["changed".into()];
         assert!(p.compose.approved_owners(&[owner]).is_err());
+        Ok(())
+    }
+
+    // The key covers storage, so a provider can retire a check and keep it.
+    #[test]
+    fn a_review_adopts_a_healthcheck_removed_under_the_same_key() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let owner = project(root.path(), "library", OWNER)?;
+        let yaml = CONSUMER.replace("{db: {condition: service_healthy}}", "[db]");
+        let mut saved = project(root.path(), "shop", &yaml)?;
+        saved.compose.bind_existing(std::slice::from_ref(&owner))?;
+        assert!(saved.compose.health("db").is_some());
+
+        let retired = Map::from([(
+            "store".to_owned(),
+            owner.compose.health("store").unwrap().clone(),
+        )]);
+        let mut change = project(
+            root.path(),
+            "library",
+            &OWNER.replace("    healthcheck: {test: [CMD, check], retries: 15}\n", ""),
+        )?;
+        change
+            .compose
+            .identify_with_retired_checks(Some(&retired))?;
+        assert_eq!(change.compose.provider, owner.compose.provider);
+        let now = std::slice::from_ref(&change);
+
+        // The old approval still refuses to start, and a refresh keeps it.
+        assert!(saved.compose.approved_owners(now).is_err());
+        saved.verify()?;
+        assert!(saved.compose.health("db").is_some());
+
+        // A review binds the current provider. Saving accepts exactly that.
+        let mut reviewed = project(root.path(), "shop", &yaml)?;
+        reviewed.compose.bind_existing(now)?;
+        reviewed.compose.preserve_bindings(&saved.compose)?;
+        assert!(reviewed.compose.health("db").is_none());
+        assert_eq!(reviewed.compose.provider, saved.compose.provider);
+        assert!(!reviewed.compose.same_definitions(&saved.compose));
+        reviewed.compose.approved_owners(now)?;
+        reviewed.verify()?;
+
+        // A caller that waits for the check has to change its own file first.
+        let mut waiting = project(root.path(), "shop", CONSUMER)?;
+        assert!(waiting.compose.bind_existing(now).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_review_adopts_current_commands_and_cost_but_other_edits_see_the_change() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let owner = project(
+            root.path(),
+            "library",
+            &OWNER.replace(
+                "share: project",
+                "share: project, setup: make, remove: undo",
+            ),
+        )?;
+        let yaml = CONSUMER.replace(", isolation: external", "");
+        let bound = |owner: &Project| -> Result<Recipe> {
+            let mut p = project(root.path(), "shop", &yaml)?;
+            p.compose.bind_existing(std::slice::from_ref(owner))?;
+            Ok(p.compose)
+        };
+        let saved = bound(&owner)?;
+        assert!(bound(&owner)?.same_definitions(&saved));
+        let edits: [fn(&mut Recipe); 4] = [
+            |r| {
+                r.services
+                    .get_mut("store")
+                    .unwrap()
+                    .healthcheck
+                    .as_mut()
+                    .unwrap()
+                    .retries = Some(18)
+            },
+            |r| r.sharing.get_mut("store").unwrap().setup = vec!["other".into()],
+            |r| r.sharing.get_mut("store").unwrap().remove = vec!["other".into()],
+            |r| r.cost.extend([("store".to_owned(), 300)]),
+        ];
+        for edit in edits {
+            let mut change = owner.clone();
+            edit(&mut change.compose);
+            let now = std::slice::from_ref(&change);
+            assert!(saved.approved_owners(now).is_err());
+            let mut reviewed = bound(&change)?;
+            reviewed.preserve_bindings(&saved)?;
+            reviewed.approved_owners(now)?;
+            assert!(!reviewed.same_definitions(&saved));
+
+            // A dependency edit starts unbound. It keeps the approved key and
+            // can tell that the provider changed.
+            let mut edited = project(root.path(), "shop", &yaml)?.compose;
+            edited.preserve_bindings(&saved)?;
+            assert!(edited.same_definitions(&saved));
+            edited.bind_existing(now)?;
+            assert!(!edited.same_definitions(&saved));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_surviving_alias_is_never_redirected() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let owner = project(root.path(), "library", OWNER)?;
+        let mut saved = project(root.path(), "shop", CONSUMER)?;
+        saved.compose.bind_existing(std::slice::from_ref(&owner))?;
+
+        // Another repository with the same name and the same file.
+        let twin = project(&root.path().join("elsewhere"), "library", OWNER)?;
+        assert_eq!(twin.name, owner.name);
+        assert_ne!(twin.compose.provider, owner.compose.provider);
+        let mut moved = project(root.path(), "shop", CONSUMER)?;
+        moved.compose.bind_existing(std::slice::from_ref(&twin))?;
+        assert!(moved.compose.preserve_bindings(&saved.compose).is_err());
+
+        // The same alias under another source, bound or not.
+        let other = project(
+            root.path(),
+            "archive",
+            &OWNER.replace(
+                "    environment: {MONGO_INITDB_ROOT_PASSWORD: \"${ADMIN_VALUE}\"}\n",
+                "",
+            ),
+        )?;
+        let mut moved = project(
+            root.path(),
+            "shop",
+            &CONSUMER.replace("library.store", "archive.store"),
+        )?;
+        assert!(moved.compose.preserve_bindings(&saved.compose).is_err());
+        moved.compose.bind_existing(&[other])?;
+        assert!(moved.compose.preserve_bindings(&saved.compose).is_err());
+
+        // Unbound, the approved key is pinned before any name is looked up.
+        let mut pinned = project(root.path(), "shop", CONSUMER)?;
+        pinned.compose.preserve_bindings(&saved.compose)?;
+        assert_eq!(pinned.compose.provider, saved.compose.provider);
+        assert!(pinned.compose.bind_existing(&[twin]).is_err());
+
+        // An alias that the edit removes is free to go.
+        let mut gone = Recipe::parse(
+            "services:\n  web: {image: app, ports: ['80']}\n",
+            None,
+            "shop",
+            "other",
+        )?;
+        gone.preserve_bindings(&saved.compose)?;
+        assert!(gone.provider.is_empty() && gone.same_definitions(&saved.compose));
         Ok(())
     }
 

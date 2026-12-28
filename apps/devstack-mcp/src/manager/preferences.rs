@@ -475,6 +475,11 @@ impl Hub {
             if next.compose.uses_existing() {
                 next.compose
                     .bind_existing(&crate::offers::sources(&self.root, registered.clone())?)?;
+                // This edit doesn't show the provider's own definition.
+                ensure!(
+                    next.compose.same_definitions(&old.compose),
+                    PROVIDER_CHANGED
+                );
             }
             ensure!(
                 !crate::compose::Recipe::provider_in_use(old, &registered, Some(&next))
