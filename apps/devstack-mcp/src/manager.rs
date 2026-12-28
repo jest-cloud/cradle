@@ -2368,6 +2368,10 @@ mod lifecycle_tests {
 }
 
 const OUTDATED: &str = "Files that an image was built from changed, and the app still runs the older build. Call stack_plan and stack_start to rebuild it.";
+/// The key is the same, but its definition isn't. Project settings adopt it for
+/// the main worktree. A linked worktree keeps its own approval.
+const PROVIDER_CHANGED: &str = "A shared provider changed after this worktree was approved. Choose ••• → Configure project to review and save the change. For a linked worktree, choose Configure environment.";
+
 fn start_failure(reason: &str) -> &'static str {
     if reason.contains("Cradle storage is full") {
         "Cradle ran out of disk space and removed the build files it no longer needs. Try again. If it happens again, free space on your Mac or remove worktrees you no longer use."
@@ -2377,8 +2381,17 @@ fn start_failure(reason: &str) -> &'static str {
         "The folder that holds Cradle’s data is missing. Put it back, then try again."
     } else if reason.contains("Pending recovery") {
         "Restart the manager to verify an interrupted startup."
+    } else if reason.contains("Review the existing provider again") {
+        PROVIDER_CHANGED
+    } else if reason.contains("Existing provider approval changed") {
+        // Another key. Only project settings can connect to a new provider.
+        "The shared provider approved for this project was replaced or isn't available. Check that the project that owns it is still in Cradle. Then choose ••• → Configure project to review the connection."
+    } else if reason.contains("Existing provider has never been started") {
+        "The shared provider has never been started. Start the project that owns it, then try again."
+    } else if reason.contains("Existing provider image or settings changed") {
+        "The shared provider's image or settings changed since it last ran. Start the project that owns it, then try again."
     } else if reason.contains("Existing provider") {
-        "Cradle could not verify the existing provider. Start its owning project first and review the consumer again if the definition changed."
+        "Cradle could not verify the shared provider. Start the project that owns it, then try again."
     } else if reason.contains("Choose dmx") {
         "Open Cradle Settings and set up the private dmx runtime."
     } else if reason.contains("engine disk") || reason.contains("Shared service disk changed") {
@@ -2440,6 +2453,42 @@ mod diagnostics {
         let message = super::start_failure("HTTP readiness failed for assets. Private detail");
         assert!(message.contains("HTTP readiness") && message.contains("memory limit"));
         assert!(!message.contains("Private detail"));
+    }
+
+    #[test]
+    fn provider_trouble_names_the_action_that_fixes_it() {
+        for (reason, expected, review) in [
+            (
+                "Existing provider approval changed: Review the existing provider again in Cradle.",
+                "changed after this worktree was approved",
+                true,
+            ),
+            (
+                "Existing provider approval changed: Configure library.store with share: project in another repository on this manager first.",
+                "replaced or isn't available",
+                true,
+            ),
+            (
+                "Existing provider could not be resumed: Existing provider has never been started",
+                "never been started",
+                false,
+            ),
+            (
+                "Existing provider could not be resumed: Existing provider image or settings changed",
+                "since it last ran",
+                false,
+            ),
+            (
+                "Existing provider checkout changed",
+                "could not verify the shared provider",
+                false,
+            ),
+        ] {
+            let message = super::start_failure(reason);
+            assert!(message.contains(expected), "{message}");
+            assert_eq!(message.contains("Configure project"), review, "{message}");
+            assert_eq!(message.contains("Start the project"), !review, "{message}");
+        }
     }
 
     #[test]
