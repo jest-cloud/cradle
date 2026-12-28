@@ -462,6 +462,7 @@ impl Pool {
             "Unexpected recovered VM"
         );
         let ids = all.keys().cloned().collect::<BTreeSet<_>>();
+        vm.discard_unstarted(&ids).await?;
         // Undo unfinished starts while everything is still stopped. The checks
         // below then see only what the environments and shared services own.
         if !pending.is_empty() {
