@@ -24,7 +24,7 @@ jobs:
   publish:
     name: Tag and publish the live version
     if: github.repository == 'jest-cloud/cradle' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:
       contents: write
